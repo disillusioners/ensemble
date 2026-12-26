@@ -2579,9 +2579,6 @@ def test_r6_fence4_c_find_failure_is_hit(fx, tmp_path):
     parts = rows(r.stdout)[0].split("\t")
     assert parts[0] == "REFUSED_LIVE_COMMISSION"
     assert parts[1] == "live_commission_recent_write"
-    parts = rows(r.stdout)[0].split("\t")
-    assert parts[0] == "REFUSED_LIVE_COMMISSION"
-    assert parts[1] == "live_commission_recent_write"
 
 
 def test_r6_fence4_c_miss(fx, tmp_path):
@@ -2646,3 +2643,79 @@ def test_r6_fence4_c_now(fx, tmp_path):
                     "--host", "testhost", "--host-facts", str(facts),
                     "--live-commissions-file", str(comm)], home)
     assert r2.returncode == 4, r2.stderr
+
+
+# ---------------------------------------------------------------------------
+# FIX ROUND 1b - MUST 2: the (c) window scan must target the RESOLVED subtree.
+# ---------------------------------------------------------------------------
+
+def _symlink_dotdot_fixture(fx, tmp_path):
+    """A candidate whose ".." CROSSES a SYMLINK.
+
+    Layout (under the fixture root):
+
+        live/scratch/      the LEXICAL subtree  (every entry OUT of window)
+        live/alias -> ../other/real
+        other/scratch/     the RESOLVED subtree  (the in-window entry)
+
+    The candidate is written as "<root>/live/alias/../scratch". The kernel
+    follows the symlink BEFORE it applies "..", so the path the filesystem
+    SEES is "<root>/other/scratch"; the LEXICAL normalisation pops ".."
+    textually and yields "<root>/live/scratch". The two forms therefore
+    point at DIFFERENT subtrees, and only the RESOLVED one carries an
+    in-window entry - a scan of the lexical subtree alone finds nothing.
+    """
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    facts = tmp_path / "facts"
+    facts.write_text("host testhost\nprotected testhost /tmp/protected-dummy\n")
+    from datetime import datetime, timezone, timedelta
+    now = datetime.now(timezone.utc)
+    start = (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    end = (now + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    comm = tmp_path / "comm.txt"
+    comm.write_text(f"scratch\t{start}\t{end}\n")
+    # the LEXICAL subtree: harmless - every entry is OUTSIDE the window
+    lex = root / "live" / "scratch"
+    lex.mkdir(parents=True)
+    old = lex / "old.txt"
+    old.write_text("x")
+    os.utime(old, (1000, 1000))
+    os.utime(lex, (1000, 1000))
+    # the symlinked parent and the RESOLVED subtree
+    other = root / "other"
+    (other / "real").mkdir(parents=True)
+    (root / "live" / "alias").symlink_to("../other/real")
+    res = other / "scratch"
+    res.mkdir()
+    (res / "inner.txt").write_text("x")
+    # the candidate AS WRITTEN (".." crossing the symlink)
+    cand = root / "live" / "alias" / ".." / "scratch"
+    cands = root / "cands.txt"
+    cands.write_text(str(cand) + "\n")
+    assert ".." in str(cand), "the candidate must carry the '..' component"
+    return home, root, facts, comm, cands, cand
+
+
+def test_r6_fence4_c_symlink_dotdot_scans_the_resolved_subtree(fx, tmp_path):
+    """The in-window entry in the RESOLVED subtree keeps the candidate."""
+    home, root, facts, comm, cands, cand = _symlink_dotdot_fixture(fx, tmp_path)
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host", "testhost", "--host-facts", str(facts),
+                   "--live-commissions-file", str(comm)], home)
+    assert r.returncode == 4, r.stderr
+    parts = rows(r.stdout)[0].split("\t")
+    assert parts[0] == "REFUSED_LIVE_COMMISSION"
+    assert parts[1] == "live_commission_recent_write"
+    assert parts[2] == str(cand)
+
+
+def test_r6_fence4_c_symlink_dotdot_actions_lines_scans_the_resolved_subtree(fx, tmp_path):
+    """The SECOND call site (actions-lines) resolves the candidate too."""
+    home, root, facts, comm, cands, cand = _symlink_dotdot_fixture(fx, tmp_path)
+    r = run_fence(["--actions-lines", "--candidates", str(cands), "--root", str(root),
+                   "--host", "testhost", "--host-facts", str(facts),
+                   "--live-commissions-file", str(comm)], home)
+    assert r.returncode == 4, r.stderr
+    assert "verdict=REFUSED_LIVE_COMMISSION" in r.stdout, r.stdout
+    assert "reason=live_commission_recent_write" in r.stdout, r.stdout

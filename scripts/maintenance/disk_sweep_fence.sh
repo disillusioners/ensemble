@@ -270,7 +270,9 @@ REFUSAL SHAPES (why a candidate was refused):
   repo_working_tree             - P is at or under a working tree whose repo
                                   the discovery missed
   host_facts_unresolved        - host facts unresolved/malformed/empty (fail-closed)
-  live_commission_family       - (c) live-commission family match
+  live_commission              - live-commission hard-keep (the reason arm
+                                 carried no specific value)
+  live_commission_family       - (a) live-commission family match
   live_commission_open_handle  - (b) name-mate sibling held open
   live_commission_recent_write - (c) entry modified in commission window
   enumeration_error:<clause>    - the candidate could not be evaluated
@@ -897,6 +899,12 @@ HOST_FACTS_STATUS="ok"
 HOST_RECORDS=""
 PROTECTED_RECORDS=""
 ROOT_RECORDS=""
+# The facts parser tokenises every record with `set --`; the positional
+# parameters are SAVED and RESTORED around the parser so that the parser
+# can never CONSUME them. The restore is explicit: nothing may rely on the
+# accident that no later code reads "$@" (the arguments are re-set as a
+# fully quoted list, so a path with a space survives the round trip).
+_hf_saved_args=$(for _hf_a in "$@"; do printf "'%s' " "$(printf '%s' "$_hf_a" | sed "s/'/'\\\\''/g")"; done)
 # parse
 if [ ! -r "$HOST_FACTS_FILE" ]; then
     HOST_FACTS_STATUS="malformed"
@@ -1098,6 +1106,9 @@ EOF
 $ROOT_RECORDS
 EOF
 fi
+
+# restore the positional parameters the facts parser consumed
+eval "set -- $_hf_saved_args"
 
 # Empty protected set => fail closed.
 if [ "$HOST_FACTS_STATUS" = "ok" ]; then
@@ -1653,117 +1664,172 @@ _held_open() {
 }
 
 # _is_live_commission sets global _LC_REASON (empty if not live) and returns 0 if live.
+#   $1 = the candidate as written, $2 = its LEXICAL form, $3 = its RESOLVED form.
+# The RESOLVED form is what the filesystem SEES: a candidate whose ".."
+# crosses a SYMLINK resolves to a DIFFERENT subtree than its lexical form
+# (the kernel follows the symlink BEFORE it applies "..", while _normlex
+# pops ".." textually), so the subtree a sweep would really touch is the
+# RESOLVED one. The (c) window scan therefore targets the RESOLVED
+# subtree; the (a) family match and the (b) name-mate check are evaluated
+# against BOTH forms, so nothing that used to be kept is now dropped
+# (fail-safe direction: a keep is never traded for a clear).
 _LC_REASON=""
 _is_live_commission() {
     _LC_REASON=""
-    _lc_cand="$(_normlex "$1")"
-    _lc_cand_lex="$2"
+    _lc_cand="$2"
+    _lc_cand_res="$3"
+    if [ -z "$_lc_cand" ]; then _lc_cand=$(_normlex "$1"); fi
+    if [ -z "$_lc_cand_res" ]; then _lc_cand_res=$(_normpath "$1"); fi
     # (a) default name convention *-live-* on any component/basename, ALWAYS ON.
-    _lc_hit=0
-    # check components of cand_lex
-    _lc_oldifs="$IFS"
+    if _lc_family_hit "$_lc_cand" || _lc_family_hit "$_lc_cand_res"; then
+        _LC_REASON="live_commission_family"
+        return 0
+    fi
+    # (b) name-mate sibling held open.
+    if _lc_name_mate_held "$_lc_cand" || _lc_name_mate_held "$_lc_cand_res"; then
+        _LC_REASON="live_commission_open_handle"
+        return 0
+    fi
+    # (c) any entry in subtree modified within a declared window. The
+    # RESOLVED subtree is scanned FIRST (that is the subtree the sweep
+    # would really touch); the lexical subtree is scanned afterwards, so a
+    # keep that used to hold still holds.
+    if _lc_window_hit "$_lc_cand_res" "$_lc_cand" "$_lc_cand_res"; then
+        _LC_REASON="live_commission_recent_write"
+        return 0
+    fi
+    if [ "$_lc_cand" != "$_lc_cand_res" ]; then
+        if _lc_window_hit "$_lc_cand" "$_lc_cand" "$_lc_cand_res"; then
+            _LC_REASON="live_commission_recent_write"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+# (a) helper: $1 = a path form; 0 when the form carries a live-commission
+# family token on any component or the *-live-* name convention.
+_lc_family_hit() {
+    local _lf_path _lf_comp _lf_fam _lf_hit _lf_oldifs
+    _lf_path="$1"
+    [ -n "$_lf_path" ] || return 1
+    _lf_hit=0
+    _lf_oldifs="$IFS"
     IFS=/
-    for _comp in $_lc_cand_lex; do
-        [ -n "$_comp" ] || continue
-        case "$_comp" in
-            *-live-*) _lc_hit=1 ;;
+    for _lf_comp in $_lf_path; do
+        [ -n "$_lf_comp" ] || continue
+        case "$_lf_comp" in
+            *-live-*) _lf_hit=1 ;;
         esac
         # declared families: substring match
-        while IFS= read -r _fam; do
-            [ -n "$_fam" ] || continue
-            case "$_comp" in
-                *"$_fam"*) _lc_hit=1 ;;
+        while IFS= read -r _lf_fam; do
+            [ -n "$_lf_fam" ] || continue
+            case "$_lf_comp" in
+                *"$_lf_fam"*) _lf_hit=1 ;;
             esac
         done <<EOF
 $LIVE_FAMILIES
 EOF
     done
-    IFS="$_lc_oldifs"
-    if [ "$_lc_hit" -eq 1 ]; then
-        _LC_REASON="live_commission_family"
-        return 0
-    fi
-    # (b) name-mate sibling held open.
-    _lc_parent=$(dirname "$_lc_cand")
-    _lc_base="${_lc_cand##*/}"
+    IFS="$_lf_oldifs"
+    [ "$_lf_hit" -eq 1 ]
+}
+
+# (b) helper: $1 = a path form; 0 when a name-mate sibling of the
+# candidate is a live-commission family AND is held open by a process.
+_lc_name_mate_held() {
+    local _ln_cand _ln_parent _ln_base _ln_stem _ln_sib _ln_sib_base _ln_sib_stem _ln_sib_live _ln_fam
+    _ln_cand="$1"
+    [ -n "$_ln_cand" ] || return 1
+    _ln_parent=$(dirname "$_ln_cand")
+    _ln_base="${_ln_cand##*/}"
     # stem = remove last hyphen token if *-live-*, else whole
-    _lc_stem="$_lc_base"
-    case "$_lc_base" in
-        *-live-*) _lc_stem="${_lc_base%-*}" ;;
+    _ln_stem="$_ln_base"
+    case "$_ln_base" in
+        *-live-*) _ln_stem="${_ln_base%-*}" ;;
     esac
-    if [ -d "$_lc_parent" ]; then
-        while IFS= read -r _sib; do
-            [ -n "$_sib" ] || continue
-            [ -e "$_sib" ] || continue
-            _sib="$(_normlex "$_sib")"
-            _sib_base="${_sib##*/}"
-            [ "$_sib_base" = "$_lc_base" ] && continue
-            # name-mate: shares stem
-            _sib_stem="$_sib_base"
-            case "$_sib_base" in
-                *-live-*) _sib_stem="${_sib_base%-*}" ;;
-            esac
-            [ "$_sib_stem" = "$_lc_stem" ] || continue
-            # sibling must be a live-commission family
-            _sib_live=0
-            case "$_sib_base" in *-live-*) _sib_live=1 ;; esac
-            if [ "$_sib_live" -eq 0 ]; then
-                _sib_live=0
-                while IFS= read -r _fam; do
-                    [ -n "$_fam" ] || continue
-                    case "$_sib_base" in *"$_fam"*) _sib_live=1 ;; esac
-                done <<EOF
+    [ -d "$_ln_parent" ] || return 1
+    while IFS= read -r _ln_sib; do
+        [ -n "$_ln_sib" ] || continue
+        [ -e "$_ln_sib" ] || continue
+        _ln_sib="$(_normlex "$_ln_sib")"
+        _ln_sib_base="${_ln_sib##*/}"
+        [ "$_ln_sib_base" = "$_ln_base" ] && continue
+        # name-mate: shares stem
+        _ln_sib_stem="$_ln_sib_base"
+        case "$_ln_sib_base" in
+            *-live-*) _ln_sib_stem="${_ln_sib_base%-*}" ;;
+        esac
+        [ "$_ln_sib_stem" = "$_ln_stem" ] || continue
+        # sibling must be a live-commission family
+        _ln_sib_live=0
+        case "$_ln_sib_base" in *-live-*) _ln_sib_live=1 ;; esac
+        if [ "$_ln_sib_live" -eq 0 ]; then
+            _ln_sib_live=0
+            while IFS= read -r _ln_fam; do
+                [ -n "$_ln_fam" ] || continue
+                case "$_ln_sib_base" in *"$_ln_fam"*) _ln_sib_live=1 ;; esac
+            done <<EOF
 $LIVE_FAMILIES
 EOF
-            fi
-            [ "$_sib_live" -eq 1 ] || continue
-            if _held_open "$_sib"; then
-                _LC_REASON="live_commission_open_handle"
-                return 0
-            fi
-        done <<EOF
-$(find "$_lc_parent" -maxdepth 1 -name "$_lc_stem-*" 2>&1)
+        fi
+        [ "$_ln_sib_live" -eq 1 ] || continue
+        if _held_open "$_ln_sib"; then
+            return 0
+        fi
+    done <<EOF
+$(find "$_ln_parent" -maxdepth 1 -name "$_ln_stem-*" 2>&1)
 EOF
-    fi
-    # (c) any entry in subtree modified within a declared window.
-    if [ -e "$_lc_cand" ]; then
-        while IFS= read -r _wline; do
-            [ -n "$_wline" ] || continue
-            _wf=$(printf '%s' "$_wline" | cut -f1)
-            _ws=$(printf '%s' "$_wline" | cut -f2)
-            _we=$(printf '%s' "$_wline" | cut -f3)
-            [ -n "$_wf" ] && [ -n "$_ws" ] || continue
-            # Scope this window to its family: only candidates whose path
-            # contains the declared family token, or *-live-* name-mates.
-            _family_match=0
-            case "$_lc_cand" in *"$_wf"*) _family_match=1 ;; esac
-            case "${_lc_cand##*/}" in *-live-*) _family_match=1 ;; esac
-            [ "$_family_match" -eq 1 ] || continue
-            _wend="$_we"
-            if [ -z "$TIMEOUT_BIN" ]; then
-                _scan_rc=124
-                _scan_out=""
-            elif [ "$_wend" = "now" ]; then
-                # no upper bound
-                _scan_out=$($TIMEOUT_BIN ${DISK_SWEEP_FENCE_LSOFF_TIMEOUT:-10} env TZ=UTC find "$_lc_cand" -newermt "$_ws" -print 2>&1)
-                _scan_rc=$?
-            else
-                _scan_out=$($TIMEOUT_BIN ${DISK_SWEEP_FENCE_LSOFF_TIMEOUT:-10} env TZ=UTC find "$_lc_cand" -newermt "$_ws" ! -newermt "$_wend" -print 2>&1)
-                _scan_rc=$?
-            fi
-            if [ "$_scan_rc" -ne 0 ]; then
-                # any non-zero exit (incl. timeout 124, 137, ...) => fail closed (hit)
-                _LC_REASON="live_commission_recent_write"
-                return 0
-            fi
-            if [ -n "$_scan_out" ]; then
-                _LC_REASON="live_commission_recent_write"
-                return 0
-            fi
-        done <<EOF
+    return 1
+}
+
+# (c) helper: $1 = the subtree root to scan, $2 = the candidate's LEXICAL
+# form, $3 = the candidate's RESOLVED form; 0 when the subtree carries an
+# entry inside a declared commission window (a scan failure counts as a
+# hit - fail closed).
+_lc_window_hit() {
+    local _lw_root _lw_lex _lw_res _lw_line _lw_fam _lw_start _lw_end _lw_out _lw_rc _lw_match
+    _lw_root="$1"
+    _lw_lex="$2"
+    _lw_res="$3"
+    [ -n "$_lw_root" ] || return 1
+    if [ ! -e "$_lw_root" ]; then return 1; fi
+    while IFS= read -r _lw_line; do
+        [ -n "$_lw_line" ] || continue
+        _lw_fam=$(printf '%s' "$_lw_line" | cut -f1)
+        _lw_start=$(printf '%s' "$_lw_line" | cut -f2)
+        _lw_end=$(printf '%s' "$_lw_line" | cut -f3)
+        [ -n "$_lw_fam" ] && [ -n "$_lw_start" ] || continue
+        # Scope this window to its family: only candidates whose path
+        # contains the declared family token, or *-live-* name-mates - in
+        # EITHER form (the lexical and the resolved one).
+        _lw_match=0
+        case "$_lw_lex" in *"$_lw_fam"*) _lw_match=1 ;; esac
+        case "${_lw_lex##*/}" in *-live-*) _lw_match=1 ;; esac
+        case "$_lw_res" in *"$_lw_fam"*) _lw_match=1 ;; esac
+        case "${_lw_res##*/}" in *-live-*) _lw_match=1 ;; esac
+        [ "$_lw_match" -eq 1 ] || continue
+        if [ -z "$TIMEOUT_BIN" ]; then
+            _lw_rc=124
+            _lw_out=""
+        elif [ "$_lw_end" = "now" ]; then
+            # no upper bound
+            _lw_out=$($TIMEOUT_BIN ${DISK_SWEEP_FENCE_LSOFF_TIMEOUT:-10} env TZ=UTC find "$_lw_root" -newermt "$_lw_start" -print 2>&1)
+            _lw_rc=$?
+        else
+            _lw_out=$($TIMEOUT_BIN ${DISK_SWEEP_FENCE_LSOFF_TIMEOUT:-10} env TZ=UTC find "$_lw_root" -newermt "$_lw_start" ! -newermt "$_lw_end" -print 2>&1)
+            _lw_rc=$?
+        fi
+        if [ "$_lw_rc" -ne 0 ]; then
+            # any non-zero exit (incl. timeout 124, 137, ...) => fail closed (hit)
+            return 0
+        fi
+        if [ -n "$_lw_out" ]; then
+            return 0
+        fi
+    done <<EOF
 $LIVE_COMMISSION_WINDOWS
 EOF
-    fi
     return 1
 }
 
@@ -1943,7 +2009,7 @@ EOF
         fi
         # 3c. LIVE COMMISSION hard-keep: applies to EVERY candidate.
         if [ "$verdict" = "FENCE_OK" ]; then
-            if _is_live_commission "$cand" "$cand_lex"; then
+            if _is_live_commission "$cand" "$cand_lex" "$cand_res"; then
                 verdict="REFUSED_LIVE_COMMISSION"
                 reason=$_LC_REASON
                 [ -n "$reason" ] || reason="live_commission"
@@ -2170,7 +2236,7 @@ EOF
             fi
         fi
         if [ "$verdict" = "FENCE_OK" ]; then
-            if _is_live_commission "$cand" "$cand_lex"; then
+            if _is_live_commission "$cand" "$cand_lex" "$cand_res"; then
                 verdict="REFUSED_LIVE_COMMISSION"
                 reason=$_LC_REASON
                 [ -n "$reason" ] || reason="live_commission"
