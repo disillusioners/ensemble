@@ -139,6 +139,73 @@ class SpyBank:
         return self._template
 
 
+class RaisingListerRepo:
+    """get_by_name + list_by_name work; list_by_name_all_scopes raises."""
+
+    def __init__(self, *, gen0=None):
+        self._gen0 = gen0 if gen0 is not None else _gen0(active=True, lineage="bank_clone", content=V1_2)
+        self.calls: list[tuple] = []
+
+    def get_by_name(self, project_id=None, name=None, generation=0, **kw):
+        self.calls.append(("get_by_name", project_id, name, generation))
+        if generation == 0:
+            return self._gen0
+        return None
+
+    def list_by_name(self, project_id, name):
+        self.calls.append(("list_by_name", project_id, name))
+        rows = []
+        if self._gen0 is not None:
+            rows.append(self._gen0)
+        return rows
+
+    def list_by_name_all_scopes(self, name):
+        self.calls.append(("list_by_name_all_scopes", name))
+        raise RuntimeError("boom")
+
+
+class NoListerRepo:
+    """Attribute list_by_name_all_scopes absent entirely."""
+
+    def __init__(self, *, gen0=None):
+        self._gen0 = gen0 if gen0 is not None else _gen0(active=True, lineage="bank_clone", content=V1_2)
+        self.calls: list[tuple] = []
+
+    def get_by_name(self, project_id=None, name=None, generation=0, **kw):
+        if generation == 0:
+            return self._gen0
+        return None
+
+    def list_by_name(self, project_id, name):
+        rows = []
+        if self._gen0 is not None:
+            rows.append(self._gen0)
+        return rows
+
+
+class EmptyScopesRepo:
+    """list_by_name_all_scopes returns [] (genuine zero candidates)."""
+
+    def __init__(self, *, gen0=None):
+        self._gen0 = gen0
+        self.calls: list[tuple] = []
+
+    def get_by_name(self, project_id=None, name=None, generation=0, **kw):
+        if generation == 0:
+            return self._gen0
+        return None
+
+    def list_by_name(self, project_id, name):
+        rows = []
+        if self._gen0 is not None:
+            rows.append(self._gen0)
+        return rows
+
+    def list_by_name_all_scopes(self, name):
+        self.calls.append(("list_by_name_all_scopes", name))
+        return []
+
+
 def _run(gen0, siblings, head, template, template_content=None):
     if template_content is not None:
         template = _template(content=template_content)
@@ -395,3 +462,130 @@ def test_resolve_head_importable():
     h = hl.resolve_head_for_name("lane-disk-sweep", skill_repo=sr, skill_bank_repo=sb)
     assert h is not None
     assert h.version == "1.12.0"
+
+
+# ---------------- added pins (URGENT #6-REPAIR) ----------------
+
+
+def test_raising_lister_repo_unknown_carries_loadable_version():
+    gen0 = _gen0(active=True, lineage="bank_clone", content=V1_2)
+    repo = RaisingListerRepo(gen0=gen0)
+    bank = SpyBank(template=_template(content=V1_3))
+    v = check_skill_head(
+        "disk-cleanup",
+        project_id=PROJECT_ID,
+        skill_repo=repo,
+        skill_bank_repo=bank,
+        agent_id="maintenancer",
+    )
+    assert v.verdict == SKILL_HEAD_UNKNOWN
+    assert v.loadable_version == "1.3.0"
+
+
+def test_no_lister_repo_unknown():
+    gen0 = _gen0(active=True, lineage="bank_clone", content=V1_2)
+    repo = NoListerRepo(gen0=gen0)
+    bank = SpyBank(template=_template(content=V1_3))
+    v = check_skill_head(
+        "disk-cleanup",
+        project_id=PROJECT_ID,
+        skill_repo=repo,
+        skill_bank_repo=bank,
+        agent_id="maintenancer",
+    )
+    assert v.verdict == SKILL_HEAD_UNKNOWN
+
+
+def test_genuine_no_head_ok_carries_loadable_version():
+    gen0 = _gen0(active=True, lineage="evolved", content=V1_2)
+    repo = EmptyScopesRepo(gen0=gen0)
+    bank = SpyBank(template=None)
+    v = check_skill_head(
+        "disk-cleanup",
+        project_id=PROJECT_ID,
+        skill_repo=repo,
+        skill_bank_repo=bank,
+        agent_id="maintenancer",
+    )
+    assert v.verdict == OK
+    assert v.loadable_version == "1.2.0"
+
+
+def test_zero_candidate_unparseable_body_is_stale():
+    gen0 = _gen0(active=True, lineage="evolved", content="# no frontmatter\n")
+    repo = EmptyScopesRepo(gen0=gen0)
+    bank = SpyBank(template=None)
+    v = check_skill_head(
+        "disk-cleanup",
+        project_id=PROJECT_ID,
+        skill_repo=repo,
+        skill_bank_repo=bank,
+        agent_id="maintenancer",
+    )
+    assert v.verdict == STALE_SKILL_HEAD
+
+
+def test_raising_lister_unparseable_body_unknown():
+    gen0 = _gen0(active=True, lineage="evolved", content="# no frontmatter\n")
+    repo = RaisingListerRepo(gen0=gen0)
+    bank = SpyBank(template=None)
+    v = check_skill_head(
+        "disk-cleanup",
+        project_id=PROJECT_ID,
+        skill_repo=repo,
+        skill_bank_repo=bank,
+        agent_id="maintenancer",
+    )
+    assert v.verdict == SKILL_HEAD_UNKNOWN
+
+
+def test_dispatch_seam_pin_raising_lister():
+    import asyncio
+
+    from tests.unit.services.disk_watchdog.test_guard_fail_closed import (
+        _actuator,
+        _engine,
+        _track,
+        _verdict,
+    )
+
+    engine = _engine()
+    gen0 = _gen0(active=True, lineage="bank_clone", content=V1_2)
+    repo = RaisingListerRepo(gen0=gen0)
+
+    act, ev, fences = _actuator(
+        engine,
+        skill_repo_provider=lambda: repo,
+        skill_bank_repo_provider=lambda: SpyBank(template=_template()),
+        project_repo_provider=lambda: SimpleNamespace(
+            get=lambda _p: SimpleNamespace(project_id=PROJECT_ID),
+            get_by_name=lambda _n: SimpleNamespace(project_id=PROJECT_ID),
+        ),
+    )
+
+    burns = {"n": 0}
+    anchors = {"n": 0}
+
+    orig_consume = getattr(ev, "consume_token", None)
+
+    def spy_consume(*a, **k):
+        burns["n"] += 1
+        return orig_consume(*a, **k) if orig_consume else True
+
+    ev.consume_token = spy_consume
+
+    orig_record = fences.record_anchor
+
+    def spy_record(*a, **k):
+        anchors["n"] += 1
+        return orig_record(*a, **k)
+
+    fences.record_anchor = spy_record
+
+    _track(engine, fences, ev)
+
+    res = asyncio.run(act.dispatch_reclaim_lane(_verdict(ev)))
+    assert res.dispatched is False
+    assert "SKILL_HEAD_UNKNOWN" in res.refused_reason
+    assert burns["n"] == 0
+    assert anchors["n"] == 0
