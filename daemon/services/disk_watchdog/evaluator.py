@@ -384,10 +384,14 @@ class Evaluator:
 
         The timer path asks ONE question — is work due? — and the answer
         is a MEASURED FACT, never a caller's mood: the stage-tree census
-        counted ``aged_trees`` stage trees aged past the 24 h floor.
-        ``aged_trees >= 1`` mints a one-shot token bound to
-        ``(kind, population)`` (exactly like every other mint) and
-        returns a verdict marked ``authorised_by="work-due"`` /
+        counted ``aged_trees`` DRAINABLE stage trees (eligibility == RETIRE,
+        the close gate's own retire-eligible set — never age alone).  An
+        all-KEEP/REFUSE aged set yields NO work-due (``aged_trees == 0``).
+
+        ``aged_trees`` is the DRAINABLE count: only the close gate's
+        RETIRE-eligible members.  ``aged_trees >= 1`` mints a one-shot
+        token bound to ``(kind, population)`` (exactly like every other
+        mint) and returns a verdict marked ``authorised_by="work-due"`` /
         ``level="work-due"`` / ``work_due=True``.
 
         ``aged_trees < 1`` REFUSES (``None``): work-due is a measured

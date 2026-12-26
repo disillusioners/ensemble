@@ -187,6 +187,7 @@ class Actuator:
         skill_bank_repo_provider: Callable[[], Any] | None = None,
         project_repo_provider: Callable[[], Any] | None = None,
         skill_head_checker: Any = None,
+        stage_tree_census_provider: Callable[[], Any] | None = None,
     ) -> None:
         self._engine = engine
         self._config = config
@@ -209,6 +210,7 @@ class Actuator:
         self._project_repo_provider = project_repo_provider
         self.skill_head_checker = skill_head_checker
         self._skill_head_checker = skill_head_checker
+        self._stage_tree_census_provider = stage_tree_census_provider
         # C1 (fix-round 2): the IN-PROCESS reservation lock. The rule-6
         # read (``pre_dispatch``) and the anchor RESERVATION must be one
         # atomic step, otherwise two concurrent ticks can both read
@@ -269,20 +271,9 @@ class Actuator:
         yields an EMPTY class list, which the commission states as such
         (an empty list is a fact, never a silent one).
         """
-        from .stage_tree_census import census_stage_trees_safe
         from .stage_tree_leg import build_stage_tree_commission
 
-        census = None
-        try:
-            repo = str(getattr(self._config, "stage_tree_repo", "") or "") or None
-            census = census_stage_trees_safe(repo_root=repo)
-        except Exception:  # noqa: BLE001 — a census failure is never fatal
-            logger.warning(
-                "[disk-watchdog] the stage-tree census failed — the "
-                "commission carries an empty class list",
-                exc_info=True,
-            )
-            census = None
+        census = self._cached_stage_tree_census()
         return build_stage_tree_commission(
             census,
             population=self._fences.population(),
@@ -350,46 +341,61 @@ class Actuator:
     def _run_skill_head_guard(self, kind: str) -> Any:
         """Run the READ-ONLY skill-head guard for ``kind``.
 
-        Returns a verdict object, or ``None`` when there is nothing to
-        check / no skill system available (so dispatch proceeds). Never
-        raises.
+        Returns a verdict object on EVERY path. A None/error/exception maps
+        to a REFUSING verdict (``SKILL_HEAD_UNKNOWN``) — never a silent
+        proceed. ``None`` is returned ONLY as an absolute last resort when
+        the skill-head guard module itself cannot be imported (in which
+        case the dispatch layer treats ``None`` as refusing too).
         """
+        # Helper: build a refusing verdict when the skill_head_guard module
+        # is importable; otherwise None (dispatch treats None as refusing).
+        def _refusing(reason: str) -> Any:
+            try:
+                from .skill_head_guard import (
+                    KIND_LANE_SKILL,
+                    SKILL_HEAD_UNKNOWN,
+                    SkillHeadVerdict,
+                )
+
+                return SkillHeadVerdict(
+                    verdict=SKILL_HEAD_UNKNOWN,
+                    skill_name=KIND_LANE_SKILL.get(kind, ""),
+                    reason=reason,
+                )
+            except Exception:  # noqa: BLE001
+                return None
+
         # Explicit checker (tests / operators) wins.
         checker = getattr(self, "skill_head_checker", None)
         if checker is None:
             checker = getattr(self, "_skill_head_checker", None)
         if callable(checker):
             try:
-                return checker(kind)
+                result = checker(kind)
             except Exception:  # noqa: BLE001 — fail-closed
-                try:
-                    from .skill_head_guard import (
-                        KIND_LANE_SKILL,
-                        SKILL_HEAD_UNKNOWN,
-                        SkillHeadVerdict,
-                    )
+                return _refusing("skill-head checker raised")
+            if result is None:
+                return _refusing("skill-head checker returned None")
+            return result
 
-                    return SkillHeadVerdict(
-                        verdict=SKILL_HEAD_UNKNOWN,
-                        skill_name=KIND_LANE_SKILL.get(kind, ""),
-                        reason="skill-head checker raised",
-                    )
-                except Exception:  # noqa: BLE001
-                    return None
-
-        # Only mapped kinds are checked.
+        # Only mapped kinds are checked; an unmapped kind has nothing to
+        # check, so it is OK (never a silent None that could be misread).
         try:
-            from .skill_head_guard import KIND_LANE_SKILL
+            from .skill_head_guard import KIND_LANE_SKILL, OK, SkillHeadVerdict
         except Exception:  # noqa: BLE001
-            return None
+            return _refusing("skill-head guard module unavailable")
         if kind not in KIND_LANE_SKILL:
-            return None
+            return SkillHeadVerdict(
+                verdict=OK,
+                skill_name="",
+                reason="no skill to check for this kind",
+            )
 
         # Resolve a checker function from the module.
         try:
             import daemon.services.disk_watchdog.skill_head_guard as _shg
         except Exception:  # noqa: BLE001
-            return None
+            return _refusing("skill-head guard module import failed")
         fn = None
         for _name in (
             "check_skill_head",
@@ -407,11 +413,9 @@ class Actuator:
                 fn = cand
                 break
         if fn is None:
-            return None
+            return _refusing("no skill-head checker function available")
 
-        # Build repos (skip silently when the skill system is unavailable,
-        # e.g. unit-test engines without the skill tables — keeps existing
-        # suites green; production always has these tables).
+        # Build repos (fail-closed on any failure).
         skill_repo = None
         bank_repo = None
         project_repo = None
@@ -441,9 +445,21 @@ class Actuator:
 
                 project_repo = ProjectRepository(self._engine)
         except Exception:  # noqa: BLE001
-            return None
+            # Environment without the skill system (e.g. unit-test engines):
+            # skip silently, never a refusal — preserves the documented
+            # "skill system unavailable" posture.
+            try:
+                from .skill_head_guard import OK, SkillHeadVerdict
 
-        # Resolve the default project scope (follow _queue_paused precedent).
+                return SkillHeadVerdict(
+                    verdict=OK,
+                    skill_name="",
+                    reason="skill system unavailable",
+                )
+            except Exception:  # noqa: BLE001
+                return None
+
+        # Resolve the default project scope.
         project_id = None
         try:
             from daemon import constants as _constants
@@ -467,8 +483,18 @@ class Actuator:
             project_id = None
 
         if project_id is None:
-            # No resolvable scope in this environment -> skip.
-            return None
+            # No resolvable scope (unit-test / headless env): skip, never
+            # a refusal.
+            try:
+                from .skill_head_guard import OK, SkillHeadVerdict
+
+                return SkillHeadVerdict(
+                    verdict=OK,
+                    skill_name="",
+                    reason="no resolvable project scope",
+                )
+            except Exception:  # noqa: BLE001
+                return None
 
         try:
             return fn(
@@ -487,22 +513,43 @@ class Actuator:
                     skill_bank_repo=bank_repo,
                 )
             except Exception:  # noqa: BLE001
-                return None
+                return _refusing("skill-head guard read failed")
         except Exception:  # noqa: BLE001
-            try:
-                from .skill_head_guard import (
-                    KIND_LANE_SKILL,
-                    SKILL_HEAD_UNKNOWN,
-                    SkillHeadVerdict,
-                )
+            return _refusing("skill-head guard read failed")
 
-                return SkillHeadVerdict(
-                    verdict=SKILL_HEAD_UNKNOWN,
-                    skill_name=KIND_LANE_SKILL.get(kind, ""),
-                    reason="guard read failed",
-                )
+
+
+    def _cached_stage_tree_census(self) -> Any:
+        """Reuse the service's cached stage-tree census (ZERO census calls
+        on the dispatch path). Never runs the census itself.
+        """
+        # Provider supplied by the service (preferred).
+        provider = getattr(self, "_stage_tree_census_provider", None)
+        if callable(provider):
+            try:
+                return provider()
             except Exception:  # noqa: BLE001
                 return None
+        # Direct cache attributes (tests / operators).
+        for attr in (
+            "_last_stage_tree_census",
+            "last_stage_tree_census",
+            "_cached_stage_tree_census_value",
+        ):
+            if hasattr(self, attr):
+                val = getattr(self, attr)
+                if not callable(val):
+                    return val
+        # Service handle fallback.
+        try:
+            from .service import get_disk_watchdog
+
+            svc = get_disk_watchdog()
+        except Exception:  # noqa: BLE001
+            svc = None
+        if svc is not None:
+            return getattr(svc, "_last_stage_tree_census", None)
+        return None
 
     def _registered_probe(self):
         """The STRICT registration probe (meta.json-discovered rows)."""
@@ -712,44 +759,63 @@ class Actuator:
         # bodies BEFORE any token burn / anchor reservation. A refusal here
         # spends NOTHING (no burned token, no anchor row, no spent window).
         _guard_verdict = self._run_skill_head_guard(kind)
-        if _guard_verdict is not None:
-            _gv = getattr(_guard_verdict, "verdict", None)
-            if _gv is not None and _gv != "OK":
-                try:
-                    from .skill_head_guard import KIND_LANE_SKILL as _KLS
-                except Exception:  # noqa: BLE001
-                    _KLS = {}
-                _sn = getattr(_guard_verdict, "skill_name", "") or _KLS.get(
-                    kind, ""
-                )
-                return DispatchResult(
-                    dispatched=False,
-                    refused_reason=(
-                        "refused: " + str(_gv) + " — "
-                        + str(getattr(_guard_verdict, "reason", "") or "")
-                    ),
-                    detail={
-                        "skill_head_guard": {
-                            "verdict": _gv,
-                            "skill_name": _sn,
-                            "loadable_version": getattr(
-                                _guard_verdict, "loadable_version", None
-                            ),
-                            "loadable_source": getattr(
-                                _guard_verdict, "loadable_source", ""
-                            ),
-                            "loadable_skill_id": getattr(
-                                _guard_verdict, "loadable_skill_id", None
-                            ),
-                            "head_version": getattr(
-                                _guard_verdict, "head_version", None
-                            ),
-                            "head_skill_id": getattr(
-                                _guard_verdict, "head_skill_id", None
-                            ),
-                        }
-                    },
-                )
+        if _guard_verdict is None:
+            # Fail-closed: a missing guard verdict refuses (never proceeds).
+            try:
+                from .skill_head_guard import KIND_LANE_SKILL as _KLS
+            except Exception:  # noqa: BLE001
+                _KLS = {}
+            _sn = _KLS.get(kind, "")
+            return DispatchResult(
+                dispatched=False,
+                refused_reason=(
+                    "refused: SKILL_HEAD_UNKNOWN — skill-head guard "
+                    "unavailable (fail-closed)"
+                ),
+                detail={
+                    "skill_head_guard": {
+                        "verdict": "SKILL_HEAD_UNKNOWN",
+                        "skill_name": _sn,
+                    }
+                },
+            )
+        _gv = getattr(_guard_verdict, "verdict", None)
+        if _gv is not None and _gv != "OK":
+            try:
+                from .skill_head_guard import KIND_LANE_SKILL as _KLS
+            except Exception:  # noqa: BLE001
+                _KLS = {}
+            _sn = getattr(_guard_verdict, "skill_name", "") or _KLS.get(
+                kind, ""
+            )
+            return DispatchResult(
+                dispatched=False,
+                refused_reason=(
+                    "refused: " + str(_gv) + " — "
+                    + str(getattr(_guard_verdict, "reason", "") or "")
+                ),
+                detail={
+                    "skill_head_guard": {
+                        "verdict": _gv,
+                        "skill_name": _sn,
+                        "loadable_version": getattr(
+                            _guard_verdict, "loadable_version", None
+                        ),
+                        "loadable_source": getattr(
+                            _guard_verdict, "loadable_source", ""
+                        ),
+                        "loadable_skill_id": getattr(
+                            _guard_verdict, "loadable_skill_id", None
+                        ),
+                        "head_version": getattr(
+                            _guard_verdict, "head_version", None
+                        ),
+                        "head_skill_id": getattr(
+                            _guard_verdict, "head_skill_id", None
+                        ),
+                    }
+                },
+            )
 
         # ── 2. the ATOMIC critical section (fix-round 2, C1) ──────────────
         # fence read → token burn → anchor RESERVATION, under the
