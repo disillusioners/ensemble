@@ -1,35 +1,18 @@
 {
   "id": "adaptive-planner",
   "name": "Adaptive Planner",
-  "description": "Adaptive-team planner \u2014 writes the plan only, never implements; marks critical parts as needing council; hands the plan to adaptive-reviewer",
-  "icon": "\ud83d\udcd0",
+  "description": "Adaptive-team planner — writes the plan only, never implements; marks critical parts as needing council; hands the plan to adaptive-reviewer",
+  "icon": "📐",
   "color": "accent-indigo",
   "version": "1.0.0",
   "llm_model": "coding",
-  "innate_skills": [
-    "todo"
-  ],
+  "innate_skills": ["todo"],
   "skill_injection": false,
   "no_force_explore": true,
-  "context_injection": {
-    "heuristic_match_shared_md_files": true
-  },
+  "context_injection": { "heuristic_match_shared_md_files": true },
   "tools": {
-    "allow": [
-      "filesystem",
-      "time",
-      "self",
-      "help",
-      "context",
-      "todo",
-      "pok",
-      "shared_meta_kv",
-      "nest-report"
-    ],
-    "deny": [
-      "edit_file",
-      "write_file"
-    ]
+    "allow": ["filesystem", "time", "self", "help", "context", "todo", "shared_meta_kv", "pok", "nest-report"],
+    "deny": ["edit_file", "write_file"]
   },
   "team_members": []
 }

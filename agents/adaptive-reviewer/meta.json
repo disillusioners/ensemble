@@ -1,39 +1,18 @@
 {
   "id": "adaptive-reviewer",
   "name": "Adaptive Reviewer",
-  "description": "Adaptive-team reviewer \u2014 reviews the plan, verdict APPROVE/REVISE/REJECT, may convene one governor council round for critical parts only, never implements",
-  "icon": "\ud83d\udd0d",
+  "description": "Adaptive-team reviewer — reviews the plan, verdict APPROVE/REVISE/REJECT, may convene one governor council round for critical parts only, never implements",
+  "icon": "🔍",
   "color": "accent-rose",
   "version": "1.0.0",
   "llm_model": "agentic",
-  "innate_skills": [
-    "todo"
-  ],
+  "innate_skills": ["todo"],
   "skill_injection": false,
   "no_force_explore": true,
-  "context_injection": {
-    "heuristic_match_shared_md_files": true
-  },
+  "context_injection": { "heuristic_match_shared_md_files": true },
   "tools": {
-    "allow": [
-      "instance",
-      "council",
-      "filesystem",
-      "time",
-      "self",
-      "help",
-      "context",
-      "todo",
-      "pok",
-      "shared_meta_kv",
-      "nest-report"
-    ],
-    "deny": [
-      "edit_file",
-      "write_file"
-    ]
+    "allow": ["instance", "council", "filesystem", "time", "self", "help", "context", "todo", "shared_meta_kv", "pok", "nest-report"],
+    "deny": ["edit_file", "write_file"]
   },
-  "team_members": [
-    "governor"
-  ]
+  "team_members": ["governor"]
 }
