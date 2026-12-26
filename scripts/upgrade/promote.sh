@@ -31,7 +31,7 @@
 #   8b rollback   T5 auto-rollback: manifest gate on previous FIRST (else
 #                halt-for-human + journal halt, NO repoint) → repoint to
 #                previous → restart → short re-gate → notify → quarantine →
-#                cooldown 10min → count++ → cap 3/24h arms halt-for-human
+#                cooldown 10min → count++ → cap 12/24h arms halt-for-human
 #
 # SOAK KNOB: ENSEMBLE_PROMOTE_SOAK_S (default 300) exists for sandbox drills
 # only; production keeps the ADR-005 300s soak.
@@ -41,8 +41,16 @@
 #   bash scripts/upgrade/promote.sh sandbox --version v1
 #   (sandbox needs INSTALL_DIR=<dir> PORT=<port>)
 #   TARGET=live ADDITIONALLY requires BOTH the ENSEMBLE_UPGRADE_LIVE=1
-#   guard env AND the explicit --f2-verified-closed operator flag
-#   (MINOR-4b: a second factor, not a replacement — see the F2 gate).
+#   guard env AND exactly ONE explicit operator attestation flag
+#   (MINOR-4b: a second factor, not a replacement — see the F2 gate):
+#     --f2-verified-closed  the operator attests the F2 user-origin forge
+#                           lane is verified CLOSED (NEVER fabricate).
+#     --operator-attested   argv-only, operator-attested, F2 NOT claimed
+#                           closed — it satisfies the live gate WITHOUT
+#                           asserting that F2 is closed; the journal then
+#                           records operator_attested:true /
+#                           f2_verified_closed:false + a provenance block.
+#   Passing BOTH is an ambiguous attestation and refuses (exit 78).
 #   --allow-stale-plugins explicitly records the slice-⑥ override on
 #   the install dir (audit-continuity back-compat — coincides with the
 #   new default since the 2026-10-07 allow-stale flip; see lib.sh
@@ -74,6 +82,7 @@ LOG_TAG="upgrade-promote"
 VERSION="${VERSION:-}"
 TARGET_ARG=""
 F2_VERIFIED_CLOSED=0
+OPERATOR_ATTESTED=0
 args=("$@")
 i=0
 while [ $i -lt ${#args[@]} ]; do
@@ -91,6 +100,16 @@ while [ $i -lt ${#args[@]} ]; do
             # TARGET=live additionally requires it (see the F2 gate).
             # No value; presence is the attestation.
             F2_VERIFIED_CLOSED=1
+            ;;
+        --operator-attested)
+            # argv-only, operator-attested, F2 NOT claimed closed — the
+            # operator attests the promote WITHOUT asserting that the F2
+            # user-origin forge lane is verified closed. The F2 lane is
+            # NEVER claimed closed by this flag: the journal records
+            # operator_attested:true / operator_attested_at /
+            # f2_verified_closed:false + the provenance block.
+            # No value; presence is the attestation.
+            OPERATOR_ATTESTED=1
             ;;
         --allow-stale-plugins)
             # Slice ⑥ (REC comp 13): argv-only override for the
@@ -113,7 +132,7 @@ while [ $i -lt ${#args[@]} ]; do
             # override on conflict.
             PROMOTE_STRICT_STALENESS=1
             ;;
-        -h|--help) sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,64p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "promote: unknown flag '$arg' — set VERSION=<ver> env or use --help" >&2; exit 78 ;;
     esac
     i=$((i + 1))
@@ -132,15 +151,35 @@ require_demo_guard "$UP_TARGET" upgrade-promote
 # MINOR-4b (P2.3 review cycle 1): live-target F2 gate. promote.sh live is
 # a DEAD PATH until F2 (the unauthenticated loopback API user-origin forge
 # lane) closes — but the gate is enforced NOW: TARGET=live ADDITIONALLY
-# requires the explicit --f2-verified-closed operator flag. This is a
-# SECOND factor on top of the ENSEMBLE_UPGRADE_LIVE=1 guard above (which
-# stays) — not a replacement. Distinct D-FA2.2 reason token
-# (f2-not-verified) so the journal refusal record + SSE alert are
-# distinguishable from the live-guard refusal. When the flag IS present,
-# the attestation is recorded on the live txn at open time
-# (journal_mark_f2_verified, lib.sh) — auditable at the enforcement point.
-if [ "$UP_TARGET" = "live" ] && [ "$F2_VERIFIED_CLOSED" != "1" ]; then
-    _refuse f2-not-verified "promote refused (f2-not-verified): TARGET=live requires the explicit --f2-verified-closed operator flag — F2 user-origin forge lane verified closed (runbook §9 hard block; ENSEMBLE_UPGRADE_LIVE=1 remains a separate, still-required factor)"
+# requires an explicit operator attestation. This is a SECOND factor on
+# top of the ENSEMBLE_UPGRADE_LIVE=1 guard above (which stays) — not a
+# replacement. Distinct D-FA2.2 reason token (f2-not-verified) so the
+# journal refusal record + SSE alert are distinguishable from the
+# live-guard refusal. When a flag IS present, the attestation is recorded
+# on the live txn at open time (journal_mark_f2_verified /
+# journal_mark_operator_attested, lib.sh) — auditable at the enforcement
+# point.
+#
+# Outcome C (Emperor-pre-sanctioned, mechanical piece): --operator-attested
+# is the ALTERNATIVE admissible operator attestation for the live lane.
+# argv-only; it satisfies THIS gate WITHOUT claiming the F2 user-origin
+# forge lane is closed — the journal records operator_attested:true /
+# operator_attested_at / f2_verified_closed:false + a provenance block.
+# EVERY other gate stays EXACTLY as it was (ENSEMBLE_UPGRADE_LIVE=1,
+# promote_entry_check cap/cooldown/quarantine/in_flight/adopt, integrity,
+# arm-time scripts floor, supervision, stop/swap/flip, livez/readyz/version,
+# soak, auto-rollback, handback). The daemon's tool lane keeps passing
+# --f2-verified-closed from the 3-factor arm and NEVER passes
+# --operator-attested.
+#
+# Exactly ONE attestation flag: both ⇒ ambiguous attestation ⇒ refuse.
+if [ "$UP_TARGET" = "live" ]; then
+    if [ "$F2_VERIFIED_CLOSED" = "1" ] && [ "$OPERATOR_ATTESTED" = "1" ]; then
+        _refuse f2-not-verified "promote refused (f2-not-verified): pass exactly ONE of --f2-verified-closed / --operator-attested (ambiguous attestation)"
+    fi
+    if [ "$F2_VERIFIED_CLOSED" != "1" ] && [ "$OPERATOR_ATTESTED" != "1" ]; then
+        _refuse f2-not-verified "promote refused (f2-not-verified): TARGET=live requires --f2-verified-closed (F2 user-origin forge lane verified closed — NEVER fabricate) OR --operator-attested (operator-attested; F2 NOT claimed closed); runbook §9 hard block; ENSEMBLE_UPGRADE_LIVE=1 remains a separate, still-required factor"
+    fi
 fi
 
 echo_env_triple
@@ -681,8 +720,42 @@ fi
 # rides the txn's window into the journal record. Additive fields only —
 # existing readers parse named fields and ignore extras (D4 splice
 # discipline). Demo/sandbox lanes stamp nothing (the flag is live-only).
+#
+# Outcome C: --operator-attested is the ALTERNATIVE attestation. Its stamp
+# carries operator_attested:true / operator_attested_at /
+# f2_verified_closed:false + the provenance block (the SIBLING contract's
+# journal_mark_operator_attested) — the F2 lane is NEVER claimed closed by
+# this branch. PROVENANCE_JSON is the compact provenance object the helper
+# records; it ALSO rides the 8a commit row (3rd arg) so the operator's
+# provenance survives the txn close. It is "" on every non-operator lane
+# (the commit row stays byte-identical there).
+PROVENANCE_JSON=""
+PROVENANCE_ROW_JSON=""
 if [ "$UP_TARGET" = "live" ] && [ "$F2_VERIFIED_CLOSED" = "1" ]; then
     journal_mark_f2_verified || journal_fail_loud "preflight: journal_mark_f2_verified (F2 attestation record)"
+elif [ "$UP_TARGET" = "live" ] && [ "$OPERATOR_ATTESTED" = "1" ]; then
+    # The displaced version = the PRE-TXN journal current (promote.sh's
+    # CURRENT-journal read, taken before journal_open_txn). OLD_CUR /
+    # CAPTURED_PREVIOUS are read LATER (flip-prep), so they are NOT
+    # available at this site; an empty CUR (virgin install) is passed as ""
+    # and the helper marks the field unavailable.
+    # FAIL-CLOSED BEFORE THE STOP: a provenance capture that cannot produce
+    # the required fields (uid/argv/ts) aborts the ceremony — no stop, no
+    # flip, and the txn is closed by journal_fail_loud's exit discipline.
+    # argv form = the slot-1 contract's exact shape (${args[@]+"${args[@]}"}
+    # — set -u robust even for an empty argv slice).
+    PROVENANCE_JSON="$(_provenance_build "$0" "$VERSION" "${CUR:-}" "forward" -- ${args[@]+"${args[@]}"})" \
+        || journal_fail_loud "preflight: provenance capture (required field unavailable — uid/argv/ts) — no stop, no flip"
+    # TWO forms of the SAME block (slot-1 contract, mirrors rollback.sh):
+    #   - the TXN stamp takes the RAW object — journal_mark_operator_attested
+    #     nests it itself ("provenance":{…});
+    #   - the 8a HISTORY row takes the block NESTED under `provenance`:
+    #     journal_splice.py's append-history REFUSES extra-fields that set the
+    #     reserved keys ts/event/detail/tag/version/release, and
+    #     _provenance_build emits a TOP-LEVEL `ts` — a raw object there is
+    #     refused, i.e. a loud journal_fail_loud AFTER the flip.
+    PROVENANCE_ROW_JSON="{\"provenance\":$PROVENANCE_JSON}"
+    journal_mark_operator_attested "$PROVENANCE_JSON" || journal_fail_loud "preflight: journal_mark_operator_attested (operator attestation record)"
 fi
 # P1 §5: stamp supervision=<state> / unit=<name|null> ADDITIVELY on the
 # open txn (D4 splice discipline — additive-only textual splice; existing
@@ -1235,8 +1308,21 @@ if [ -z "$gate_fail_reason" ]; then
         _COMMIT_DETAIL="${_COMMIT_DETAIL}; verify_elapsed_s=${HANDBACK_VERIFY_ELAPSED_S}s"
     fi
     _COMMIT_DETAIL="${_COMMIT_DETAIL})"
-    journal_history_append commit "$_COMMIT_DETAIL" \
-                                          || journal_fail_loud "commit: history append"
+    # Outcome C: the operator-attested lane carries the provenance block on
+    # the commit row too (the 3rd arg = the journal's extra-fields JSON) —
+    # the operator's provenance outlives the txn close. The block rides
+    # NESTED under `provenance` (PROVENANCE_ROW_JSON): journal_splice.py's
+    # append-history refuses extra-fields that set the reserved keys
+    # ts/event/detail/tag/version/release and _provenance_build emits a
+    # top-level `ts` — a RAW object would fail the 8a append AFTER the flip.
+    # EVERY other lane is byte-identical (the 2-arg call).
+    if [ "$OPERATOR_ATTESTED" = "1" ] && [ -n "$PROVENANCE_ROW_JSON" ]; then
+        journal_history_append commit "$_COMMIT_DETAIL" "$PROVENANCE_ROW_JSON" \
+                                              || journal_fail_loud "commit: history append"
+    else
+        journal_history_append commit "$_COMMIT_DETAIL" \
+                                              || journal_fail_loud "commit: history append"
+    fi
     _log "COMMITTED: current=$VERSION previous=${CAPTURED_PREVIOUS:-<none>}"
     retention_evict
     # D3-10/T3.11 (R8): per-run log retention — owner = THIS shell, still

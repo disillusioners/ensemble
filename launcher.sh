@@ -84,10 +84,10 @@ SWEEP_STALE_S=600             # in_flight older than this = orphaned txn.
 SWEEP_COOLDOWN_S=600          # cooldown armed after a sweep-rollback (ADR-005
                               # 10-min anti-flapping). ENTRY-side only
                               # (D-FA4.2): the sweep NEVER refuses on it.
-SWEEP_ROLLBACK_CAP_24H=3      # ADR-005 cap. ENTRY-side only (D-FA4.2): the
+SWEEP_ROLLBACK_CAP_24H=12     # ADR-005 cap. ENTRY-side only (D-FA4.2): the
                               # sweep itself always executes past the cap —
                               # refusing the recovery would strand the env on
-                              # an orphaned flip; reaching 3 arms halt +
+                              # an orphaned flip; reaching 12 arms halt +
                               # cooldown for the NEXT entry.
 SWEEP_LOCK_STALE_S=300        # rollback.lock.d heartbeat staleness (D5).
 SWEEP_LOCK_WAIT_S=0            # the launcher NEVER delays boot on a busy
@@ -124,7 +124,7 @@ HEARTBEAT_STALE_S=300          # mirror of lib.sh HEARTBEAT_STALE_S (lib.sh
                               # qualifying AMBIGUOUS observations after which
                               # the absent-class rollback becomes eligible.
                               # Mirrors the house "three strikes" flavour
-                              # (SWEEP_ROLLBACK_CAP_24H=3 above) and gives
+                              # (SWEEP_ROLLBACK_CAP_24H=12 above) and gives
                               # the daemon-side closer (which acts at the
                               # first tick past the 600s staleness gate)
                               # ample room to win the race.
@@ -4884,7 +4884,7 @@ _js_sweep_rollback_chain() {
         _log "HALT: sweep-rollback reached rollback cap ($new_cnt/$SWEEP_ROLLBACK_CAP_24H in 24h) — next promotes refused (entry-side)"
     fi
     _notify_once "sweep-rollback" \
-        "sweep-rollback executed: orphaned flipped txn (age ${age}s) rolled current back to $prev (from target ${target:-?}; source=$res_src evidence=${tier:-tierA}); counted toward the 3/24h cap + cooldown armed (ADR-024, disposition=${disposition})"
+        "sweep-rollback executed: orphaned flipped txn (age ${age}s) rolled current back to $prev (from target ${target:-?}; source=$res_src evidence=${tier:-tierA}); counted toward the 12/24h cap + cooldown armed (ADR-024, disposition=${disposition})"
     # AM-P2-20 — the counter file's lifecycle: the txn is CLOSED ⇒ the
     # tally is meaningless ⇒ the file is deleted (on ANY rollback path).
     _js_defer_counter_delete "$install_dir" "$(_js_serving_txn_identity "$inf" "$target")"
