@@ -4,8 +4,28 @@
 # ============================================================================
 # Manual, explicit rollback: lock → manifest gate on the target → stop →
 # launcher swap from the target release → repoint current → restart →
-# short re-gate → journal 'rollback' event (COUNTS toward the 3/24h cap,
-# ADR-005) → lock release.
+# short re-gate → journal event → lock release.
+#
+# DIRECTION-AWARE (promote-rollback-accounting, Emperor 2026-12-25: "First,
+# fix problem on the rollback count of promote. Also increase rollback limit
+# to 12 per 24h"). The vehicle flips `current` to whatever --to names, and
+# on this host it is the ONLY working live flip lane — so it has carried
+# FORWARD flips too (three of them exhausted the old 3/24h cap on
+# 2026-12-25 because every flip was journaled `rollback` and counted). The
+# direction is now derived from the two release identifiers (target vs the
+# displaced on-disk `current`, lib.sh _release_direction) and the journal
+# row follows it:
+#   forward  → event `promote`  — a forward flip is NOT a rollback: the 24h
+#              count does NOT move (read-only), no cap halt, no cooldown.
+#   backward → event `rollback` — a TRUE rollback, COUNTED toward the
+#              ROLLBACK_CAP_24H/24h cap (ADR-005; 12 since 2026-12-25).
+#   unknown  → the backward path, counted (conservative): a non-release-
+#              shaped version, no `current` symlink, or target == displaced.
+# BOTH rows carry a PROVENANCE block (lib.sh _provenance_build: user/uid/
+# sudo/invocation/unit/tty, the verbatim argv, the release identity
+# receipts) through the journal splice helper's additive extra-fields door.
+# A flip whose REQUIRED provenance (uid/argv/ts) cannot be captured is
+# REFUSED before any stop (exit 78) — no provenance, no flip.
 #
 # Target selection: the journal's `previous` by default; an explicit version
 # via --to <ver> (or VERSION=<ver>). A QUARANTINED target requires --force
@@ -14,9 +34,12 @@
 #
 # Differences from the AUTO-rollback (T5) by design:
 #   - no cooldown is armed (cooldown is the auto-path anti-flapping response;
-#     the cap count still applies — 3 rollbacks/24h of ANY kind arm halt)
+#     the cap count still applies to TRUE rollbacks — ROLLBACK_CAP_24H
+#     rollbacks/24h of ANY kind arm halt)
 #   - manual rollback is NOT subject to cooldown/cap entry refusal itself
 #     (D-FA4.2 entry-side ruling: the recovery never refuses on cap/cooldown)
+#   - the forward arm is NOT the commit ceremony: no soak, no nonce, no F2
+#     claim — the short re-gate is the whole verdict (stated on the row)
 #
 # USAGE:
 #   bash scripts/upgrade/rollback.sh demo                    # → previous
@@ -48,7 +71,7 @@ while [ $i -lt ${#args[@]} ]; do
             TO_VERSION="${args[$i]:-}"
             ;;
         --force) FORCE=1 ;;
-        -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,53p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "rollback: unknown flag '$arg' — see --help" >&2; exit 78 ;;
     esac
     i=$((i + 1))
@@ -298,6 +321,45 @@ else
     _warn "rollback: no binary_version in the target manifest — the hand-back version fast-fail stays INACTIVE (degraded-but-known); the re-gate's version comparison remains the defence"
 fi
 
+# ── Direction + provenance (promote-rollback-accounting, Emperor 2026-12-25) ─
+# UNDER THE LOCK: the DISPLACED version is read from the FILESYSTEM (`current`
+# symlink, normalized exactly like the pre-lock LIVE_LINK read above — a
+# leading releases/ stripped); absent/empty ⇒ "" (direction unknown). The
+# pre-lock LIVE_LINK is NOT reused here on purpose — the pointer may have
+# moved between the pre-lock read and the acquire; the under-lock read is
+# the one the row records. (The journal's `previous` is never consulted for
+# direction — D-P1.3: it can be stale, the N-2 walk bug.)
+DISPLACED="$(readlink "$INSTALL_DIR/current" 2>/dev/null)" || DISPLACED=""
+case "$DISPLACED" in releases/*) DISPLACED="${DISPLACED#releases/}" ;; esac
+DIRECTION="$(_release_direction "$TO_VERSION" "$DISPLACED")"
+# The provenance block is built BEFORE the stop and BEFORE the txn opens:
+# a flip whose REQUIRED provenance (uid/argv/ts) cannot be captured is
+# refused here — no stop, no flip, no open txn. `args` is the VERBATIM argv
+# captured at entry (argv[0..] of this invocation, no shift) — the row
+# records exactly what the operator typed.
+PROVENANCE_JSON=""
+if ! PROVENANCE_JSON="$(_provenance_build "$0" "$TO_VERSION" "$DISPLACED" "$DIRECTION" -- ${args[@]+"${args[@]}"})"; then
+    PROVENANCE_JSON=""
+    _warn "manual flip to $TO_VERSION refused: required provenance field unavailable (uid/argv/ts) — no stop, no flip"
+    journal_history_append halt "manual flip to $TO_VERSION refused: required provenance field unavailable (uid/argv/ts) — no stop, no flip" || true
+    lock_release
+    exit 78
+fi
+# The journal rows carry the block NESTED under `provenance`: the splice
+# helper's additive extra-fields door refuses a TOP-LEVEL `ts` (a reserved
+# entry key — ts/event/detail/tag/version/release); inside the object the
+# block's own `ts` is just a field. (journal_mark_operator_attested nests
+# its argument the same way — the one shape every reader expects.)
+PROVENANCE_ROW_JSON="{\"provenance\":$PROVENANCE_JSON}"
+_log "flip direction: $DIRECTION (target=$TO_VERSION displaced=${DISPLACED:-<none>}); provenance captured (argv tokens=${#args[@]})"
+case "$DIRECTION" in
+    forward) _log "forward flip: this run journals event promote and does NOT move the rollback_window_count (a forward flip is not a rollback)" ;;
+    backward) _log "true rollback: this run journals event rollback and COUNTS toward the $ROLLBACK_CAP_24H/24h window (ADR-005)" ;;
+    *)
+        _warn "DIRECTION-UNKNOWN: target=$TO_VERSION displaced=${DISPLACED:-<none>} — counted as a rollback (conservative)"
+        ;;
+esac
+
 # ── Transaction (D4) ────────────────────────────────────────────────────────
 #
 # THE displaced_version INVARIANT (B6): the txn record's `displaced_version`
@@ -422,9 +484,15 @@ if [ -z "$REGATE_FAIL" ] && [ -n "$TO_BIN_VERSION" ]; then
     gate_version "$TO_BIN_VERSION" > /dev/null || REGATE_FAIL="version mismatch"
 fi
 
-# ── Journal bookkeeping: counts toward the cap (ADR-005); NO cooldown arm ───
-# M5: the writes below are checked — a failure must not exit 0 "rolled
-# back" with the journal diverged from the repointed symlink.
+# ── Journal bookkeeping: the count follows the DIRECTION (ADR-005); NO
+#    cooldown arm — M5: the writes below are checked; a failure must not exit
+#    0 "rolled back" with the journal diverged from the repointed symlink.
+#    current/previous are written for BOTH directions (previous := the
+#    displaced release — the journal's pre-flip `current`). The 24h count:
+#      forward  → READ-ONLY (journal_rollback_count_24h — the number must NOT
+#                 move; no journal_count_rollback, no cooldown);
+#      backward/unknown → journal_count_rollback 0 (counted; unknown is the
+#                 conservative arm).
 OLD_CUR="$(_json_field "$J" current)"
 [ "$OLD_CUR" = "null" ] && OLD_CUR=""
 # ── §3.5.2 C-5 — the RECORD gate DEGRADES: after a COMMITTED repoint a
@@ -437,7 +505,11 @@ OLD_CUR="$(_json_field "$J" current)"
 JOURNAL_DEGRADED=0
 journal_set_current "$TO_VERSION"        || { journal_warn_loud "manual rollback: set_current $TO_VERSION"; JOURNAL_DEGRADED=1; }
 journal_set_previous "${OLD_CUR:-null}"  || { journal_warn_loud "manual rollback: set_previous ${OLD_CUR:-null}"; JOURNAL_DEGRADED=1; }
-NEW_COUNT="$(journal_count_rollback 0)" || { journal_warn_loud "manual rollback: counter (anti-flapping count lost — repair the journal)"; JOURNAL_DEGRADED=1; }
+if [ "$DIRECTION" = "forward" ]; then
+    NEW_COUNT="$(journal_rollback_count_24h)" || { journal_warn_loud "forward flip: window count read (anti-flapping view lost — repair the journal)"; JOURNAL_DEGRADED=1; }
+else
+    NEW_COUNT="$(journal_count_rollback 0)" || { journal_warn_loud "manual rollback: counter (anti-flapping count lost — repair the journal)"; JOURNAL_DEGRADED=1; }
+fi
 journal_close_txn                        || { journal_warn_loud "manual rollback: close_txn"; JOURNAL_DEGRADED=1; }
 if [ "$JOURNAL_DEGRADED" = "1" ] || [ "$JREAD" = "0" ]; then
     _CLOSURE_VERDICT="green"
@@ -446,14 +518,38 @@ if [ "$JOURNAL_DEGRADED" = "1" ] || [ "$JREAD" = "0" ]; then
         || _warn "the rollback disposition could NOT be recorded on the sidecar (the closure block) — the journal divergence is not recorded out-of-band"
 fi
 
+# The re-gate-fail halt precedes the event row for EVERY direction.
 if [ -n "$REGATE_FAIL" ]; then
-    journal_history_append halt "manual rollback to $TO_VERSION landed but re-gate FAILED ($REGATE_FAIL) — halt-for-human (ADR-028)"
+    journal_history_append halt "manual rollback to $TO_VERSION landed but re-gate FAILED ($REGATE_FAIL) — halt-for-human (ADR-028)" "$PROVENANCE_ROW_JSON"
     _warn "HALT-FOR-HUMAN: rolled back to $TO_VERSION but re-gate failed ($REGATE_FAIL) — human picks the next step"
     lock_release
     exit 78
 fi
 
-journal_history_append rollback "manual rollback → $TO_VERSION (re-gate green; window count $NEW_COUNT/$ROLLBACK_CAP_24H)"
+if [ "$DIRECTION" = "forward" ]; then
+    # ── FORWARD flip: a promote through the vehicle — NOT a rollback ──────
+    # Event `promote` (the retirement census's version evidence is carried by
+    # the entry's own fields, never by this prose — the detail stays free of
+    # prev=/captured_previous= shaped text, which the archive-fact regexes
+    # read). The count did NOT move; there is NO cap halt on this arm (a
+    # forward flip cannot arm the anti-flapping halt). NOT the commit
+    # ceremony — no soak, no nonce, no F2 claim; the short re-gate above is
+    # the whole verdict, and the row says so.
+    journal_history_append promote "forward flip via rollback vehicle → $TO_VERSION (displaced ${DISPLACED:-<none>}; short re-gate green; NOT the commit ceremony — no soak, no nonce; window count unchanged $NEW_COUNT/$ROLLBACK_CAP_24H)" "$PROVENANCE_ROW_JSON" \
+        || _warn "forward flip to $TO_VERSION is COMMITTED but its promote history row (with provenance) could NOT be appended — the journal diverges from the repointed symlink; repair the journal (current/previous were written)"
+    retention_evict
+    lock_release
+    _log "forward flip complete: current=$TO_VERSION serving ${TO_BIN_VERSION:-?}; window count unchanged $NEW_COUNT/$ROLLBACK_CAP_24H (NOT counted — a forward flip is not a rollback)"
+    exit 0
+fi
+
+# ── TRUE rollback / unknown direction (counted as a rollback) ──────────────
+if [ "$DIRECTION" = "unknown" ]; then
+    _RB_DETAIL="direction=unknown (conservative: counted as rollback) — manual rollback → $TO_VERSION (re-gate green; window count $NEW_COUNT/$ROLLBACK_CAP_24H)"
+else
+    _RB_DETAIL="manual rollback → $TO_VERSION (re-gate green; window count $NEW_COUNT/$ROLLBACK_CAP_24H)"
+fi
+journal_history_append rollback "$_RB_DETAIL" "$PROVENANCE_ROW_JSON"
 if [ "$NEW_COUNT" -ge "$ROLLBACK_CAP_24H" ]; then
     journal_history_append halt "rollback cap $ROLLBACK_CAP_24H/24h reached via manual rollback (count=$NEW_COUNT) — promotes refused until the window resets"
     _warn "rollback complete (serving $TO_BIN_VERSION on :$PORT) BUT cap reached — subsequent promotes will refuse (halt-for-human)"
