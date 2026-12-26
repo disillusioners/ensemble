@@ -29,6 +29,7 @@ The leader's report MUST carry:
 `open-objections: N`
 
 No objection may be silently dropped.
+The leader records the terminal state both as a JSON block in the guard's format (terminal_state, cycle, cap, objections each with its disposition, open_objection_count, shipped) and as those two report lines, and the two MUST agree — a mismatch is a defect, not a formatting nit.
 
 ## Fan-in escape valve
 

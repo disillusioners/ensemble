@@ -202,3 +202,52 @@ def test_illegal_proceed_refused():
     assert d.well_formed is False
     assert d.may_proceed is False
     assert d.may_ship is False
+
+
+# ---- bridge (report vs recorded state) pins ----
+
+def _report(ts, n):
+    return f"loop-terminal-state: {ts}\nopen-objections: {n}\n"
+
+
+def test_bridge_agreement_green():
+    m = _import_guard()
+    st = _green_state()
+    d = m.evaluate_report_against_state(_report("DISPOSITIONED", 0), st)
+    assert d.well_formed is True
+    assert d.may_proceed is True
+    assert d.may_ship is True
+    assert d.errors == []
+
+
+def test_bridge_missing_report_line_fail_closed():
+    m = _import_guard()
+    st = _green_state()
+    d = m.evaluate_report_against_state("open-objections: 0\n", st)
+    assert d.well_formed is False
+    assert d.may_proceed is False
+    assert d.may_ship is False
+
+
+def test_bridge_state_disagreement_fail_closed():
+    m = _import_guard()
+    st = _green_state()
+    d = m.evaluate_report_against_state(_report("APPROVED", 0), st)
+    assert d.well_formed is False
+    assert d.may_proceed is False
+
+
+def test_bridge_open_count_disagreement_fail_closed():
+    m = _import_guard()
+    st = _green_state()
+    d = m.evaluate_report_against_state(_report("DISPOSITIONED", 1), st)
+    assert d.well_formed is False
+    assert d.may_proceed is False
+
+
+def test_bridge_approved_with_open_objection_fail_closed():
+    m = _import_guard()
+    d = m.evaluate_report_against_state(_report("APPROVED", 0), _red_open_state())
+    assert d.well_formed is False
+    assert d.may_proceed is False
+    assert d.may_ship is False

@@ -297,6 +297,130 @@ def evaluate(state: Union[Mapping[str, Any], str, Path, None]) -> AdaptiveLoopDe
     )
 
 
+# Report-line spellings shipped by the adaptive leader prompt.
+_REPORT_TS_RE = re.compile(
+    r"^\s*loop-terminal-state:\s*(APPROVED|DISPOSITIONED|ESCALATED)\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_REPORT_OC_RE = re.compile(
+    r"^\s*open-objections:\s*(\d+)\s*$", re.IGNORECASE | re.MULTILINE
+)
+
+
+def _parse_report_lines(report_text):
+    """Return (terminal_state or None, open_count or None, errors)."""
+    errors = []
+    ts = None
+    oc = None
+    if not isinstance(report_text, str):
+        report_text = "" if report_text is None else str(report_text)
+    m_ts = _REPORT_TS_RE.search(report_text)
+    if not m_ts:
+        errors.append("missing or unparseable report line: loop-terminal-state: <APPROVED|DISPOSITIONED|ESCALATED>")
+    else:
+        ts = m_ts.group(1).strip().upper()
+        ts = _TERMINAL_ALIASES.get(ts, ts)
+        if ts not in VALID_TERMINAL_STATES:
+            errors.append(f"unparseable report terminal state: {m_ts.group(1)!r}")
+            ts = None
+    m_oc = _REPORT_OC_RE.search(report_text)
+    if not m_oc:
+        errors.append("missing or unparseable report line: open-objections: N")
+    else:
+        oc = int(m_oc.group(1))
+    return ts, oc, errors
+
+
+def evaluate_report_against_state(report_text, state):
+    """Cross-check a leader's prose report against a recorded state artifact.
+
+    Fails closed on any disagreement; returns the existing AdaptiveLoopDecision
+    shape with cross-check errors appended (no new decision vocabulary).
+    """
+    cross_errors = []
+    report_ts, report_oc, report_errors = _parse_report_lines(report_text)
+    cross_errors.extend(report_errors)
+
+    # Parse the recorded artifact with the existing parser.
+    st = {}
+    try:
+        if isinstance(state, Mapping):
+            st = dict(state or {})
+        else:
+            st = parse_recorded_state(state)
+            st = dict(st or {})
+    except Exception as exc:  # fail closed
+        cross_errors.append(f"unparseable recorded state: {exc!r}")
+        st = {}
+
+    base = evaluate(st)
+
+    raw_artifact_ts = st.get("terminal_state", st.get("terminalState")) if isinstance(st, Mapping) else None
+    artifact_ts = raw_artifact_ts
+    if isinstance(artifact_ts, str):
+        artifact_ts = artifact_ts.strip().upper()
+        artifact_ts = _TERMINAL_ALIASES.get(artifact_ts, artifact_ts)
+
+    computed_open = base.open_objections
+
+    # terminal-state disagreement
+    if report_ts is not None and isinstance(artifact_ts, str) and artifact_ts in VALID_TERMINAL_STATES:
+        if report_ts != artifact_ts:
+            cross_errors.append(
+                f"report terminal_state {report_ts} disagrees with recorded artifact {artifact_ts}"
+            )
+
+    # open-count disagreement (report vs computed from artifact objections)
+    if report_oc is not None:
+        if report_oc != computed_open:
+            cross_errors.append(
+                f"report open-objections {report_oc} disagrees with computed {computed_open}"
+            )
+
+    # artifact carries an open objection while report claims a non-escalating state
+    if computed_open > 0 and report_ts in ("APPROVED", "DISPOSITIONED"):
+        cross_errors.append(
+            "recorded artifact carries an open objection but report claims a non-escalating state"
+        )
+
+    # artifact claims proceeded/shipped while an objection is open
+    try:
+        claim = _proceed_claim(st) if isinstance(st, Mapping) else False
+    except Exception:
+        claim = False
+    if claim and computed_open > 0:
+        cross_errors.append("recorded state claims proceed/ship while an objection is open")
+
+    # Also honor explicit proceeded/shipped flags.
+    if isinstance(st, Mapping):
+        for key in ("proceeded", "shipped"):
+            v = st.get(key)
+            if v is True and computed_open > 0:
+                cross_errors.append(f"recorded state {key}=true while an objection is open")
+                break
+
+    all_errors = list(base.errors) + cross_errors
+    well_formed = bool(base.well_formed) and (len(cross_errors) == 0)
+    may_proceed = bool(base.may_proceed) and (len(cross_errors) == 0)
+    may_ship = bool(base.may_ship) and (len(cross_errors) == 0)
+
+    return AdaptiveLoopDecision(
+        terminal_state=base.terminal_state,
+        open_objections=base.open_objections,
+        recorded_open_count=base.recorded_open_count,
+        well_formed=well_formed,
+        may_proceed=may_proceed,
+        may_ship=may_ship,
+        escalated=base.escalated,
+        errors=all_errors,
+    )
+
+
+def evaluate_report(report_text, state):
+    """Alias for :func:`evaluate_report_against_state`."""
+    return evaluate_report_against_state(report_text, state)
+
+
 def decide(state):
     """Alias for :func:`evaluate`."""
     return evaluate(state)
