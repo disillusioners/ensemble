@@ -385,13 +385,19 @@ A manual request with NO sample is refused (the override needs honest telemetry)
 
 ### 7.5 The hourly row's honesty contract
 
-The wake: (1) runs `disk_watchdog_status`; (2) requests a `timer` run ONLY when
-the timer path can actually dispatch — no reclaim lane in flight (the census
-counts are empty AND every `anchors[].admissible` is true), no anchor blocking,
-and not in backoff (`spacing.in_backoff` false, `spacing.next_auto_dispatch_at`
-passed, `post_void_backoff_until` passed) — otherwise it REPORTS ONLY; (3) at
-the critical level it makes NO run-now request (the metric path owns that bypass
-and dispatches immediately); (4) it never messages the human's chat.
+The wake: (1) runs `disk_watchdog_status`; (2) requests a `timer` run ONLY
+when WORK IS DUE (status.work_due is true: a sustained breach OR
+aged_stage_trees.count >= 1) AND the timer path can actually dispatch — no
+reclaim lane in flight (the census counts are empty AND every
+`anchors[].admissible` is true), no anchor blocking, and not in backoff
+(`spacing.in_backoff` false, `spacing.next_auto_dispatch_at` passed,
+`post_void_backoff_until` passed) — otherwise it REPORTS ONLY; (3) it NEVER
+requests trigger="manual" (the manual trigger is the operator's bypass); (4) at
+the critical level it makes NO run-now request (the metric path owns that
+bypass and dispatches immediately); (5) it never deletes anything itself (the
+evaluator authorises the stage-tree leg and the LANE runs the Stage-Tree Close
+Gate); (6) it never messages the human's chat. The watchdog service owns the
+two-sample decision — this schedule is a backstop, not the mechanism.
 
 ---
 

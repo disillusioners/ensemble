@@ -282,6 +282,8 @@ class DiskWatchdogService:
         self._onloop_tasks: set = set()
         # M3a: last stage-tree census result (for status() view).
         self._last_stage_tree_census: Any = None
+        # M4: last backstop health state (for recovery notice).
+        self._backstop_health_state: str | None = None
 
     # ── lifecycle ───────────────────────────────────────────────────────
 
@@ -1801,6 +1803,14 @@ class DiskWatchdogService:
         self._maybe_emit_critical_alert()
         self._maybe_run_owner_tap()
         self._maybe_run_deleted_open()
+        # M4 fail-loud: observe the backstop row's health EVERY tick and
+        # notice on RED / on recovery. Never opens the row; observes only.
+        try:
+            self._tick_backstop_health()
+        except Exception:  # noqa: BLE001 — never kill the tick
+            logger.warning(
+                "[disk-watchdog] backstop health tick failed", exc_info=True
+            )
         if sample is not None:
             return
         age = self.sampler.last_sample_age_seconds()
@@ -1830,6 +1840,76 @@ class DiskWatchdogService:
                 room_key=ROOM_KEY_HEALTH,
             )
         )
+
+    def _tick_backstop_health(self) -> None:
+        """M4 fail-loud: observe the backstop row's health on every tick.
+
+        Emits ONE critical notice when RED (deduped per key) and ONE
+        ``resolved`` notice on a red->green transition.  Observes only —
+        never opens the row, never bypasses ``on_no_data=closed``.
+        """
+        try:
+            from . import schedule_health as _sh
+
+            health = _sh.evaluate_backstop_health()
+        except Exception as exc:  # noqa: BLE001 — fail-closed
+            from .schedule_health import BackstopHealth
+
+            health = BackstopHealth(
+                state="red",
+                reason=f"definition_unreadable",
+                metric="",
+                detail=str(exc),
+            )
+
+        prev = self._backstop_health_state
+        self._backstop_health_state = health.state
+
+        if health.state == "red":
+            self._hand_off(
+                self._alert_once(
+                    key=("backstop_health", "red"),
+                    severity="critical",
+                    state="firing",
+                    text=(
+                        "disk watchdog backstop health RED: metric="
+                        f"{health.metric!r} reason={health.reason!r} "
+                        f"system_key={BACKSTOP_SYSTEM_KEY!r}"
+                    ),
+                    used_ratio=0.0,
+                    avail_bytes=0,
+                    payload={
+                        "metric": health.metric,
+                        "reason": health.reason,
+                        "system_key": BACKSTOP_SYSTEM_KEY,
+                        "health": "red",
+                    },
+                    cfg=self.config,
+                    room_key=ROOM_KEY_HEALTH,
+                )
+            )
+        elif prev == "red":
+            self._hand_off(
+                self._alert_once(
+                    key=("backstop_health", "green"),
+                    severity="critical",
+                    state="resolved",
+                    text=(
+                        "disk watchdog backstop health RESOLVED: metric="
+                        f"{health.metric!r} system_key={BACKSTOP_SYSTEM_KEY!r}"
+                    ),
+                    used_ratio=0.0,
+                    avail_bytes=0,
+                    payload={
+                        "metric": health.metric,
+                        "reason": "resolved",
+                        "system_key": BACKSTOP_SYSTEM_KEY,
+                        "health": "green",
+                    },
+                    cfg=self.config,
+                    room_key=ROOM_KEY_HEALTH,
+                )
+            )
 
     # ── S1: sample retention ────────────────────────────────────────────
 
