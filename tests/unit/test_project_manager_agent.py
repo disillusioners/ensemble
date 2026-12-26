@@ -1238,3 +1238,16 @@ class TestPlaneSurfaceDriftAlarm:
         assert drift == {"plane_list_issues:read"}, (
             f"Drift alarm must flag the removed verb. Got: {sorted(drift)}"
         )
+
+
+# 2026-12-26 (mutation m5): re-inserting the stale Closing line
+# "I have dispatched to `leader` and am awaiting the report" into
+# agents/project-manager/workflow.md must RED this node.
+def test_pm_workflow_no_stale_leader_dispatch():
+    text = WORKFLOW_PATH.read_text(encoding="utf-8")
+    assert "dispatched to `leader`" not in text, (
+        "PM workflow.md must not contain 'dispatched to `leader`'"
+    )
+    assert "spawn a replacement leader" not in text, (
+        "PM workflow.md must not contain 'spawn a replacement leader'"
+    )
