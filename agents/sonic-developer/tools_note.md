@@ -42,7 +42,7 @@ KNOWLEDGE-WRITE CONTRACT: the developer MAY write one `experience()` record at t
 - `midflight`: not in my allow set — progress rides the module reports and my final
   report.
 - `system_upgrade`, `mcp_rpc`, `wedge-capture`, `secrets`: **ABSENT** — privileged
-  categories that belong to the expert team, never to a speed lane.
+  categories reserved for the MANUAL-ONLY expert team (user-invoked); never a speed lane.
 - `service`, `mcp`, `chart`, `council`: not in my allow set — the allowed categories
   map to an implicit spawn set of exactly: `sonic-coder` and `giter` (my
   `team_members`), the knowledge lane's support agents (`explorer`/`kb-writer` via

@@ -747,11 +747,18 @@ class TestManagedKeysConsistency:
         # services.legacy_qa_template_conversion_enabled (the S2
         # operator kill switch; its own ``services`` raw-yaml section
         # accessor). Plain registry-tracker update.
-        assert len(MANAGED_KEYS) == 45
+        # RE-PINNED 45 -> 46 (commission adaptive-team, the expert-team
+        # fence): ONE new DB/ENV-ONLY ManagedKeySpec —
+        # expert_team_fence_enabled (the "expert team is manual-only"
+        # override; config_path=None, so there is NO backing Config field
+        # and no yaml tier; default True = the fence is ARMED). Plain
+        # registry-tracker update — the census follows the registry.
+        assert len(MANAGED_KEYS) == 46
         EXPECTED_MANAGED_KEYS = frozenset({
             "decision_global_enabled",
             "decision_seam_snapshot_l3_selection_enabled",
             "decision_seam_snapshot_l3_selection_stage",
+            "expert_team_fence_enabled",
             "instance_supersession_enabled",
             "instance_supersession_read_error_mode",
             "limits.background_admission_bound",

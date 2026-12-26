@@ -60,6 +60,15 @@ historical append-only convention is deliberately BROKEN for this lane: the
 "futurer before ba" ordering WINS and ``ba`` STAYS the tail member.  The
 tool grants are UNCHANGED again (a roster member is not a tool grant).
 
+Handover-TARGET amendment (2026-12-25, adaptive-sweep lane): the handover
+pickup target moves from the expert team to the ADAPTIVE team
+(``adaptive-leader``); the expert team (``leader``) is MANUAL-ONLY
+(user-invoked) and no lane routes to it.  The protocol SHAPE is unchanged —
+only the ``recommendation:`` field VALUE moves (see
+``HANDOVER_REPORT_FIELDS``).  Ruling D's "expert team" vocabulary stays as
+the dated record of the 2026-11-14 ruling; it is not re-applied to the
+handover target.
+
 Three layers:
 
   --static      stdlib-only contract checks against the real tree.
@@ -564,7 +573,11 @@ HANDOVER_REPORT_FIELDS = (
     "leader-assessment:",
     "work-state:",
     "override:",
-    "recommendation: reroute to the expert team",
+    # Re-pinned 2026-12-25 (adaptive-sweep lane): the handover TARGET moved from
+    # the expert team to the ADAPTIVE team (`adaptive-leader`); the expert team
+    # is MANUAL-ONLY (user-invoked) and no lane routes to it.  The SHAPE is
+    # unchanged — only this field's VALUE moves.
+    "recommendation: reroute to the adaptive team (`adaptive-leader`)",
 )
 # ---- Ruling C: override paths + no-silent-downgrade ----
 OVERRIDE_TOKENS = ("USER OVERRIDE", "ARI OVERRIDE", "LEADER OVERRIDE")
@@ -589,10 +602,10 @@ EXPECTED_POK_AUDIENCE = {
 
 # Ari note (Ruling A/D rework of the sonic triage section).
 ARI_RULE = "agents/ari/rule.md"
-ARI_HEADING = "### Sonic Team (Default) — Expert Team for Genuinely Heavy Work"
+ARI_HEADING = "### Sonic Team (Default) — Adaptive Team for Big / Complicated Work — Expert Team Manual-Only"
 ARI_ANCHORS = [
     "Routing is by COMPLEXITY, not paths",
-    "roughly 80–90% of tasks",
+    "MANUAL-ONLY",
     "never silently downgrade a recorded complexity verdict",
 ]
 _BACKING_NOTE_TOKEN = "backed by Plane"
@@ -608,7 +621,11 @@ SEAL_DICT_NAME = "SEALED_SHA_BASELINES"
 # manifest — 217 -> 221.  Prior value: 217.  The row COUNT is fixed by the tree,
 # not by a hand-edit — edit only after a regen.
 # 2026-12-22 (futurer agent lane): +4 futurer prompt artifacts = 225, re-stamped in the SAME change by the ONE generator run. Prior value: 221.
-EXPECTED_BASELINE_ROWS = 225
+# 2026-12-26 (adaptive-team reconcile lane, merge d8ddfa75c): the adaptive
+# team (adaptive-leader / adaptive-planner / adaptive-reviewer) adds 3 x 4
+# versioned artifacts = +12 -> 237, re-stamped in the SAME change by the ONE
+# generator run.  Prior value: 225.
+EXPECTED_BASELINE_ROWS = 237
 EXPECTED_SEAL_ROWS = 35
 SONIC_ARTIFACTS = ("soul.md", "rule.md", "workflow.md", "tools_note.md")
 SONIC_BASELINE_PATHS = tuple(
@@ -616,6 +633,19 @@ SONIC_BASELINE_PATHS = tuple(
     for agent in SONIC_AGENTS
     for artifact in SONIC_ARTIFACTS
 )  # 20 rows
+
+# Adaptive team (merged d8ddfa75c): its OWN dir files are legitimate A9
+# residents.  Derived from the dirs — meta.json + the 4 prompt artifacts per
+# dir = 15 paths; never hand-listed.  The fence meaning is unchanged: the
+# EXPERT-TEAM agent dirs (agents/leader/**, agents/planner/**, ...) stay
+# UNTOUCHED by any lane judged against AGENTS_FENCE_BASE.
+ADAPTIVE_AGENTS = ("adaptive-leader", "adaptive-planner", "adaptive-reviewer")
+ADAPTIVE_TEAM_FILES = ("meta.json",) + SONIC_ARTIFACTS
+ADAPTIVE_TEAM_PATHS = tuple(
+    f"agents/{agent}/{name}"
+    for agent in ADAPTIVE_AGENTS
+    for name in ADAPTIVE_TEAM_FILES
+)  # 15 paths
 
 # ---- FROZEN [sonic-llm-pins-v3] (combined spec §1/§2.2 + D-B: developer
 # joins the judgment class at "agentic"; coder/tester stay "coding";
@@ -1063,15 +1093,24 @@ def a8_ari_pins(fx: Fixture, run_generator_check: bool = False) -> None:
 
 def a9_steady_team(fx: Fixture) -> None:
     """A9: changed agents/ set (committed UNION worktree) = sonic-* + baseline
-    + exactly ari/rule.md; positive shape: sonic dirs present.
+    + exactly ari/rule.md + the adaptive team's own files; positive shape:
+    sonic dirs present.
 
     v0.30.5: the fence base is this lane's base commit (3f45cd6dd), so the
     only non-sonic, non-baseline agent change this lane may make is the Ari
     note.  The expert-team agent dirs stay UNTOUCHED (the dispatcher fence).
+
+    2026-12-26 (adaptive-team reconcile, merge d8ddfa75c): the adaptive
+    team's own dir files (meta.json + soul/rule/workflow/tools_note per dir,
+    ADAPTIVE_TEAM_PATHS) are admitted into the expected set — derived from
+    the dirs, never hand-listed.  The fence meaning is unchanged: expert-team
+    agent dirs (leader / planner / developer / reviewer / ...) stay UNTOUCHED,
+    and AGENTS_FENCE_BASE does NOT move.
     """
     residual = [p for p in fx.agents_changed
                 if not p.startswith("agents/sonic-")
-                and p != BASELINE_FILE]
+                and p != BASELINE_FILE
+                and p not in ADAPTIVE_TEAM_PATHS]
     if sorted(residual) != [ARI_RULE]:
         raise CheckFailure("A9", f"unexpected agents/ edit: {residual or '(none)'}")
     if ARI_RULE not in fx.agents_changed:
@@ -1582,7 +1621,7 @@ def _good_leader_workflow() -> str:
         "leader-assessment: <mine>\n"
         "work-state: <branch/worktree/sha>\n"
         "override: <none | user:... | ari:...>\n"
-        "recommendation: reroute to the expert team\n\n"
+        "recommendation: reroute to the adaptive team (`adaptive-leader`)\n\n"
         f"{NO_DOWNGRADE_SENTENCE}. A proceed-under-override report carries "
         "`handover-verdict: <original complexity> — overridden by <user|ari>`.\n\n"
         f"{PACKS_REGISTRY} is the shared pack registry — gate-verifiable = registered.\n\n"
@@ -1789,9 +1828,10 @@ def build_good_fixture() -> Fixture:
             "- \"Help me set up project X\" — could be quick or huge; **ask** if unclear\n\n"
             f"{ARI_HEADING}\n\n"
             "Routing is by COMPLEXITY, not paths. Most project work defaults to the\n"
-            "sonic team — roughly 80–90% of tasks. The expert team takes genuinely\n"
-            "heavy, high-complexity work. A sonic handover re-routes to the expert\n"
-            "team; I never silently downgrade a recorded complexity verdict.\n\n"
+            "sonic team (`sonic-leader`). Big/complicated project work routes to the\n"
+            "adaptive team (`adaptive-leader`). The expert team (`leader`) is\n"
+            "MANUAL-ONLY — invoked only when the Emperor explicitly names it.\n"
+            "handover re-routes to the adaptive team; I never silently downgrade a recorded complexity verdict.\n\n"
             "---\n\n"
             "### Always Watch Jobs You Create\n\n"
             "Note: the PM interface is currently backed by Plane — an implementation\n"

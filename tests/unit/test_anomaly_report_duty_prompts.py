@@ -112,8 +112,8 @@ HOME_ORDER: tuple[str, ...] = ("rule.md", "workflow.md", "soul.md")
 #: agent carries the byte-identical duty block as the LAST top-level
 #: section of its ``rule.md`` → 55 walk + 2 specials = 57 total.
 #: (Prior values before this change: 54 walk / 56 total.)
-EXPECTED_TOTAL = 57
-EXPECTED_WALK = 55
+EXPECTED_TOTAL = 60
+EXPECTED_WALK = 58
 EXPECTED_SPECIALS = 2
 
 #: The underscore specials — the two dirs the id-collapsed walk skips.
@@ -251,7 +251,7 @@ SEAL_UNTOUCHED_BASE_VALUES: dict[str, str] = {
 #: The COUNT is pinned so a NEW versioned artifact cannot appear
 #: silently.  PIN = GENERATOR OUTPUT COUNT.
 BASELINE_FILE = AGENTS_DIR / ".prompt-artifacts.sha256"
-BASELINE_EXPECTED_ENTRIES = 225
+BASELINE_EXPECTED_ENTRIES = 237
 
 
 # ---------------------------------------------------------------------------

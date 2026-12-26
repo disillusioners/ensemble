@@ -286,6 +286,14 @@ The handover suggestion is a RECOMMENDATION, never a hard stop. The pause → ha
   ```
 - **No-silent-downgrade:** an override NEVER rewrites `complexity:` — it only fills `override:` and flips `recommendation:`; a proceed-under-override final report additionally carries `handover-verdict: <original complexity> — overridden by <user|ari>` so the original verdict stays visible. A HANDOVER-REPORT missing `complexity:` or `override:` is malformed and rejected upward.
 
+### Handover-target supersession — ADAPTIVE team (2026-12-25)
+
+*Dated 2026-12-25; supersedes the pickup target of Ruling A / the Handover protocol as agreed above. The rows and quotes above stay as the dated record — they are NOT rewritten.*
+
+The handover TARGET moves from the expert team to the **ADAPTIVE team (`adaptive-leader`)**: a complexity handover (and every routine hand-off) now goes to `adaptive-leader`, and the expert team (`leader`) is retired to **MANUAL-ONLY (user-invoked)** — no lane routes to it. The protocol's SHAPE is unchanged (pause → `handover suggestion:` → leader adjudication → HANDOVER-REPORT to Ari; overrides C-a/b/c; no-silent-downgrade); only the pickup target moves, and the HANDOVER-REPORT's `recommendation:` value becomes `reroute to the adaptive team` + the `adaptive-leader` agent id.
+
+Operative surfaces: `agents/sonic-leader/{soul,rule,workflow,tools_note}.md`, `agents/sonic-developer/{rule,tools_note}.md`, the re-pinned `test/packs/sonic_agent_defs_checks.py` (the `recommendation:` field constant), and the re-stamped `agents/.prompt-artifacts.sha256` rows.
+
 ### Steady-team lesson supersession
 
 The lesson "daemon work never gets routed to sonic" (recorded 2026-11-14) is **SUPERSEDED by Ruling A**. It was NOT found in any repo file (`.agents/**/LESSONS/` or elsewhere) in this worktree's committed content — presumed a POK / critical-note entry, which this lane does NOT write (the dispatcher owns POK writes). Recommended disposition: mark it superseded by Ruling A (`--disputed` or a curated supersede) and re-word any surviving critical note to "complexity, not paths; default sonic team; expert team for genuinely heavy work".

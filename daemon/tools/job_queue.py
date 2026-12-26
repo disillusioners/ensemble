@@ -1834,6 +1834,33 @@ def create_job_tools(
         service default (FIFO for task jobs).
         """
         try:
+            # ── The expert-team fence (mechanical, manual-only) ──────────
+            # Dispatching the expert root ("leader") requires a LIVE
+            # user-origin window on the CALLING instance. The decision
+            # lives in ``daemon/services/expert_team_fence.py`` (the
+            # single home of the predicate + the typed refusal); the
+            # ENFORCEMENT lives HERE — inside the action's own
+            # implementation path, so no outer wrapper can bypass it.
+            # The caller identity is the FACTORY-CLOSED
+            # ``current_instance_id`` (never a caller-supplied argument);
+            # a missing/empty caller instance means NO window, which
+            # REFUSES.
+            from daemon.services.expert_team_fence import (
+                evaluate_expert_team_dispatch,
+            )
+
+            fence_refusal = evaluate_expert_team_dispatch(
+                manager,
+                target_agent_id=agent_id,
+                caller_agent_id=caller_agent_id,
+                caller_instance_id=current_instance_id,
+                action="job_create",
+            )
+            if fence_refusal is not None:
+                return {
+                    "error": fence_refusal.message,
+                    "reason": fence_refusal.token,
+                }
             # MAJOR-1(a) (P2.2 fix pass 2026-08-23) + MINOR-B (P2.2
             # carry-over, closed P2.3 B3.5): the source derivation is
             # server-side-UNCONDITIONAL — NO caller-supplied ``source`` is
@@ -2588,6 +2615,32 @@ def create_job_tools(
             instance_meta = manager._instance_repository.get(instance_id)
             if instance_meta is None:
                 return {"error": f"Instance {instance_id} not found"}
+            # ── The expert-team fence (mechanical, manual-only) ──────────
+            # Continuing a job whose instance is an expert-root instance
+            # ("leader") IS a dispatch of the expert team — the continued
+            # job's agent is the target. The decision lives in
+            # ``daemon/services/expert_team_fence.py`` (the single home of
+            # the predicate + the typed refusal); the ENFORCEMENT lives
+            # HERE — inside the action's own implementation path. The
+            # caller identity is the FACTORY-CLOSED ``current_instance_id``
+            # (never a caller-supplied argument); a missing/empty caller
+            # instance means NO window, which REFUSES.
+            from daemon.services.expert_team_fence import (
+                evaluate_expert_team_dispatch,
+            )
+
+            fence_refusal = evaluate_expert_team_dispatch(
+                manager,
+                target_agent_id=getattr(instance_meta, "agent_id", None),
+                caller_agent_id=caller_agent_id,
+                caller_instance_id=current_instance_id,
+                action="job_continue",
+            )
+            if fence_refusal is not None:
+                return {
+                    "error": fence_refusal.message,
+                    "reason": fence_refusal.token,
+                }
             # ── B8 (chat-bound instance lifecycle) — the supersession fence ──
             # The COMPLETED-continue branch is a FREE revive (deliberately
             # exempt from the revive-once guard) and the crash window can

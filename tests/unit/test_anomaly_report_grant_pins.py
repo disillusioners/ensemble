@@ -80,8 +80,8 @@ CATEGORY = "nest-report"
 #: agent carries the grant EXPLICITLY, appended last (the trailing-order
 #: discipline preserved) → 55 explicit / 57 total meta-bearing dirs.
 #: (Prior values before this change: 54 explicit / 56 total meta.)
-EXPECTED_EXPLICIT = 55
-EXPECTED_TOTAL_META = 57
+EXPECTED_EXPLICIT = 58
+EXPECTED_TOTAL_META = 60
 #: The ONE agent that inherits instead of carrying an explicit entry.
 INHERITANCE_EXCEPTIONS: frozenset[str] = frozenset({"watcher"})
 #: Agents whose NON-EMPTY allow predates their sweep class and
@@ -128,6 +128,9 @@ GRANT_POST_TAIL: frozenset[str] = frozenset({
     "send_message",
     "subtree_messages",
     "subtree_status",
+    "job_pause",
+    "job_resume",
+    "shared_meta_kv",
 })
 
 #: The re-pinned allow-array constants — the file, the constant name and

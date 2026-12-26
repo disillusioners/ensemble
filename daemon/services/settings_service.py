@@ -1023,6 +1023,32 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
             "tick — the registry key alone is void)."
         ),
     ),
+    # ── the expert-team fence (the "expert team is manual-only" gate) ──
+    # DB/ENV-ONLY, config_path=None (so there is NO backing Config field
+    # and NO yaml tier); read PER DISPATCH via get_overrides() (the wedge
+    # precedent), never at boot — the registry key alone is void.
+    # DEFAULT True = the fence is ARMED: the ABSENCE of the key means the
+    # expert root ("leader") may be dispatched only from a turn carrying
+    # a live user-origin window. False DISARMS the fence and re-opens
+    # non-user dispatch of the expert team (the Emperor's re-open).
+    "expert_team_fence_enabled": ManagedKeySpec(
+        key="expert_team_fence_enabled",
+        config_path=None,  # DB/ENV-ONLY — no backing Config field (consumed per-dispatch via get_overrides())
+        env_var="EXPERT_TEAM_FENCE_ENABLED",
+        value_type="bool",
+        default=True,
+        requires_restart=False,
+        sensitive=False,
+        description=(
+            "The expert-team ('leader') MANUAL-ONLY fence. DEFAULT ON: the "
+            "absence of the key means the fence is ARMED — dispatching the "
+            "expert root from a turn WITHOUT a live user-origin window is "
+            "REFUSED (token expert-team-user-only). OFF disarms the fence "
+            "and re-opens non-user dispatch of the expert team (the "
+            "Emperor's re-open). Read PER DISPATCH; takes effect without a "
+            "daemon restart."
+        ),
+    ),
     # ── chat-bound instance lifecycle (Phase 2) — the act switch + the
     # read-error lever (plan §7.1 / §7.6; both DB/ENV-ONLY, config_path=None,
     # so no daemon/config.py field and no yaml tier — the registry default is
