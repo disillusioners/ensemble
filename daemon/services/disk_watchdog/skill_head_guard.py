@@ -9,8 +9,9 @@ one question for a reclaim-lane kind:
 
 Typed verdicts (closed vocabulary):
 
-* ``OK`` — the loadable body's version is >= the head's version (or there
-  is no head / nothing to check).
+* ``OK`` — the loadable body's version is >= the head's version (or the
+  lookup ran with zero candidates across all scopes and the bank AND the
+  loadable body has a parseable version — nothing newer to compare).
 * ``STALE_SKILL_HEAD`` — the loadable body's version is STRICTLY LESS than
   the head's version.
 * ``SKILL_HEAD_UNRESOLVABLE`` — no body is loadable at all (NOT-SERVED).
@@ -232,29 +233,36 @@ def check_skill_head(
 
         # Head resolution (REAL predicate).
         head = None
+        head_resolution_failed = False
+        head_failure_detail = ""
         try:
             head = resolve_head_for_name(
                 skill_name,
                 skill_repo=skill_repo,
                 skill_bank_repo=skill_bank_repo,
             )
-        except Exception:  # noqa: BLE001 — fail-closed via UNKNOWN below
+        except Exception as exc:  # noqa: BLE001 — fail-closed via UNKNOWN below
             head = None
+            head_resolution_failed = True
+            typed_reason = getattr(exc, "reason", None)
+            if typed_reason:
+                head_failure_detail = "%s(%s)" % (type(exc).__name__, typed_reason)
+            else:
+                head_failure_detail = "%s: %s" % (type(exc).__name__, exc)
 
         head_version = getattr(head, "version", None) if head is not None else None
         head_skill_id = getattr(head, "skill_id", None) if head is not None else None
 
-        if head is None:
-            # No head to compare against -> OK.
+        if head_resolution_failed:
             return SkillHeadVerdict(
-                verdict=OK,
+                verdict=SKILL_HEAD_UNKNOWN,
                 skill_name=skill_name,
                 loadable_version=loadable_version,
                 loadable_source=source,
                 loadable_skill_id=skill_id,
                 head_version=None,
                 head_skill_id=None,
-                reason="no lineage head resolved — nothing to compare",
+                reason="head resolution failed: %s" % head_failure_detail,
             )
 
         if loadable_version is None:
@@ -270,6 +278,26 @@ def check_skill_head(
                 reason=(
                     f"loadable body has no parseable version < head "
                     f"{head_version}"
+                ),
+            )
+
+        if head is None:
+            # Lookup ran with zero candidates across all scopes and the
+            # bank; the loadable body has a parseable version, so nothing
+            # newer exists to compare against.
+            return SkillHeadVerdict(
+                verdict=OK,
+                skill_name=skill_name,
+                loadable_version=loadable_version,
+                loadable_source=source,
+                loadable_skill_id=skill_id,
+                head_version=None,
+                head_skill_id=None,
+                reason=(
+                    "no lineage head resolved — lookup ran with zero "
+                    "candidates across all scopes and the bank; loadable "
+                    "body has a parseable version, so nothing newer exists "
+                    "to compare"
                 ),
             )
 

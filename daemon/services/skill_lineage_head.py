@@ -58,7 +58,11 @@ blocks the skill body.
 
 HARD FENCES
 -----------
-* The guard NEVER raises out of the injection seam.
+* The RESOLVER (``resolve_head_for_name``) raises ``HeadResolutionError``
+  when the lookup cannot run or fails; it returns ``None`` ONLY for a
+  lookup that ran with zero candidates. Never log-and-return-None.
+* The GUARD (``check_injected_skill_staleness``) NEVER raises out of
+  the injection seam.
 * A guard failure (DB error, unparseable content, a repository that
   does not expose the cross-scope lister) degrades to a WARNING log
   and NO marker — never a crash, never a blocked message assembly.
@@ -98,6 +102,51 @@ STALE_SKILL_VERSION_MARKER = "[STALE SKILL VERSION]"
 SKILL_INJECTION_STALE_VERSION_SERVED_TOTAL: str = (
     "skill_injection_stale_version_served_total"
 )
+
+# ================================================================
+# Head resolution failure — closed typed exception (URGENT #6-REPAIR)
+# ================================================================
+#
+# ``resolve_head_for_name`` raises this when the lookup cannot run or
+# fails. It returns ``None`` ONLY when the lookup ran and found zero
+# candidates. The GUARD (``check_injected_skill_staleness``) still
+# never raises — it catches this and degrades to ``guard_failure``.
+
+#: Reason code: there is no skill repository to read from.
+NO_REPOSITORY = "no_repository"
+REASON_NO_REPOSITORY = NO_REPOSITORY
+HEAD_RESOLUTION_NO_REPOSITORY = NO_REPOSITORY
+
+#: Reason code: the repository does not expose the cross-scope lister
+#: that the head rule requires.
+NO_CROSS_SCOPE_LISTER = "no_cross_scope_lister"
+REASON_NO_CROSS_SCOPE_LISTER = NO_CROSS_SCOPE_LISTER
+HEAD_RESOLUTION_NO_CROSS_SCOPE_LISTER = NO_CROSS_SCOPE_LISTER
+
+#: Reason code: the read itself failed (lister raised, bank getter
+#: raised, or rows were non-iterable).
+READ_FAILED = "read_failed"
+REASON_READ_FAILED = READ_FAILED
+HEAD_RESOLUTION_READ_FAILED = READ_FAILED
+
+
+class HeadResolutionError(RuntimeError):
+    """Raised when a head lookup cannot run or fails.
+
+    Carries a closed ``reason`` code (one of :data:`NO_REPOSITORY`,
+    :data:`NO_CROSS_SCOPE_LISTER`, :data:`READ_FAILED`). ``None`` is
+    returned by :func:`resolve_head_for_name` ONLY when the lookup ran
+    and found zero candidates.
+    """
+
+    def __init__(self, reason=None, message=None, *, reason_code=None):
+        if reason_code is not None:
+            reason = reason_code
+        if reason is None:
+            reason = READ_FAILED
+        self.reason = reason
+        super().__init__(message if message is not None else reason)
+
 
 #: YAML frontmatter block at the very start of a skill body.
 _FRONTMATTER_RE = re.compile(
@@ -425,26 +474,26 @@ def resolve_head_for_name(
     Reads (a) every ``skills`` row with that name ACROSS ALL project
     scopes and (b) the ``skill_bank`` template row for that name.
 
-    NEVER raises: a DB error, a missing cross-scope lister, or an
-    unparseable body degrades to a WARNING log and no head.
+    Raises :class:`HeadResolutionError` when the lookup cannot run or
+    fails (no repository, no cross-scope lister, or a read error).
+    Returns ``None`` ONLY when the lookup ran and found zero
+    candidates.
     """
     if skill_repo is None:
-        logger.warning(
+        raise HeadResolutionError(
+            NO_REPOSITORY,
             "skill-lineage-head: no skill repository — head resolution "
-            "skipped for name=%s",
-            name,
+            "cannot run for name=%s" % name,
         )
-        return None
     try:
         lister = getattr(skill_repo, "list_by_name_all_scopes", None)
         if lister is None:
-            logger.warning(
+            raise HeadResolutionError(
+                NO_CROSS_SCOPE_LISTER,
                 "skill-lineage-head: skill repository does not expose "
-                "list_by_name_all_scopes — head resolution degraded for "
-                "name=%s",
-                name,
+                "list_by_name_all_scopes — head resolution cannot run for "
+                "name=%s" % name,
             )
-            return None
 
         candidates: list[HeadCandidate] = []
         for row in lister(name) or ():
@@ -466,13 +515,14 @@ def resolve_head_for_name(
                         candidates.append(bank_candidate)
 
         return resolve_lineage_head(candidates)
+    except HeadResolutionError:
+        raise
     except Exception as exc:
-        logger.warning(
-            "skill-lineage-head: head resolution failed for name=%s: %s",
-            name,
-            exc,
-        )
-        return None
+        raise HeadResolutionError(
+            READ_FAILED,
+            "skill-lineage-head: head resolution failed for name=%s: %s"
+            % (name, exc),
+        ) from exc
 
 
 def check_injected_skill_staleness(
@@ -502,7 +552,7 @@ def check_injected_skill_staleness(
             skill_repo=skill_repo,
             skill_bank_repo=skill_bank_repo,
         )
-    except Exception as exc:  # pragma: no cover — belt and braces
+    except Exception as exc:  # belt and braces — guard never raises
         logger.warning(
             "skill-lineage-head: staleness check failed for name=%s: %s",
             name,
@@ -586,6 +636,16 @@ def render_stale_version_marker(check: StaleCheck) -> str:
 
 __all__ = [
     "HeadCandidate",
+    "HeadResolutionError",
+    "NO_REPOSITORY",
+    "NO_CROSS_SCOPE_LISTER",
+    "READ_FAILED",
+    "REASON_NO_REPOSITORY",
+    "REASON_NO_CROSS_SCOPE_LISTER",
+    "REASON_READ_FAILED",
+    "HEAD_RESOLUTION_NO_REPOSITORY",
+    "HEAD_RESOLUTION_NO_CROSS_SCOPE_LISTER",
+    "HEAD_RESOLUTION_READ_FAILED",
     "SKILL_INJECTION_STALE_VERSION_SERVED_TOTAL",
     "STALE_SKILL_VERSION_MARKER",
     "StaleCheck",

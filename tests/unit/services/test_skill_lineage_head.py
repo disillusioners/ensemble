@@ -21,6 +21,10 @@ from daemon.repositories.skill.repository import SkillRepository
 from daemon.services import skill_lineage_head as head_mod
 from daemon.services.skill_lineage_head import (
     HeadCandidate,
+    HeadResolutionError,
+    NO_CROSS_SCOPE_LISTER,
+    NO_REPOSITORY,
+    READ_FAILED,
     build_candidate,
     compare_versions,
     parse_frontmatter_version,
@@ -347,12 +351,68 @@ class TestHeadResolutionAcrossScopes:
         assert h.version == "1.2.2"
         assert h.skill_id == head_id
 
-    def test_resolve_head_for_name_degrades_gracefully(self):
-        # A repo double without the new method → no head, no raise.
+    def test_resolve_head_for_name_without_the_lister_raises_typed_error(self):
         class _BadRepo:
             pass
 
+        with pytest.raises(HeadResolutionError) as exc_info:
+            resolve_head_for_name(
+                "x", skill_repo=_BadRepo(), skill_bank_repo=None
+            )
+        assert exc_info.value.reason == NO_CROSS_SCOPE_LISTER
+
+    def test_resolve_head_for_name_no_repository_raises(self):
+        with pytest.raises(HeadResolutionError) as exc_info:
+            resolve_head_for_name(
+                "x", skill_repo=None, skill_bank_repo=None
+            )
+        assert exc_info.value.reason == NO_REPOSITORY
+
+    def test_resolve_head_for_name_raising_lister_raises_read_failed(self):
+        class _RaisingRepo:
+            def list_by_name_all_scopes(self, name):
+                raise RuntimeError("boom")
+
+        with pytest.raises(HeadResolutionError) as exc_info:
+            resolve_head_for_name(
+                "x", skill_repo=_RaisingRepo(), skill_bank_repo=None
+            )
+        assert exc_info.value.reason == READ_FAILED
+
+    def test_resolve_head_for_name_raising_bank_getter_raises_read_failed(self):
+        class _Repo:
+            def list_by_name_all_scopes(self, name):
+                return []
+
+        class _Bank:
+            def get_by_name_any_agent(self, name):
+                raise RuntimeError("bank boom")
+
+        with pytest.raises(HeadResolutionError) as exc_info:
+            resolve_head_for_name(
+                "x", skill_repo=_Repo(), skill_bank_repo=_Bank()
+            )
+        assert exc_info.value.reason == READ_FAILED
+
+    def test_resolve_head_for_name_empty_lister_returns_none(self):
+        class _Repo:
+            def list_by_name_all_scopes(self, name):
+                return []
+
         result = resolve_head_for_name(
-            "x", skill_repo=_BadRepo(), skill_bank_repo=None
+            "x", skill_repo=_Repo(), skill_bank_repo=None
+        )
+        assert result is None
+
+    def test_resolve_head_for_name_unparseable_rows_returns_none(self):
+        class _Repo:
+            def list_by_name_all_scopes(self, name):
+                return [SimpleNamespace(
+                    id="r1", name="x", content="# no frontmatter\n",
+                    project_id="p", generation=0, created_at="2026-01-01T00:00:00",
+                )]
+
+        result = resolve_head_for_name(
+            "x", skill_repo=_Repo(), skill_bank_repo=None
         )
         assert result is None

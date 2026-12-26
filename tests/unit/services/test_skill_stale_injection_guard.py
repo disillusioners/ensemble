@@ -281,6 +281,41 @@ class TestTheGuardNeverRaises:
         assert get_stale_version_served_total() == 0
         assert any(r.levelno == logging.WARNING for r in caplog.records)
 
+    def test_a_raising_lister_repo_degrades_to_guard_failure(self, caplog):
+        class _RaisingListerRepo:
+            def list_by_name_all_scopes(self, name):
+                raise RuntimeError("boom")
+
+        injected = _skill_row(skill_id="i", content="---\nversion: 1.1.0\n---\n")
+        with caplog.at_level(logging.WARNING, logger=head_mod.logger.name):
+            check = check_injected_skill_staleness(
+                skill=injected, skill_repo=_RaisingListerRepo(), skill_bank_repo=None
+            )
+        assert check.stale is False
+        assert check.reason == "guard_failure"
+
+    def test_a_repo_without_the_lister_degrades_to_guard_failure(self, caplog):
+        class _NoListerRepo:
+            def get(self, sid):
+                return None
+
+        injected = _skill_row(skill_id="i", content="---\nversion: 1.1.0\n---\n")
+        with caplog.at_level(logging.WARNING, logger=head_mod.logger.name):
+            check = check_injected_skill_staleness(
+                skill=injected, skill_repo=_NoListerRepo(), skill_bank_repo=None
+            )
+        assert check.stale is False
+        assert check.reason == "guard_failure"
+
+    def test_a_none_skill_repo_degrades_to_guard_failure_not_no_head(self):
+        injected = _skill_row(skill_id="i", content="---\nversion: 1.1.0\n---\n")
+        check = check_injected_skill_staleness(
+            skill=injected, skill_repo=None, skill_bank_repo=None
+        )
+        assert check.stale is False
+        assert check.reason == "guard_failure"
+        assert check.reason != "no_head"
+
     def test_a_none_skill_repo_is_silent(self):
         injected = _skill_row(skill_id="i", content="---\nversion: 1.1.0\n---\n")
         check = check_injected_skill_staleness(
@@ -288,6 +323,18 @@ class TestTheGuardNeverRaises:
         )
         assert check.stale is False
         assert get_stale_version_served_total() == 0
+
+    def test_a_zero_candidate_repo_reports_no_head(self):
+        class _EmptyRepo:
+            def list_by_name_all_scopes(self, name):
+                return []
+
+        injected = _skill_row(skill_id="i", content="---\nversion: 1.1.0\n---\n")
+        check = check_injected_skill_staleness(
+            skill=injected, skill_repo=_EmptyRepo(), skill_bank_repo=None
+        )
+        assert check.stale is False
+        assert check.reason == "no_head"
 
 
 # ============================================================
