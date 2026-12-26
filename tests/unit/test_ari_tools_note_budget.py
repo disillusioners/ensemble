@@ -24,7 +24,9 @@ What this file pins:
    - the stage-tree ceremony line, the ari-voice notify amendment, the
      provenance-gated restart lane, the nonce ceremony.
 3. THE BASELINE FENCE: ``agents/.prompt-artifacts.sha256`` pins this
-   file's bytes at ROW 32, and the paths stay sorted
+   file's bytes at ROW 44 (it was ROW 32 until the adaptive team's 12
+   rows landed — see the RE-PINNED note at BASELINE_ROW), and the paths
+   stay sorted
    (``test_stage_tree_lifecycle_docs`` pins the row too; this is the
    local, self-contained copy so a drift fails next to the file it
    guards).
@@ -69,7 +71,11 @@ BASELINE_ENTRY = "agents/ari/tools_note.md"
 
 #: ROW of ``agents/ari/tools_note.md`` in the baseline (1-based) — pinned
 #: alongside ``test_stage_tree_lifecycle_docs``'s BASELINE_ROW.
-BASELINE_ROW = 32
+#: RE-PINNED 32 -> 44 (commission adaptive-team, 2026-12-26: three new
+#: agents x four prompt artifacts = 12 baseline rows inserted BEFORE the
+#: ari rows, so the row COUNT moved by 12 and this row's POSITION moved;
+#: this row's BYTES pin is unchanged).
+BASELINE_ROW = 44
 
 # ── the named size budget ─────────────────────────────────────────────────
 # Compressed value 2026-12-21: 30,001 chars / 7,566 cl100k tokens.
