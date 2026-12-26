@@ -37,9 +37,17 @@ after the adaptive-fix/D change.
   Leader Agent"; unspecified-agent default is now `adaptive-leader`, with the
   reason recorded: adaptive-leader triages at the door (small/clear → short path,
   big/complicated → plan→review) instead of the jober guessing a lane.
-  Notification-format `Agent: leader` examples → `adaptive-leader`.
+  Notification-format `Agent: leader` examples → `adaptive-leader` — **in
+  rule.md only** (rule.md :257, :264, :284).
 - `agents/jober/workflow.md` — unspecified default → `adaptive-leader` (with the
   triage reason recorded); plan/confirm wording updated.
+- `agents/jober/tools_note.md` — **NOT swept at this tip; it still carries
+  `leader` in two places:** :259 (`list_missions(agent_id="leader",
+  liveness="processing", limit=50)` — an API-call EXAMPLE) and :583 (notification
+  format `Agent: leader`). These are NOTIFICATION / API-EXAMPLE text, NOT
+  dispatchers: the jober's dispatch default lives in rule.md/workflow.md and
+  routes to `adaptive-leader`. Left untouched by this lane — `agents/jober/*` is
+  owned by the combined lane (job 5037eb6a), which also removes the jober.
 
 ## project-manager/
 
@@ -52,8 +60,15 @@ after the adaptive-fix/D change.
   Guideline #8/#9/#10 and Open-questions wording updated; the
   `pm_leader_instances` registry key retained but marked dormant.
 - `agents/project-manager/workflow.md` — Flow 5 rewritten to operational-sync-only
-  (worker); leader dispatch, spawn-vs-reuse, hand-off message, and registry write
-  path removed; plane/ticket management and worker sync retained.
+  (worker); plane/ticket management and worker sync retained. **The PM's
+  leader-dispatch TEXT IS STILL PRESENT at this tip — it is NOT removed:** the
+  "Fan-In Escape Valve" (:228-235 — "When I dispatch multiple leaders … spawn a
+  replacement leader …") and "Closing" (:239-243 — "I have dispatched to
+  `leader` … I have authority for strategic execution") still carry live
+  leader-dispatch prose. It is STRUCTURALLY UNREACHABLE (PM `team_members` ==
+  `["worker"]`, so the team gate refuses `leader`) and it is OWNED by the
+  combined lane (job 5037eb6a), which rewrites the PM charter to plan/ticket-only
+  and removes the jober. This map does NOT claim that prose was removed.
 - `agents/project-manager/tools_note.md` — spawn_instance description, "no
   spawning other agents" line, and the software-execution dispatch line rewritten
   to reflect no leader spawning.

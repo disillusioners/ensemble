@@ -14,37 +14,48 @@ Cycle-2 revision of v1 after adaptive-reviewer's cycle-1 verdict (REVISE). Addre
 
 ### (a) Mechanism (file anchors, re-verified)
 
+> **STATUS AT THIS TIP — CORRECTED 2026-12-26 (adaptive-fix/CLOSE-RECORD). ALL FIVE Ari FILES ARE MERGED.** The "merged / not merged" split below is the **PRE-RECONCILIATION** state this plan recorded at its own tip; it is **SUPERSEDED**. The reconciliation has landed and the truth at this tip is measured from `git diff f9552a29c..HEAD -- agents/ari/`.
+>
+> The three commits that made the Ari files merged:
+> - `d090aef1a` — front-door routing remap in `agents/ari/rule.md` + `agents/ari/workflow.md` (routine → `sonic-leader`, big/complicated → `adaptive-leader`, expert team manual-only).
+> - `a6eefffbd` — the Sonic Team section heading retitle in `agents/ari/rule.md`.
+> - `81d026f77` — the B2 rewrite of `agents/ari/soul.md`, `agents/ari/user.md`, `agents/ari/tools_note.md`, `agents/ari/workflow.md` (the composed prompt set agrees with the policy).
+>
+> Measured sonic-mention counts at `26415a7e9`: `rule.md` 13, `soul.md` 10, `workflow.md` 15, `user.md` 2, `tools_note.md` 2 — every Ari file now names the sonic team; none is left on a Leader-default front door. **The composed set agrees with `rule.md`: routine → `sonic-leader`, big/complicated → `adaptive-leader`, expert team (`leader`) MANUAL-ONLY (Emperor-named only).**
+
+**Pre-reconciliation state (SUPERSEDED — retained as the plan's own tip record):**
+
 **Merged (sonic mentions present):**
-- `agents/ari/rule.md` — PRE-RECONCILIATION STATE (the reconciliation REMOVES this routing; it is NOT current): the only Ari file mentioning sonic (12 occurrences). TASK TRIAGE decision tree: project work → `sonic-leader` by default; genuinely heavy/high-complexity or a sonic handover → `leader` (expert team). Default Delegation Targets table row: project work default → `sonic-leader`. "Sonic Team (Default) — Expert Team for Genuinely Heavy Work" section at the `### Sonic Team (Default) — Expert Team for Genuinely Heavy Work` heading with the three ARI_ANCHORS pinned strings. Current end state: big/complicated work routes to the adaptive team, not the expert team; a sonic handover report targets adaptive-leader.
+- `agents/ari/rule.md` — at the plan's tip: the only Ari file mentioning sonic (12 occurrences). TASK TRIAGE decision tree: project work → `sonic-leader` by default; genuinely heavy/high-complexity or a sonic handover → `leader` (expert team). Default Delegation Targets table row: project work default → `sonic-leader`. "Sonic Team (Default) — Expert Team for Genuinely Heavy Work" section at the `### Sonic Team (Default) — Expert Team for Genuinely Heavy Work` heading with the three ARI_ANCHORS pinned strings. Current end state: big/complicated work routes to the adaptive team, not the expert team; a sonic handover report targets adaptive-leader. **Superseded at this tip: the reconciliation did NOT remove the section — it RETITLED the heading (now `### Sonic Team (Default) — Adaptive Team for Big / Complicated Work — Expert Team Manual-Only`, pinned as `ARI_HEADING` in `test/packs/sonic_agent_defs_checks.py:605`) and the section now carries the adaptive/manual-only map.**
 
-**Not merged (zero sonic mentions; still describe a Leader-default front door):**
-- `agents/ari/soul.md` — "Project work always goes to Leader"; Mode 2 delegates to Leader.
-- `agents/ari/workflow.md` — Mode 2 dispatches `job_create(agent_id="leader", ...)`; triage matrix rows say Mode 2 (→ leader).
-- `agents/ari/user.md` — "Routes to Leader"; dispatching to Leader.
-- `agents/ari/tools_note.md` — project operation is Mode 2 (Leader).
+**Not merged (zero sonic mentions; still describe a Leader-default front door) — SUPERSEDED, ALL FOUR ARE NOW MERGED:**
+- `agents/ari/soul.md` — "Project work always goes to Leader"; Mode 2 delegates to Leader. → **MERGED at this tip** (`81d026f77`): Mode 2 delegates to the sonic team; `job_create(agent_id="sonic-leader", …)`; expert team MANUAL-ONLY.
+- `agents/ari/workflow.md` — Mode 2 dispatches `job_create(agent_id="leader", ...)`; triage matrix rows say Mode 2 (→ leader). → **MERGED at this tip** (`d090aef1a` + `81d026f77`): Mode 2 dispatches `job_create(agent_id="sonic-leader", …)` (routine) / `adaptive-leader` (big/complicated).
+- `agents/ari/user.md` — "Routes to Leader"; dispatching to Leader. → **MERGED at this tip** (`81d026f77`): "Routes to the sonic team"; "Dispatching to: Sonic Leader".
+- `agents/ari/tools_note.md` — project operation is Mode 2 (Leader). → **MERGED at this tip** (`81d026f77`): project operation is Mode 2 (sonic-leader routine; adaptive-leader big/complicated; expert team only when the Emperor names it).
 
-Per-file merged/not-merged table:
+Per-file merged/not-merged table (PRE-RECONCILIATION — superseded; the last column is the current truth):
 
-| File | sonic mentions | Status |
-|------|---------------:|--------|
-| `agents/ari/rule.md` | 12 | Merged (sonic default) |
-| `agents/ari/soul.md` | 0 | Not merged (Leader default) |
-| `agents/ari/workflow.md` | 0 | Not merged (Leader default) |
-| `agents/ari/user.md` | 0 | Not merged (Leader default) |
-| `agents/ari/tools_note.md` | 0 | Not merged (Leader default) |
+| File | sonic mentions (plan tip → this tip) | Status at the plan's tip | Status at this tip (`26415a7e9`) |
+|------|---------------:|--------|--------|
+| `agents/ari/rule.md` | 12 → 13 | Merged (sonic default) | Merged (`d090aef1a`, `a6eefffbd`) |
+| `agents/ari/soul.md` | 0 → 10 | Not merged (Leader default) | **Merged** (`81d026f77`) |
+| `agents/ari/workflow.md` | 0 → 15 | Not merged (Leader default) | **Merged** (`d090aef1a`, `81d026f77`) |
+| `agents/ari/user.md` | 0 → 2 | Not merged (Leader default) | **Merged** (`81d026f77`) |
+| `agents/ari/tools_note.md` | 0 → 2 | Not merged (Leader default) | **Merged** (`81d026f77`) |
 
-Council ruling (adopted, not re-litigated): Part 2 reconciled `agents/ari/rule.md` only; `soul.md`, `workflow.md`, `user.md`, `tools_note.md` still describe a Leader-default front door.
+Council ruling (adopted, not re-litigated) — as recorded at the plan's tip: Part 2 reconciled `agents/ari/rule.md` only; `soul.md`, `workflow.md`, `user.md`, `tools_note.md` still describe a Leader-default front door. **SUPERSEDED at this tip: all four remaining files are reconciled and merged (`d090aef1a`, `a6eefffbd`, `81d026f77`); no Ari file is left on a Leader-default front door.**
 
 ### (b) Invariants (council handover contract, verbatim)
 3. **On `SONIC-VERDICT: ESCALATED`, Ari forwards the HANDOVER-REPORT verbatim to adaptive-leader — never to the expert `leader` — so the adaptive team resumes warm from the recorded work-state; `leader` is manual-only (explicit user invocation only) and is the target of no automated routing lane.**
 
-Reconciliation tiers for the remaining four files:
+Reconciliation tiers for the remaining four files (**the reconciliation LANDED at this tip** — `d090aef1a`, `a6eefffbd`, `81d026f77`; the tiers below are retained as the plan's own record of how the work was to be ordered):
 - **PRIMARY** `agents/ari/rule.md` — the `:121` heading `### Sonic Team (Default) — Expert Team for Genuinely Heavy Work` and the anchor "roughly 80–90% of tasks" must survive verbatim (pinned by `ARI_HEADING`/`ARI_ANCHORS` in `test/packs/sonic_agent_defs_checks.py`).
 - **SECONDARY** the other `rule.md` rows (default-delegation table, triage tree).
 - **TERTIARY** `soul.md`, `workflow.md`, `user.md`, `tools_note.md` — either reconciled to sonic default or disclosed with the council's sentence above.
 
 Additional invariants:
-1. Default project commission target is `sonic-leader` — **not yet true of the merged tree** until the reconciliation lands (rule.md says it; the other four files do not). `needs council` (cross-cutting).
+1. Default project commission target is `sonic-leader` — **TRUE of the merged tree at this tip** (corrected 2026-12-26): the reconciliation landed (`d090aef1a`, `a6eefffbd`, `81d026f77`), so `soul.md`, `workflow.md`, `user.md` and `tools_note.md` now agree with `rule.md` — routine → `sonic-leader`, big/complicated → `adaptive-leader`, expert team (`leader`) MANUAL-ONLY (Emperor-named only). The plan-tip text ("not yet true of the merged tree until the reconciliation lands") is superseded. `needs council` (cross-cutting).
 4. Ari never spawns instances directly (`instance` tools denied); commissions go through `job_create`/`job_continue` with `watch=True` (no orphan jobs).
 5. Seal/hash pins protect the routing rows as sealed artifacts; editing them requires re-sealing.
 
@@ -68,11 +79,11 @@ Re-stamping obligation on every edited Ari artifact: regenerate the baseline fil
   - Futurer/ba seal rows (cross-agent seal discipline).
 - Council's positive/negative handover pair (new pins to add):
   - `agents/ari/rule.md` must NOT contain "re-route the commission to leader"; must name `adaptive-leader` as the handover target.
-  - Negative pin: NO composed Ari file names `leader` as the Mode 2 default (otherwise the next edit silently re-opens the expert-team lane Part 1 exists to protect).
+  - Negative pin: NO composed Ari file names `leader` as the Mode 2 default (otherwise the next edit silently re-opens the expert-team lane). Part 1 is WITHDRAWN since 2026-12-25 (see Part 1), so the surviving protection here is the PROMPT TEXT alone — there is no mechanical fence left to enforce this pin.
 
 ### (e) What could break it
 - Reconciliation drift: editing `rule.md` without re-stamping the three seal surfaces → red tests; must re-stamp deliberately.
-- Leaving `workflow.md`/`soul.md`/`user.md`/`tools_note.md` on Leader-default while `rule.md` says sonic default → an implementer reading the wrong file dispatches to `leader`, defeating the fence's purpose. `needs council` (cross-cutting).
+- **(WITHDRAWN GATE — superseded by the Emperor's 2026-12-25 retraction; the risk itself remains real, but the mechanical fence that was meant to defeat it is gone.)** Leaving `workflow.md`/`soul.md`/`user.md`/`tools_note.md` on Leader-default while `rule.md` says sonic default → an implementer reading the wrong file dispatches to `leader`. This was the risk the WITHDRAWN mechanical fence existed to defeat; the fence itself no longer exists — the Emperor, 2026-12-25: "You don't have to ensure the user turn to allow call expert team. This feature just made system more complicated. Write the policy in your prompt file is good enough." The retirement is therefore POLICY-ONLY (see Part 1) and there is no fence left to "defeat"; what remains at this tip is a **PROMPT-TEXT DRIFT risk** (the four files are merged and agree today — see (a)). `needs council` (cross-cutting).
 - Handover report shape change in sonic-leader breaks warm take-over in adaptive-leader.
 - New specialist agents without a delegation row → Ari has no routing rule → falls through to ambiguous-scope ask.
 
@@ -107,7 +118,7 @@ Re-stamping obligation on every edited Ari artifact: regenerate the baseline fil
 ---
 
 ## Cross-cutting critical parts (needs council)
-- **Security/auth:** retirement fence predicate, caller-identity closure, F11 chain authority, category-implied spawn rights, REST ingress residual, durable audit ledger, council seam extension.
+- **Security/auth:** retirement fence predicate, caller-identity closure, F11 chain authority, category-implied spawn rights, REST ingress residual, durable audit ledger, council seam extension. **WITHDRAWN (2026-12-25, Emperor) — the fence half of this line is SUPERSEDED:** the retirement fence predicate, its caller-identity closure, the durable audit ledger and the council seam extension are **NOT current critical parts** — the retirement is POLICY-ONLY and nothing mechanical enforces it. The items that REMAIN current critical parts are: category-implied spawn rights, the F11 chain authority (prompt/tool-surface), and the REST ingress residual as a standing bound. The withdrawn items are retained here as the plan's pre-reconciliation record; plan-v1.md carries the dated retraction banner for the same mechanism.
 - **Cross-cutting behaviour:** Ari's default routing + handover path (prompt-text-only contract); adaptive-leader hard caps (2 review cycles, 1 council round, terminal state with open-objection count, escalate-not-ship at cap); planner no-write surface; reviewer council gating; POLICY vs ROUTING CONTRACT distinction.
 - **Schema/release/upgrade pipeline:** no managed key for the withdrawn gate remains in the current design; the managed-key census and durable-audit rows described in the superseded Part 1 are retired with it. Any future re-introduction requires a ruled registry update.
 

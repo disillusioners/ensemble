@@ -1,5 +1,7 @@
 # PROOF — adaptive-team plan→review loop on a REAL run
 
+> **⚠ RETRACTION BANNER — added 2026-12-26 by adaptive-fix/CLOSE-RECORD.** The mechanical expert-team gate (the "fence") that this record describes was **WITHDRAWN by the Emperor on 2026-12-25** — his words: "You don't have to ensure the user turn to allow call expert team. This feature just made system more complicated. Write the policy in your prompt file is good enough." The retirement of the expert team (`leader`) is therefore **POLICY-ONLY**: carried in the Ari prompt files, with no mechanical enforcement at the tool seams, no managed override and no refusal token. **This file is a DATED PROOF RECORD and its body is NOT rewritten** — every line below describes the run exactly as it existed at its tip (`sonic/adaptive-proof` @ `801cfbd26`, recorded 2026-12-25), when the withdrawn gate was still part of the design under review. Read every gate mention below as HISTORY, not as the current design. The current design lives in `plan-v2.md` Part 1 (WITHDRAWN) and in `DISPATCHER-MAP.md`; the current Ari prompt truth is in `plan-v2.md` §(a).
+
 Module: `adaptive-proof` (sonic-coder, EVIDENCE lane — no source changed)
 Branch: `sonic/adaptive-proof` @ base `801cfbd26` (the integration tip; already carries adaptive-leader, adaptive-planner, adaptive-reviewer, the fence module)
 Recorded: 2026-12-25 (single sustained turn; daemon boot ~22:34Z, teardown ~23:16Z UTC)
