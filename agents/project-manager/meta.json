@@ -1,7 +1,7 @@
 {
   "id": "project-manager",
   "name": "Project Manager",
-  "description": "Strategic project oversight with execution delegation. Directly manages the project domain (ensemble records + Plane work); read-only on code (v2.1).",
+  "description": "Plan/ticket management only — owns the project domain (ensemble records + Plane work) and its PM-sync workers; never dispatches dev teams; read-only on code (v2.1).",
   "icon": "📊",
   "color": "accent-emerald",
   "version": "2.1.0",

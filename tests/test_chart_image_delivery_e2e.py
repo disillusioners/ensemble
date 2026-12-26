@@ -1655,7 +1655,8 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # feab3210ebc178835390d0235b0e6b74f30479331017fba1b056999e14b5aaad (the
     # 2026-11-02 Phase-4 charter-reconciliation re-pin).
     # agents/project-manager/workflow.md re-pinned 2026-12-26 (adaptive-fix/D): PM no longer dispatches implementation work (leader dispatch removed from Flow 5); plane/ticket management + operational sync to worker retained. Prior value 357263bd9ce19f2cd264717e9e8054293f89335c8c0ca5ea1ed264bbb951b0d2.
-    "agents/project-manager/workflow.md": "88227b1ecac46adb0fd7f481adcc0186881c2608397a281b5576651ea713a675",
+    # agents/project-manager/workflow.md re-pinned 2026-12-26 (pm-charter module): sweep stale leader/dispatch wording to plan/ticket-only charter (Fan-In/Closing/invocation/dev-team routing). Prior value 88227b1ecac46adb0fd7f481adcc0186881c2608397a281b5576651ea713a675.
+    "agents/project-manager/workflow.md": "8a4b73a4da14d5a3e940ea8e71cdfe5d15d551b981bacdb3a4211a24c10653fc",
     # agents/reviewer/rule.md re-pinned 2026-11-05 (nest-anomaly-report phase 5 /
     # C8): the duty section was APPENDED to this file by the phase-5 duty
     # ceremony, so the pinned content-sha256 moved with the real bytes.
