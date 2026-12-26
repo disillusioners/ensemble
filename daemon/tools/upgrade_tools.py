@@ -2401,6 +2401,68 @@ def _live_gate_summary(label: str, factor_failures: list[str]) -> str:
     )
 
 
+async def _empress_restart_flag_verdict() -> tuple[Any, bool, str, str]:
+    """The Empress flag verdict for the restart lane.
+
+    Returns ``(state, ok, token, detail)``: ``ok`` False means the verdict
+    REFUSES, and ``token`` is the machine-readable refusal token
+    (``empress-love-unreadable`` / ``empress-love-off``).
+
+    The verdict REPLACES the provenance verdict on this basis (council C5):
+    the operator-set flag is the authorization, so the provenance gate
+    neither applies nor runs.
+    """
+    from daemon.services import empress_love
+
+    state = empress_love.cached_flag_state()
+    if state.detail == "cold":
+        state = await empress_love.is_empress_love_enabled()
+    if state.source == empress_love.SOURCE_UNREADABLE:
+        return (
+            state,
+            False,
+            "empress-love-unreadable",
+            "the Empress_Love flag could not be resolved — refusing "
+            "fail-closed (the restart needs an ARMED flag)",
+        )
+    if not state.enabled:
+        return (
+            state,
+            False,
+            "empress-love-off",
+            "Empress_Love is not armed — the restart is authorized by the "
+            "operator's flag only (arm it in the env file with "
+            "Empress_Love=true or over the operator route)",
+        )
+    return (state, True, "empress-love-flag", f"flag source={state.source}")
+
+
+def _empress_restart_subcap(install_dir: Path) -> tuple[bool, str]:
+    """The Empress restart sub-cap — the journal-durable bound.
+
+    Counts the Empress-basis restarts (kind="restart") in the SAME journal
+    window as the promote bound: <= RESTART_MAX_PER_6H inside the 6h
+    window AND <= RESTART_MAX_PER_24H inside the 24h window. The GLOBAL
+    restart budget (<=3/24h) remains the OUTER brake — a promote's own
+    restart counts against it too.
+    """
+    from daemon.services import empress_love
+
+    short_s = empress_love.PROMOTE_WINDOW_SHORT_H * 3600
+    long_s = empress_love.PROMOTE_WINDOW_LONG_H * 3600
+    count_short = uj.empress_love_budget_count(install_dir, "restart", short_s)
+    count_long = uj.empress_love_budget_count(install_dir, "restart", long_s)
+    ok = (
+        count_short < empress_love.RESTART_MAX_PER_6H
+        and count_long < empress_love.RESTART_MAX_PER_24H
+    )
+    return ok, (
+        f"empress restarts_window=6h:{count_short}/"
+        f"{empress_love.RESTART_MAX_PER_6H} "
+        f"24h:{count_long}/{empress_love.RESTART_MAX_PER_24H}"
+    )
+
+
 async def _empress_promote_gate(
     *,
     label: str,
@@ -3160,6 +3222,7 @@ Returns:
         mode: str = "graceful-now",
         nonce: str | None = None,
         dry_run: bool = True,
+        authorize_by: Literal["provenance", "empress_love"] = "provenance",
     ) -> str:
         """Schedule an intentional restart of THIS daemon's environment (end-of-turn, health-gated). Use tool_help("system_restart") for details."""
         try:
@@ -3172,6 +3235,28 @@ Returns:
             self_env, install_dir, refusal = _actor_env_gate(label, target_env)
             if refusal:
                 return refusal
+            # The authorization basis (schema-additive; the DEFAULT path
+            # stays byte-identical — the provenance gate remains the only
+            # gate unless the flag's basis is explicitly requested).
+            if authorize_by not in ("provenance", "empress_love"):
+                return _refusal(
+                    label,
+                    "invalid-authorize-by",
+                    f"authorize_by must be one of 'provenance'|'empress_love' "
+                    f"(got {authorize_by!r}).",
+                )
+            empress_basis = authorize_by == "empress_love"
+            if empress_basis and self_env != "live":
+                # No silent basis downgrade: the flag basis exists for the
+                # LIVE target only (council C5-cond-1) — demo/dev/sandbox
+                # stay free on their own terms.
+                return _refusal(
+                    label,
+                    "empress-love-live-only",
+                    f"authorize_by='empress_love' applies to the LIVE target "
+                    f"only (this daemon's env is {self_env!r}) — no silent "
+                    "basis downgrade.",
+                )
             # agent-restart §2.4 (supersedes A2): the LIVE outright
             # refusal is GONE. Live is provenance-gated (genuine-user
             # turn, direct OR inherited) + env-self-match + live-only
@@ -3279,7 +3364,31 @@ Returns:
             uptime_ok, uptime_display = (True, "n/a (non-live)")
             budget_ok, budget_count, budget_cap = (True, 0, 0)
             verdicts: list[tuple[bool, str, str, str]] = []
-            if self_env == "live":
+            empress_state: Any = None
+            # The two LIVE authorization verdicts are SIBLING branches: the
+            # flag basis REPLACES the provenance verdict (council C5) — it
+            # never supplements it. The provenance branch below keeps its
+            # EXACT default-path text (only the `if` became an `elif`).
+            if self_env == "live" and empress_basis:
+                # The EMPRESS branch REPLACES the provenance verdict
+                # (council C5): the operator-set flag is the
+                # authorization. The provenance verdict is NOT
+                # supplemented — on this basis it does not apply.
+                (
+                    empress_state,
+                    flag_ok,
+                    flag_token,
+                    flag_detail,
+                ) = await _empress_restart_flag_verdict()
+                verdicts.append(
+                    (
+                        flag_ok,
+                        flag_token,
+                        "Empress_Love flag (replaces the provenance gate)",
+                        flag_detail,
+                    )
+                )
+            elif self_env == "live":
                 # Provenance gate (LIVE-ONLY — replaces the nonce).
                 provenance = _restart_provenance(manager, current_instance_id)
                 verdicts.append(
@@ -3290,6 +3399,7 @@ Returns:
                         provenance.detail,
                     )
                 )
+            if self_env == "live":
                 # Rail (b): cooldown (fail-closed on unparseable).
                 verdicts.append(
                     (
@@ -3320,6 +3430,22 @@ Returns:
                         f"restarts_window={budget_count}/{budget_cap}",
                     )
                 )
+                if empress_basis:
+                    # The Empress sub-cap rides the SAME journal window as
+                    # the promote bound (kind="restart"). The GLOBAL rail
+                    # above stays the OUTER brake — it is evaluated FIRST,
+                    # so an exhausted global budget refuses before this
+                    # one (a promote's own restart counts against it).
+                    sub_ok, sub_detail = _empress_restart_subcap(install_dir)
+                    verdicts.append(
+                        (
+                            sub_ok,
+                            "empress-love-restart-budget-exhausted",
+                            "Empress restart sub-cap (empress-basis restarts, "
+                            "sliding 6h/24h)",
+                            sub_detail,
+                        )
+                    )
 
             # ── dry_run (ANY env): verdict-only, READ-ONLY formatter —
             # NEVER _refusal(), zero journal mutation (§7.3 rev-5).
@@ -3480,6 +3606,23 @@ Returns:
                             "the lock — a concurrent arm consumed the budget)",
                         )
                     budget_after = uj.restart_budget_increment(install_dir)
+                    if empress_basis:
+                        # The Empress sub-cap is re-read UNDER the lock
+                        # (the house arm-side re-check) — the verdict above
+                        # was computed before the lock was ours.
+                        sub_ok, sub_detail = _empress_restart_subcap(
+                            install_dir
+                        )
+                        if not sub_ok:
+                            journal_lock_release(install_dir)
+                            return _refusal(
+                                label,
+                                "empress-love-restart-budget-exhausted",
+                                f"arm-time re-check under the lock: "
+                                f"{sub_detail} — the restart was NOT "
+                                "scheduled (the global budget was already "
+                                "consumed: abandoned arms consume, no refund)",
+                            )
                 cur_target, _n2 = _current_symlink(install_dir)
                 cur_ver = cur_target.rsplit("/", 1)[-1] if cur_target else None
                 # ── §5.2 override capture (in-lock, bounded PG read —
@@ -3490,6 +3633,21 @@ Returns:
                 prov_fields = _capture_provenance_class(
                     manager, current_instance_id
                 )
+                if empress_basis:
+                    # The allowance is CONSUMED FIRST (the arm-side increment
+                    # discipline): an arm that dies mid-envelope still
+                    # consumed the allowance (over-count = safe). Under the
+                    # caller-held lock, so the read-modify-write is
+                    # race-free.
+                    uj.empress_love_window_append(
+                        install_dir, "restart", run_id
+                    )
+                    uj.journal_history_append(
+                        install_dir,
+                        "empress_love_restart",
+                        f"run_id={run_id} reason={reason} "
+                        f"source={empress_state.source} basis=empress_love",
+                    )
                 op = PendingOp(
                     run_id=run_id,
                     kind="restart",
@@ -3501,8 +3659,18 @@ Returns:
                     owner_pid=os.getpid(),
                     owner_kind="tool-arm",
                     expires_at=iso_plus(now_iso(), uj.PENDING_OP_EXPIRE_RESTART_S),
+                    # TRUTHFUL receipt: a restart is never a human
+                    # confirmation and consumes no nonce — on the Empress
+                    # basis the confirmed source NAMES the flag.
                     confirmed_by_human=False,
-                    confirmed_source=None,
+                    confirmed_source=(
+                        f"empress_love:{empress_state.source}:operator-set"
+                        if empress_basis
+                        else None
+                    ),
+                    authorization_basis=(
+                        "empress_love" if empress_basis else "provenance"
+                    ),
                 )
                 # The restart txn (D2): kind=restart is NEVER adopted/swept by
                 # promote.sh or the launcher (D-FA4.3) — restart.sh owns it.
@@ -3543,6 +3711,17 @@ Returns:
                         "provenance_stamped_at": prov_fields.get("stamped_at"),
                         "provenance_expires_at": prov_fields.get("expires_at"),
                         "wake_source": uj.RESTART_WAKE_SOURCE,
+                        # The additive basis fields (2026-12-26): the audit
+                        # row says WHICH basis armed the restart — the
+                        # provenance gate or the operator-set flag.
+                        "authorization_basis": (
+                            "empress_love" if empress_basis else "provenance"
+                        ),
+                        "confirmed_source": (
+                            f"empress_love:{empress_state.source}:operator-set"
+                            if empress_basis
+                            else None
+                        ),
                         # N-3: the notify-body re-run path renders the
                         # ABSOLUTE scripts_dir captured at arm time (the
                         # live target has no scripts/ under
@@ -3633,8 +3812,19 @@ Returns:
                     "scripts_dir": str(scripts_dir),
                     "port": _self_port(manager),
                     **(
+                        # The marker means "the LIVE authorization gate
+                        # PASSED" — the provenance gate on the default
+                        # basis, the Empress_Love flag gate on the empress
+                        # basis. The drain mints ENSEMBLE_RESTART_LIVE=1
+                        # iff the marker is present; absent => restart.sh's
+                        # live guard exits 78 fail-closed.
                         {"provenance_ok": True}
-                        if self_env == "live" and provenance.ok
+                        if self_env == "live" and (provenance.ok or empress_basis)
+                        else {}
+                    ),
+                    **(
+                        {"authorization_basis": "empress_love"}
+                        if empress_basis
                         else {}
                     ),
                 },
@@ -3654,15 +3844,22 @@ Returns:
                     f"budget: restarts_24h={budget_after}/{budget_cap} "
                     f"cooldown={cooldown_display}"
                 )
-                receipt.append(
-                    "provenance: "
-                    f"class={provenance.pclass} "
-                    f"root={provenance.root_source} "
-                    f"msg={provenance.root_message_id} "
-                    f"depth={provenance.depth} "
-                    f"stamped_at={provenance.stamped_at} "
-                    f"expires={provenance.expires_at}"
-                )
+                if empress_basis:
+                    receipt.append(
+                        "authorization: Empress_Love "
+                        f"(basis=empress_love source={empress_state.source} "
+                        "nonce=none — the operator-set flag, not a user turn)"
+                    )
+                else:
+                    receipt.append(
+                        "provenance: "
+                        f"class={provenance.pclass} "
+                        f"root={provenance.root_source} "
+                        f"msg={provenance.root_message_id} "
+                        f"depth={provenance.depth} "
+                        f"stamped_at={provenance.stamped_at} "
+                        f"expires={provenance.expires_at}"
+                    )
             receipt.append(
                 "trigger: "
                 f"{'post-turn-callback armed' if marker_ok else 'post-turn callback unavailable — fallback (bounded waiter/boot sweep)'}"
@@ -3716,6 +3913,19 @@ Args:
         human-confirmation gate — provenance + rails decide).
     mode: Must be "graceful-now" (anything else → unknown-mode).
     nonce: Accepted for schema stability (A3); ignored.
+    authorize_by: WHICH AUTHORIZATION BASIS arms this restart. DEFAULT
+        "provenance" — the genuine-user-provenance gate, byte-identical
+        to before (the default NEVER silently degrades to the flag
+        basis). "empress_love" — the operator-set Empress_Love FLAG is
+        the authorization: the provenance verdict is REPLACED (not
+        supplemented) by the flag verdict, and the flag basis is
+        LIVE-only (a non-live target refuses with
+        empress-love-live-only). The live rails are UNCHANGED (the
+        cooldown, the min-uptime rail, the /readyz gate) and the GLOBAL
+        restart budget (<=3/24h) stays the outer brake; the Empress
+        sub-cap adds <=1 per 6h and <=2 per 24h over the journal-durable
+        window. The receipt names the basis (no nonce, no human
+        confirmation).
     dry_run: DEFAULT TRUE — a hallucinated parameter set must never
         execute a real restart. dry_run=true on ANY env (live included)
         evaluates the env-appropriate predicate + rails and returns the
