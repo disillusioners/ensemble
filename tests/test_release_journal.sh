@@ -9,7 +9,7 @@
 #
 # Scope (test-strategy.md §1 P2.1 unit rows):
 #   - journal write/read atomicity + torn-write detection (truncated/empty)
-#   - cap 3/24h + cooldown 10min + quarantine math (boundary: 3→4, 24h±,
+#   - cap 12/24h + cooldown 10min + quarantine math (boundary: 11→12, 24h±,
 #     cooldown±) — via lib.sh journal_* helpers against fixture journals
 #   - manifest integrity: tampered file → status.sh --verify exit 1 naming
 #     the file; untampered → 0; promote preflight aborts (78) on drift
@@ -1902,21 +1902,25 @@ iso_off() { date -ju -v"$2"S -f '%Y-%m-%dT%H:%M:%SZ' "$NOW_ISO" +%Y-%m-%dT%H:%M:
 AGE_86398="$(iso_off x -86398)"; AGE_86400="$(iso_off x -86400)"; AGE_86402="$(iso_off x -86402)"
 COOL_PAST="$(iso_off x -3)"; COOL_FUTURE="$(iso_off x +180)"
 
-# cap: count 3 in-window → entry view 3; count 2 → 2
-mkjournal 3 "$AGE_86398" null
-assert_eq "cap boundary: count=3 in-window reads 3" "3" "$(JLIB_TEST 'journal_rollback_count_24h')"
+# cap: count 12 in-window → entry view 12; count 11 → 11 (the cap boundary:
+# the ENTRY check refuses at 12 — see the "cap 12 entry refusal + expiry"
+# section at the end of this suite)
+mkjournal 12 "$AGE_86398" null
+assert_eq "cap boundary: count=12 in-window reads 12" "12" "$(JLIB_TEST 'journal_rollback_count_24h')"
 mkjournal 2 "$AGE_86398" null
 assert_eq "count=2 in-window reads 2" "2" "$(JLIB_TEST 'journal_rollback_count_24h')"
+mkjournal 11 "$AGE_86398" null
+assert_eq "count=11 in-window reads 11 (one below the cap)" "11" "$(JLIB_TEST 'journal_rollback_count_24h')"
 # 24h±1s: window_start exactly 24h old → rolled over (0); 2s newer → visible
 mkjournal 3 "$AGE_86400" null
 assert_eq "24h boundary: window 86400s old → count 0 (rollover)" "0" "$(JLIB_TEST 'journal_rollback_count_24h')"
 mkjournal 3 "$AGE_86402" null
 assert_eq "window 86402s old → count 0" "0" "$(JLIB_TEST 'journal_rollback_count_24h')"
-# journal_count_rollback: 3 → 4 (and re-opens the window when stale)
-mkjournal 3 "$AGE_86400" null
+# journal_count_rollback: the increment (and re-opens the window when stale)
+mkjournal 12 "$AGE_86400" null
 assert_eq "count_rollback after stale window resets then counts → 1" "1" "$(JLIB_TEST 'journal_count_rollback 1')"
-mkjournal 2 "$AGE_86398" null
-assert_eq "count_rollback in-window 2 → 3" "3" "$(JLIB_TEST 'journal_count_rollback 1')"
+mkjournal 11 "$AGE_86398" null
+assert_eq "count_rollback in-window 11 → 12 (the cap boundary)" "12" "$(JLIB_TEST 'journal_count_rollback 1')"
 # cooldown±: future → active (refuse), past → clear
 mkjournal 0 "$AGE_86398" "\"$COOL_FUTURE\""
 JLIB_TEST 'journal_cooldown_active' && _pass || _fail "cooldown future → active"
@@ -2354,14 +2358,14 @@ assert_eq "8h unsafe-previous adopt halts (rc 78)" "78" "$?"
 assert_eq "8h NO repoint on rollback_safe halt" "releases/vX" "$(readlink "$AD_OPT_DIR/t8/current")"
 assert_contains "8h halt event cites the schema-drift guard" 'rollback_safe' "$(aj "$AD_OPT_DIR/t8")"
 
-# 8i. cap interaction (D-FA4.2): count already 2 → adopt STILL performs the
+# 8i. cap interaction (D-FA4.2): count already 11 → adopt STILL performs the
 #     recovery (the recovery never refuses on cap), THEN the enclosing
 #     promote is refused (78) + halt event armed for the next entries.
-adopt_fixture "$AD_OPT_DIR/t9" "$STALE700" true vP 2 999999 true
+adopt_fixture "$AD_OPT_DIR/t9" "$STALE700" true vP 11 999999 true
 adopt_run "$AD_OPT_DIR/t9"
 assert_eq "8i at-cap adopt still recovers then refuses (rc 78)" "78" "$?"
 assert_eq "8i current repointed despite cap (recovery never refuses)" "releases/vP" "$(readlink "$AD_OPT_DIR/t9/current")"
-assert_eq "8i count reaches 3" "3" "$(afield "$AD_OPT_DIR/t9" 'journal_rollback_count_24h')"
+assert_eq "8i count reaches 12 (the cap)" "12" "$(afield "$AD_OPT_DIR/t9" 'journal_rollback_count_24h')"
 assert_contains "8i halt event armed at cap" '"event":"halt"' "$(aj "$AD_OPT_DIR/t9")"
 assert_eq "8i txn cleared (recovery complete)" "null" "$(afield "$AD_OPT_DIR/t9" '_json_field "$(journal_read)" in_flight')"
 
@@ -3175,7 +3179,7 @@ RF2="$FIXTURE/refuse-nojournal"; mkdir -p "$RF2"
 (
     export INSTALL_DIR="$RF2"
     . "$FAKE_REPO/scripts/upgrade/lib.sh"
-    _refuse cap "HALT-FOR-HUMAN: rollback cap 3/24h reached (count=3)"
+    _refuse cap "HALT-FOR-HUMAN: rollback cap 12/24h reached (count=12)"
 ) >"$RF2/out" 2>&1
 RF2_RC=$?
 assert_eq "13b absent journal: _refuse still exits 78" "78" "$RF2_RC"
@@ -3199,7 +3203,7 @@ assert_eq "13c two refusals → two history events (splice ≥2 discipline)" "2"
 # 13d. real entry gate: cap'd journal → promote_entry_check journals the
 #      refusal (reason=cap) and still exits 78.
 RF3="$FIXTURE/entry-sbx"; mkdir -p "$RF3/releases"
-printf '%s' "$JBASE" | sed -e 's/COUNT/3/' -e "s/WSTART/$NOW_ISO/" -e 's/CD/null/' \
+printf '%s' "$JBASE" | sed -e 's/COUNT/12/' -e "s/WSTART/$NOW_ISO/" -e 's/CD/null/' \
     > "$RF3/releases/state.json"
 (
     export INSTALL_DIR="$RF3"
@@ -4283,6 +4287,51 @@ assert_contains "LD-1k the closer path remains reachable (the defer is the reach
 # (definition + selective entrypoint live near the top, after the helpers;
 # invoked here in the normal flow)
 _rj_restart_executor_sections
+
+# ─── 21. cap 12/24h: the ENTRY refusal + the window expiry ─────────────────
+# ADR-005 D2 retuned 2026-12-25: the rollback cap is 12 per 24h window
+# (scripts/upgrade/lib.sh ROLLBACK_CAP_24H). The ENTRY check refuses a
+# promote once the in-window count REACHES the cap (reason=cap, exit 78);
+# one below the cap the entry proceeds untouched; and the window EXPIRES
+# 24h after its anchor, so the count reads 0 again and the cap is no
+# longer armed.
+#
+# Fixture: a throwaway install whose journal carries ONLY the rollback
+# window (no in_flight txn, no cooldown, nothing quarantined) — every
+# OTHER entry gate is clear, so the refusal measured here is the CAP
+# refusal and nothing else.
+C12="$FIXTURE/cap12-sbx"; mkdir -p "$C12/releases"
+# GNU date(1) — never the BSD `date -ju -v` form: `-j` is REJECTED on
+# GNU coreutils ("date: invalid option -- 'j'"), which is the standing
+# BSD-portability debt of this suite (it leaves the offset stamps EMPTY
+# and the pins below RED for the wrong reason).
+C12_NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+C12_OLD="$(date -u -d '25 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+c12_seed() {  # c12_seed <count> <window_start-iso>
+    printf '{"current":"v1","previous":"v0","in_flight":null,"rollback_window_count":{"24h":%s,"window_start":"%s"},"cooldown_until":null,"quarantined":[],"history":[]}' \
+        "$1" "$2" > "$C12/releases/state.json"
+}
+c12_entry() {  # c12_entry — the ENTRY check, in the fixture install
+    ( export INSTALL_DIR="$C12"; . "$FAKE_REPO/scripts/upgrade/lib.sh"; promote_entry_check v9 ) 2>&1
+}
+c12_count() {  # c12_count — the in-window count the ENTRY check reads
+    ( export INSTALL_DIR="$C12"; . "$FAKE_REPO/scripts/upgrade/lib.sh"; journal_rollback_count_24h ) 2>/dev/null
+}
+# (a) count = 12 (the cap) → the ENTRY check refuses: exit 78, reason=cap.
+c12_seed 12 "$C12_NOW"
+C12_OUT="$(c12_entry)"; C12_RC=$?
+assert_eq "cap 12: the entry check refuses at the cap (78)" "78" "$C12_RC"
+assert_contains "cap 12: the refusal names the 12/24h cap" "rollback cap 12/24h reached (count=12)" "$C12_OUT"
+assert_contains "cap 12: the refusal carries the reason=cap token" "reason=cap" "$C12_OUT"
+# (b) count = 11 (one below the cap) → NO cap refusal (the entry proceeds).
+c12_seed 11 "$C12_NOW"
+C12B_OUT="$(c12_entry)"; C12B_RC=$?
+assert_eq "cap 12: one below the cap the entry check does NOT refuse" "0" "$C12B_RC"
+assert_not_contains "cap 12: no cap refusal below the cap" "rollback cap" "$C12B_OUT"
+# (c) the window EXPIRES: a count of 11 anchored 25h ago reads 0 — the cap
+#     is not armed any more (the sliding window, not a calendar day).
+c12_seed 11 "$C12_OLD"
+assert_eq "cap 12: an expired window reads 0 (the cap is not armed)" "0" "$(c12_count)"
 
 # ─── summary ────────────────────────────────────────────────────────────────
 printf '\n== summary: %d passed, %d failed ==\n' "$PASS" "$FAIL"

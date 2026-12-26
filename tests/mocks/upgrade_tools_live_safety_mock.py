@@ -435,8 +435,8 @@ async def s1_parity(tools: dict) -> None:
     ))
     checks.append((
         "rollback window parity",
-        "rollbacks_24h=0/3 cooldown=none" in ri,
-        f"status window={j['rollback_window_count']} tool line has 0/3+none",
+        "rollbacks_24h=0/12 cooldown=none" in ri,
+        f"status window={j['rollback_window_count']} tool line has 0/12+none",
     ))
     q_list = ",".join(f"'{v}'" for v in j["quarantined"])
     checks.append((
