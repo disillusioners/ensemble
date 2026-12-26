@@ -121,6 +121,10 @@ CRITICAL_NOTICE_INTERVAL_S = 21600.0
 #: entries drop first — bounded memory, fix-round 1).
 ALERT_DEDUPE_CAP = 32
 
+#: The (path -> verdict) notice ledger bound for the stage-tree
+#: refusals (FIX-1a) — the oldest entries drop first.
+STAGE_TREE_NOTICE_CAP = 64
+
 #: disk-watchdog v2.1 requirement C — the ROOM RELAY's state keys. The
 #: room hears a ``(room_key, room_state)`` CHANGE (the gate itself lives
 #: in ``alerts.Alerter``); the alert ROW, the anomaly ledger and the
@@ -282,6 +286,12 @@ class DiskWatchdogService:
         self._onloop_tasks: set = set()
         # M3a: last stage-tree census result (for status() view).
         self._last_stage_tree_census: Any = None
+        # FIX-1a: the (path -> verdict) NOTICE ledger for the class
+        # members the close gate KEPT or REFUSED — a notice fires ONCE
+        # per (path, verdict); a verdict CHANGE re-notices.
+        self._stage_tree_noticed: dict[str, str] = {}
+        # FIX-1a: the DISABLED-census notice fired once (at arm).
+        self._stage_tree_disabled_noticed: bool = False
         # M4: last backstop health state (for recovery notice).
         self._backstop_health_state: str | None = None
 
@@ -292,6 +302,10 @@ class DiskWatchdogService:
         publish up=1. Fail-soft: a degraded arm still runs the sampler
         (the NEUTRAL posture holds via the invalid config)."""
         self._armed_at = storage.now_iso()
+        # FIX-1a: the stage-tree census' own state at arm time — an unset
+        # managed key means the census is DISABLED. ONE caution notice
+        # says so (here, not per tick).
+        self._notice_stage_tree_disabled()
         # REGISTER the whole liveness surface EAGERLY (the three gauges +
         # the sample counter): the metrics query door reads the substrate
         # registry, so a metric that is only registered on the first
@@ -438,17 +452,44 @@ class DiskWatchdogService:
 
     def _stage_tree_census(self):
         """Run the stage-tree census (never raises). Emits ONE caution
-        notice per disabled/failed read (never silent)."""
-        try:
-            from .stage_tree_census import census_stage_trees
+        notice per disabled/failed read (never silent).
 
-            res = census_stage_trees(repo_root=getattr(self.config, "stage_tree_repo", ""))
-        except Exception as exc:  # noqa: BLE001
-            from .stage_tree_census import StageTreeCensus
+        DEFAULT INERT (FIX-1a): the managed key
+        ``limits.disk_watchdog_stage_tree_repo`` is UNSET => the census is
+        DISABLED — nothing is counted, work stays false, and ONE caution
+        notice says so. The census is never pointed at an implicit repo
+        (an unset key is not a licence to census whatever the cwd holds).
 
-            res = StageTreeCensus(count=0, members=(), error=str(exc), enabled=False)
+        THE COUNT IS DRAIN-SAFE: it is the close gate's own
+        RETIRE-eligible set (never the age alone). A member the gate
+        KEEPs or REFUSes is RECORDED and raised as a NOTICE — once per
+        (path, verdict), never per tick.
+        """
+        from .stage_tree_census import StageTreeCensus, census_stage_trees
+
+        repo = str(getattr(self.config, "stage_tree_repo", "") or "")
+        if not repo:
+            res = StageTreeCensus(
+                count=0,
+                members=(),
+                error=(
+                    "stage-tree-repo-unset(the census is DISABLED — "
+                    "limits.disk_watchdog_stage_tree_repo is unset)"
+                ),
+                enabled=False,
+            )
+        else:
+            try:
+                res = census_stage_trees(repo_root=repo)
+            except Exception as exc:  # noqa: BLE001
+                res = StageTreeCensus(
+                    count=0, members=(), error=str(exc), enabled=False
+                )
         self._last_stage_tree_census = res
-        if getattr(res, "error", None):
+        if getattr(res, "error", None) and getattr(res, "enabled", True):
+            # A census that was ENABLED and FAILED. The DISABLED case
+            # (the managed key unset) says itself ONCE at arm time — it
+            # is a config state, not a per-tick read failure.
             try:
                 self._hand_off(
                     self._alert_once(
@@ -456,8 +497,13 @@ class DiskWatchdogService:
                         severity="caution",
                         state="firing",
                         text=(
-                            "disk-watchdog stage-tree census unavailable: "
-                            f"{res.error} (count=0, never silent)"
+                            "disk-watchdog stage-tree census "
+                            + (
+                                "disabled: "
+                                if not getattr(res, "enabled", True)
+                                else "unavailable: "
+                            )
+                            + f"{res.error} (count=0, never silent)"
                         ),
                         used_ratio=0.0,
                         avail_bytes=0,
@@ -471,7 +517,136 @@ class DiskWatchdogService:
                     "[disk-watchdog] stage-tree census caution notice failed",
                     exc_info=True,
                 )
+        eligibility_error = str(getattr(res, "eligibility_error", "") or "")
+        if eligibility_error:
+            # The gate's verdict was unavailable: the count is 0 (fail
+            # closed) and the notice says so — never a silent zero.
+            try:
+                self._hand_off(
+                    self._alert_once(
+                        key=("stage_tree_eligibility", eligibility_error),
+                        severity="caution",
+                        state="firing",
+                        text=(
+                            "disk-watchdog stage-tree eligibility unavailable: "
+                            f"{eligibility_error} (no tree is drainable until "
+                            "the close gate's verdict lands — fail closed)"
+                        ),
+                        used_ratio=0.0,
+                        avail_bytes=0,
+                        payload={"error": eligibility_error},
+                        cfg=self.config,
+                        room_key=None,
+                    )
+                )
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "[disk-watchdog] stage-tree eligibility notice failed",
+                    exc_info=True,
+                )
+        self._notice_stage_tree_refusals(res)
         return res
+
+    def _notice_stage_tree_disabled(self) -> None:
+        """The DISABLED-census notice — ONCE (at arm), never per tick.
+
+        ``limits.disk_watchdog_stage_tree_repo`` UNSET means the census
+        is DISABLED: nothing is counted, work stays false. That is a
+        CONFIG state, so it is said ONCE — the per-tick path stays
+        silent about it (the status view carries it).
+        """
+        if str(getattr(self.config, "stage_tree_repo", "") or ""):
+            return
+        if self._stage_tree_disabled_noticed:
+            return
+        self._stage_tree_disabled_noticed = True
+        try:
+            self._hand_off(
+                self._alert_once(
+                    key=("stage_tree_census_disabled",),
+                    severity="caution",
+                    state="firing",
+                    text=(
+                        "disk-watchdog stage-tree census DISABLED — "
+                        "limits.disk_watchdog_stage_tree_repo is unset, so "
+                        "no stage tree is counted and no stage-tree work is "
+                        "ever due (count=0, work_due=false; the default is "
+                        "inert, never silent)"
+                    ),
+                    used_ratio=0.0,
+                    avail_bytes=0,
+                    payload={"error": "stage-tree-repo-unset(disabled)"},
+                    cfg=self.config,
+                    room_key=None,
+                )
+            )
+        except Exception:  # noqa: BLE001 — a notice failure is never fatal
+            logger.warning(
+                "[disk-watchdog] stage-tree disabled notice failed",
+                exc_info=True,
+            )
+
+    def _notice_stage_tree_refusals(self, res: Any) -> None:
+        """Raise the RECORDED refusals as notices — once per (path, verdict).
+
+        A class member the close gate KEPT or REFUSED is never counted as
+        drainable; it is RECORDED (path, HEAD-commit age, verdict, the
+        gate's reason) and said ONCE per (path, verdict). A VERDICT
+        CHANGE re-notices (the tree's state changed — that is news); an
+        unchanged verdict NEVER re-notices (never per tick).
+        """
+        records = list(getattr(res, "refused", ()) or ())
+        if not records:
+            return
+        for record in records:
+            path = str(getattr(record, "path", "") or "")
+            verdict = str(getattr(record, "verdict", "") or "")
+            if not path or not verdict:
+                continue
+            seen = self._stage_tree_noticed.get(path)
+            if seen == verdict:
+                continue
+            self._stage_tree_noticed[path] = verdict
+            if len(self._stage_tree_noticed) > STAGE_TREE_NOTICE_CAP:
+                for stale_path in sorted(
+                    self._stage_tree_noticed,
+                    key=self._stage_tree_noticed.get,  # type: ignore[arg-type]
+                )[: len(self._stage_tree_noticed) - STAGE_TREE_NOTICE_CAP]:
+                    self._stage_tree_noticed.pop(stale_path, None)
+            try:
+                self._hand_off(
+                    self._alert_once(
+                        key=("stage_tree_not_drainable", path, verdict),
+                        severity="caution",
+                        state="firing",
+                        text=(
+                            f"stage tree NOT drainable ({verdict}): {path} "
+                            f"(head-commit age "
+                            f"{float(getattr(record, 'commit_age_h', 0.0) or 0.0):.1f}h) "
+                            f"— the close gate's own reason: "
+                            f"{getattr(record, 'reason', '') or '-'}. It is "
+                            "RECORDED, never counted as work due; the lane "
+                            "will not retry it every hour."
+                        ),
+                        used_ratio=0.0,
+                        avail_bytes=0,
+                        payload={
+                            "path": path,
+                            "verdict": verdict,
+                            "reason": str(getattr(record, "reason", "") or ""),
+                            "commit_age_h": float(
+                                getattr(record, "commit_age_h", 0.0) or 0.0
+                            ),
+                        },
+                        cfg=self.config,
+                        room_key=None,
+                    )
+                )
+            except Exception:  # noqa: BLE001 — a notice failure is never fatal
+                logger.warning(
+                    "[disk-watchdog] stage-tree refusal notice failed",
+                    exc_info=True,
+                )
 
     def _on_sample(self, sample: Sample) -> None:
         """The sampler-thread consumer: evaluate + publish + hand off.
@@ -519,8 +694,13 @@ class DiskWatchdogService:
         self._maybe_alert_level_transition(verdict)
         try:
             census_res = self._stage_tree_census()
-            aged_count = int(getattr(census_res, "count", 0) or 0)
-            work_due = bool(verdict.sustained) or aged_count >= 1
+            # THE DRAIN-SAFE COUNT (FIX-1a): the close gate's own
+            # RETIRE-eligible set — never the age alone. A member the gate
+            # KEEPs or REFUSEs is RECORDED (and noticed), never counted:
+            # so a class member that cannot be closed never keeps the
+            # work-due gauge high (the perpetual-wake livelock).
+            drainable_count = int(getattr(census_res, "count", 0) or 0)
+            work_due = bool(verdict.sustained) or drainable_count >= 1
             liveness.publish(
                 up=bool(
                     self.sampler.running
@@ -528,7 +708,7 @@ class DiskWatchdogService:
                 ),
                 last_sample_age_s=self.sampler.last_sample_age_seconds(),
                 sustained=bool(verdict.sustained),
-                aged_stage_trees=aged_count,
+                aged_stage_trees=drainable_count,
                 work_due=work_due,
             )
         except Exception:  # noqa: BLE001 — liveness is advisory, never silent
@@ -2204,8 +2384,9 @@ class DiskWatchdogService:
         samples = self.sampler.ring_snapshot()
         verdict = self.evaluator.evaluate(samples)
         census_res = self._stage_tree_census()
-        aged_count = int(getattr(census_res, "count", 0) or 0)
-        work_due = bool(verdict.sustained) or aged_count >= 1
+        # THE DRAIN-SAFE COUNT (FIX-1a) — the gate's RETIRE-eligible set.
+        drainable_count = int(getattr(census_res, "count", 0) or 0)
+        work_due = bool(verdict.sustained) or drainable_count >= 1
         liveness.publish(
             up=bool(
                 self.sampler.running
@@ -2213,7 +2394,7 @@ class DiskWatchdogService:
             ),
             last_sample_age_s=self.sampler.last_sample_age_seconds(),
             sustained=bool(verdict.sustained),
-            aged_stage_trees=aged_count,
+            aged_stage_trees=drainable_count,
             work_due=work_due,
         )
         base = {
@@ -2260,18 +2441,22 @@ class DiskWatchdogService:
             # * TIMER (the hourly row / a scheduler-spawned requester):
             #   the timer path NEVER mints an operator override — the
             #   override is the MANUAL bypass. It asks ONE question — is
-            #   WORK due? — and the answer is a MEASURED FACT (aged stage
-            #   trees >= 1, the M3a census). Aged >= 1 -> the work-due
-            #   mint (kind=stage-tree) -> follow_through(mode="timer"):
-            #   rule 6 + the spacing gate + the backoff + the one-lane
-            #   census ALL bind. Aged == 0 -> REFUSE (report only): no
-            #   mint, no anchor, no token, NOTHING dispatched.
+            #   WORK due? — and the answer is a MEASURED FACT (the
+            #   DRAIN-SAFE count: the close gate's RETIRE-eligible stage
+            #   trees >= 1, the M3a census). Drainable >= 1 -> the
+            #   work-due mint (kind=stage-tree) -> follow_through
+            #   (mode="timer"): rule 6 + the spacing gate + the backoff +
+            #   the one-lane census ALL bind. Drainable == 0 -> REFUSE
+            #   (report only): no mint, no anchor, no token, NOTHING
+            #   dispatched. (FIX-1a: the count is the gate's verdict, NOT
+            #   the age — a tree the gate KEEPs or REFUSEs never makes
+            #   work due, so the hourly row stops waking for nothing.)
             # * MANUAL: the OVERRIDE mint (the evaluator stays the only
             #   authoriser) — UNCHANGED. It needs HONEST telemetry — a
             #   tick that produced NO sample has none, so it is refused
             #   (fail-closed, never a zero-valued override).
             if effective_mode == "timer":
-                if aged_count >= 1:
+                if drainable_count >= 1:
                     if sample is None:
                         # The house's fail-closed honesty rule (the same
                         # one the operator override obeys): a tick that
@@ -2288,7 +2473,7 @@ class DiskWatchdogService:
                         return base
                     work_verdict = self.evaluator.mint_work_due(
                         kind=KIND_STAGE_TREE,
-                        aged_trees=aged_count,
+                        aged_trees=drainable_count,
                         census_error=str(
                             getattr(census_res, "error", "") or ""
                         ),
@@ -2485,9 +2670,9 @@ class DiskWatchdogService:
             anchors.append(entry)
         aged_view = self._aged_stage_trees_view()
         # M3b: the WORK-DUE fact the backstop seat reads before it asks
-        # for a timer run — a sustained breach OR an aged stage tree
-        # (>= 24 h floor). It is the SAME OR formula the liveness gauge
-        # publishes (one truth, two readers).
+        # for a timer run — a sustained breach OR a DRAINABLE stage tree
+        # (the close gate's RETIRE-eligible set, >= 1). It is the SAME OR
+        # formula the liveness gauge publishes (one truth, two readers).
         work_due = bool(
             verdict is not None and getattr(verdict, "sustained", False)
         ) or int(aged_view.get("count", 0) or 0) >= 1
@@ -2538,7 +2723,14 @@ class DiskWatchdogService:
         }
 
     def _aged_stage_trees_view(self) -> dict:
-        """The stage-tree census view (M3a): bounded to 32 members."""
+        """The stage-tree census view (M3a): bounded to 32 members.
+
+        ``count`` is the DRAIN-SAFE count (the close gate's
+        RETIRE-eligible set — the work-due fact). ``aged_count`` is the
+        age-only count (informational) and ``refused`` carries the
+        RECORDED members the gate KEPT or REFUSED (path, age, verdict,
+        the gate's reason) — the lane is not retried for them.
+        """
         res = getattr(self, "_last_stage_tree_census", None)
         if res is None:
             try:
@@ -2556,11 +2748,25 @@ class DiskWatchdogService:
                     "commit_age_h": getattr(m, "commit_age_h", 0.0),
                 }
             )
+        refused = []
+        for r in list(getattr(res, "refused", ()) or [])[:32]:
+            refused.append(
+                {
+                    "path": getattr(r, "path", ""),
+                    "verdict": getattr(r, "verdict", ""),
+                    "reason": getattr(r, "reason", ""),
+                    "commit_age_h": getattr(r, "commit_age_h", 0.0),
+                }
+            )
         return {
             "count": int(getattr(res, "count", 0) or 0),
+            "aged_count": int(getattr(res, "aged_count", 0) or 0),
             "enabled": bool(getattr(res, "enabled", True)),
             "error": getattr(res, "error", None),
+            "eligibility_error": getattr(res, "eligibility_error", ""),
+            "eligibility_stale": bool(getattr(res, "eligibility_stale", False)),
             "members": members,
+            "refused": refused,
         }
 
     def _spacing_view(self, population: str) -> dict:
