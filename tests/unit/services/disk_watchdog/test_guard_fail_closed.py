@@ -279,6 +279,71 @@ def test_none_guard_refuses_at_dispatch():
 
 
 @pytest.mark.asyncio
+async def test_verdict_object_without_verdict_attr_refuses_at_dispatch():
+    # Pin: a verdict OBJECT that lacks a `.verdict` attribute is never an
+    # OK — it must REFUSE (typed SKILL_HEAD_UNKNOWN), never proceed.
+    engine = _engine()
+    jobs = FakeJobQueueService()
+    act, ev, fences = _actuator(engine, jobs)
+    verdict = _verdict(ev)
+    burns, anchors = _track(engine, fences, ev)
+
+    act._run_skill_head_guard = lambda kind: SimpleNamespace(
+        skill_name="lane-disk-sweep"
+    )
+
+    res = await act.dispatch_reclaim_lane(verdict)
+    assert res.dispatched is False
+    assert "SKILL_HEAD_UNKNOWN" in res.refused_reason
+    assert res.detail["skill_head_guard"]["verdict"] == "SKILL_HEAD_UNKNOWN"
+    assert burns["n"] == 0
+    assert anchors["n"] == 0
+
+
+@pytest.mark.asyncio
+async def test_verdict_object_with_none_verdict_refuses_at_dispatch():
+    # Pin: a verdict object whose `.verdict` is explicitly None is never an
+    # OK — it must REFUSE (typed SKILL_HEAD_UNKNOWN), never proceed.
+    engine = _engine()
+    jobs = FakeJobQueueService()
+    act, ev, fences = _actuator(engine, jobs)
+    verdict = _verdict(ev)
+    burns, anchors = _track(engine, fences, ev)
+
+    act._run_skill_head_guard = lambda kind: SimpleNamespace(
+        verdict=None, skill_name="lane-disk-sweep"
+    )
+
+    res = await act.dispatch_reclaim_lane(verdict)
+    assert res.dispatched is False
+    assert "SKILL_HEAD_UNKNOWN" in res.refused_reason
+    assert res.detail["skill_head_guard"]["verdict"] == "SKILL_HEAD_UNKNOWN"
+    assert burns["n"] == 0
+    assert anchors["n"] == 0
+
+
+@pytest.mark.asyncio
+async def test_checker_returning_a_bare_object_refuses_at_dispatch():
+    # Pin: the REAL `_run_skill_head_guard` path — a checker that returns a
+    # bare object (no `.verdict` attribute) must surface as the NAMED
+    # refusal, never as a silent proceed.
+    engine = _engine()
+    jobs = FakeJobQueueService()
+    act, ev, fences = _actuator(engine, jobs)
+    verdict = _verdict(ev)
+    burns, anchors = _track(engine, fences, ev)
+
+    act.skill_head_checker = lambda kind: object()
+
+    res = await act.dispatch_reclaim_lane(verdict)
+    assert res.dispatched is False
+    assert "SKILL_HEAD_UNKNOWN" in res.refused_reason
+    assert res.detail["skill_head_guard"]["verdict"] == "SKILL_HEAD_UNKNOWN"
+    assert burns["n"] == 0
+    assert anchors["n"] == 0
+
+
+@pytest.mark.asyncio
 async def test_dispatch_path_zero_census():
     # Spy: the dispatch path performs ZERO census calls.
     engine = _engine()
