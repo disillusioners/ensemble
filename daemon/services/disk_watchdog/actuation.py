@@ -689,6 +689,20 @@ class Actuator:
         """
         kind = verdict.kind if verdict is not None else ""
 
+        # Host-facts unresolved => fail closed: skip dispatch.
+        try:
+            import daemon.services.disk_watchdog.fences as _fences_mod
+            if getattr(_fences_mod, "HOST_FACTS_UNRESOLVED", False):
+                return DispatchResult(
+                    dispatched=False,
+                    refused_reason=(
+                        "refused: host facts unresolved - protected set "
+                        "unknown (fail-closed; no destructive reclaim)"
+                    ),
+                )
+        except Exception:  # noqa: BLE001
+            pass
+
         # G4: the PAUSE gate + the operator DRY-RUN gate — BOTH before any
         # burn/reservation, so neither consumes the rule-6 window.
         if self._queue_paused_probe is not None:

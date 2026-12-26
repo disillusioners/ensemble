@@ -111,8 +111,11 @@ escape is the path that can run the productive lane that lifts it.)
 from __future__ import annotations
 
 import logging
+import os
 import re
+import socket
 import time
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -158,20 +161,124 @@ _KIND_TOKEN_RE = re.compile(r"kind=([a-z][a-z-]*)")
 #: there (anchored; a mid-line or backticked token does NOT match).
 _TRAILING_META_RE = re.compile(r"(?s)(?:\s*<meta>.*?</meta>)+\s*$")
 
-#: The never-reclaimable set + fence text — CARRIED VERBATIM in every
-#: commission (the class-admissibility contract the agent must honor).
-NEVER_RECLAIMABLE: tuple[str, ...] = (
-    "Android system.img images",
-    "AVD qcow2 images",
-    "/home/nea/reclaim-archive",
-)
+#: Host-facts source (shared with the sh fence) — single source of truth.
+def _host_facts_path() -> Path:
+    env = os.environ.get("DISK_SWEEP_FENCE_HOST_FACTS")
+    if env:
+        return Path(env)
+    # repo-root relative
+    here = Path(__file__).resolve()
+    # daemon/services/disk_watchdog/fences.py -> repo root
+    repo_root = here.parents[3]
+    return repo_root / "scripts" / "maintenance" / "disk_sweep_host_facts"
+
+
+def _resolve_host_key() -> str:
+    env = os.environ.get("DISK_SWEEP_FENCE_HOST")
+    if env:
+        return env
+    try:
+        return socket.gethostname().split(".")[0]
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _parse_host_facts(host_key: str):
+    """Return (protected_tuple, status) where status in {ok, unresolved, empty, malformed}."""
+    path = _host_facts_path()
+    if not path.is_file():
+        return (), "malformed"
+    try:
+        text = path.read_text()
+    except OSError:
+        return (), "malformed"
+    host_records = []
+    protected_records = []
+    malformed = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if parts[0] == "host":
+            if len(parts) < 2:
+                malformed = True
+                continue
+            host_records.append(parts[1:])
+        elif parts[0] == "protected":
+            if len(parts) < 3:
+                malformed = True
+                continue
+            hosts = parts[1].split(",")
+            path_val = " ".join(parts[2:])
+            protected_records.append((hosts, path_val))
+        elif parts[0] == "root":
+            # roots not needed for daemon protected set; ignore
+            if len(parts) < 3:
+                malformed = True
+                continue
+        else:
+            malformed = True
+    if malformed:
+        return (), "malformed"
+    # resolve canonical host
+    canonical = None
+    for hr in host_records:
+        primary = hr[0]
+        aliases = hr[1:]
+        if host_key == primary or host_key in aliases:
+            canonical = primary
+            break
+    if canonical is None:
+        # host_key may be primary not listed? treat as unresolved
+        # but allow direct primary match already handled; if no record, unresolved
+        if not any(host_key in hr for hr in host_records):
+            return (), "unresolved"
+        canonical = host_key
+    # collect protected paths
+    protected = []
+    for hosts, pth in protected_records:
+        # resolve host aliases: a record applies if any of its hosts resolves to canonical
+        # hosts may be aliases; map via host_records
+        applies = False
+        for h in hosts:
+            # find primary for h
+            prim = h
+            for hr in host_records:
+                if h == hr[0] or h in hr[1:]:
+                    prim = hr[0]
+                    break
+            if prim == canonical:
+                applies = True
+                break
+        if applies:
+            protected.append(pth)
+    if not protected:
+        return (), "empty"
+    return tuple(protected), "ok"
+
+
+_HOST_KEY = _resolve_host_key()
+_HOST_PROTECTED, HOST_FACTS_STATUS = _parse_host_facts(_HOST_KEY)
+HOST_FACTS_UNRESOLVED = HOST_FACTS_STATUS != "ok"
+
+if HOST_FACTS_UNRESOLVED:
+    NEVER_RECLAIMABLE: tuple[str, ...] = ()
+else:
+    NEVER_RECLAIMABLE: tuple[str, ...] = _HOST_PROTECTED
+
 RECENCY_FLOOR_H = 48
 CLASS_RULINGS_DATE = "2026-12-05"
+
+if HOST_FACTS_UNRESOLVED:
+    _never_line = "PROTECTED SET UNRESOLVED - reclamation forbidden"
+else:
+    _never_line = "; ".join(NEVER_RECLAIMABLE)
 
 FENCE_TEXT = (
     "CLASS ADMISSIBILITY (binding fence — carry verbatim):\n"
     "- NEVER reclaimable (never delete, never compress, never move): "
-    + "; ".join(NEVER_RECLAIMABLE)
+    + _never_line
     + ".\n"
     f"- Recency floor: files newer than {RECENCY_FLOOR_H}h are OUT of "
     "scope for any reclaim decision.\n"
