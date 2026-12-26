@@ -260,7 +260,7 @@ SEAL_UNTOUCHED_BASE_VALUES: dict[str, str] = {
 #: rule / workflow / tools_note), re-stamped in the SAME change by the
 #: ONE generator run → 233.  (Prior value before this change: 237.)
 BASELINE_FILE = AGENTS_DIR / ".prompt-artifacts.sha256"
-BASELINE_EXPECTED_ENTRIES = 233
+BASELINE_EXPECTED_ENTRIES = 249
 
 
 # ---------------------------------------------------------------------------

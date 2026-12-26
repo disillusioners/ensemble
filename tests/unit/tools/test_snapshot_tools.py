@@ -1906,6 +1906,8 @@ class TestRegistrationChain:
                 base, tag = _parse_agent_dir_name(meta_path.parent.name)
                 enabled.append(f"{base}[{tag}]" if tag else base)
         assert sorted(enabled) == [
+            "adaptive-code-reviewer",
+            "adaptive-tester",
             "developer",
             "developer[v2]",
             "sonic-reviewer",
