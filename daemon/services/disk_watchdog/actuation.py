@@ -188,6 +188,7 @@ class Actuator:
         project_repo_provider: Callable[[], Any] | None = None,
         skill_head_checker: Any = None,
         stage_tree_census_provider: Callable[[], Any] | None = None,
+        skill_head_guard_required: bool = True,
     ) -> None:
         self._engine = engine
         self._config = config
@@ -211,6 +212,20 @@ class Actuator:
         self.skill_head_checker = skill_head_checker
         self._skill_head_checker = skill_head_checker
         self._stage_tree_census_provider = stage_tree_census_provider
+        # House brake: env default ON; absent/empty/invalid => ON (fail-closed).
+        try:
+            env_raw = os.environ.get("ENSEMBLE_SKILL_HEAD_GUARD_REQUIRED")
+            if env_raw is None:
+                env_on = True
+            else:
+                raw = env_raw.strip().lower()
+                if not raw:
+                    env_on = True
+                else:
+                    env_on = raw not in {"0", "false", "no", "off"}
+        except Exception:  # noqa: BLE001
+            env_on = True
+        self._skill_head_guard_required = bool(skill_head_guard_required) and env_on
         # C1 (fix-round 2): the IN-PROCESS reservation lock. The rule-6
         # read (``pre_dispatch``) and the anchor RESERVATION must be one
         # atomic step, otherwise two concurrent ticks can both read
@@ -419,6 +434,11 @@ class Actuator:
         skill_repo = None
         bank_repo = None
         project_repo = None
+        used_explicit_provider = (
+            self._skill_repo_provider is not None
+            or self._skill_bank_repo_provider is not None
+            or self._project_repo_provider is not None
+        )
         try:
             if self._skill_repo_provider is not None:
                 skill_repo = self._skill_repo_provider()
@@ -445,9 +465,9 @@ class Actuator:
 
                 project_repo = ProjectRepository(self._engine)
         except Exception:  # noqa: BLE001
-            # Environment without the skill system (e.g. unit-test engines):
-            # skip silently, never a refusal — preserves the documented
-            # "skill system unavailable" posture.
+            if used_explicit_provider and getattr(self, "_skill_head_guard_required", True):
+                return _refusing("skill-head repo build failed")
+            # Environment without the skill system (or opt-out): skip.
             try:
                 from .skill_head_guard import OK, SkillHeadVerdict
 
@@ -483,8 +503,13 @@ class Actuator:
             project_id = None
 
         if project_id is None:
-            # No resolvable scope (unit-test / headless env): skip, never
-            # a refusal.
+            if (
+                getattr(self, "_project_repo_provider", None) is not None
+                and getattr(self, "_skill_head_guard_required", True)
+            ):
+                return _refusing("no resolvable project scope")
+            # Default (no explicit provider) or opt-out: environment without
+            # a resolvable project scope skips (never a refusal).
             try:
                 from .skill_head_guard import OK, SkillHeadVerdict
 

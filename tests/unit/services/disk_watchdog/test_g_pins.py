@@ -54,6 +54,7 @@ def _mk(engine, jobs, *, agent_exists, alerts=None, paused_probe=None):
         agent_exists=agent_exists,
         alert_emitter=emitter,
         queue_paused_probe=paused_probe,
+        skill_head_guard_required=False,
     )
     return ev, fences, act
 

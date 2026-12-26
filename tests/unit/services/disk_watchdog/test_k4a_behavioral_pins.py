@@ -56,6 +56,7 @@ def _actuator(engine, job_service, *, evaluator=None, fences=None):
         fences=fences or Fences(engine, _cfg()),
         job_queue_service_provider=lambda: job_service,
         agent_exists=lambda _a: True,
+        skill_head_guard_required=False,
     )
 
 

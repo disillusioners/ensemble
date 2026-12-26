@@ -796,6 +796,7 @@ def test_i3_no_registry_fallback_is_flagged(monkeypatch):
         evaluator=ev,
         fences=fences,
         agent_exists=None,
+        skill_head_guard_required=False,
     )
     agent_id, fallback_used = act.resolve_agent_with_fallback("kind-not-in-map")
     assert agent_id == "ari"
@@ -819,6 +820,7 @@ async def test_i3_fallback_alert_names_the_primary(engine):
         fences=fences,
         job_queue_service_provider=lambda: jobs,
         agent_exists=lambda a: a == "ari",
+        skill_head_guard_required=False,
         alert_emitter=emitter,
     )
     result = await act.dispatch_reclaim_lane(_sustained(ev))
@@ -837,7 +839,8 @@ async def test_i3_settle_alert_keys_are_distinct(engine):
         alerts.append({"payload": payload})
 
     act = Actuator(
-        engine, _cfg(), evaluator=ev, fences=fences, alert_emitter=emitter
+        engine, _cfg(), evaluator=ev, fences=fences, alert_emitter=emitter,
+        skill_head_guard_required=False,
     )
     # C3 review: the key is (action, error_class, population) —
     # anchor-INDEPENDENT (a fresh anchor per failed attempt must not

@@ -66,6 +66,7 @@ async def test_cancelled_dispatch_after_entry_is_unknown_and_reserved(engine):
         fences=fences,
         job_queue_service_provider=lambda: queue,
         agent_exists=lambda _a: True,
+        skill_head_guard_required=False,
         alert_emitter=emitter,
     )
     verdict = _sustained(ev)

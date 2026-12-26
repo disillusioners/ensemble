@@ -359,6 +359,7 @@ def _actuator(engine):
         fences=Fences(engine, cfg),
         job_queue_service_provider=lambda: None,
         agent_exists=lambda _a: True,
+        skill_head_guard_required=False,
     )
 
 
