@@ -37,12 +37,31 @@ Target agent by kind (the typed-lane routing):
 * ``kind=disk-cleanup``    → ``maintenancer`` (fallback ``ari`` when
   maintenancer is absent from the registry)
 * ``kind=worktree-reclaim`` → ``giter``
+* ``kind=stage-tree``      → ``giter`` (the stage-tree close leg)
 
 The commission TEXT carries the class-admissibility fence text
 VERBATIM (``fences.FENCE_TEXT``) and ENDS with EXACTLY the bare typed
 token as the final non-empty line — ``kind=disk-cleanup`` or
 ``kind=worktree-reclaim`` — nothing after it, no leading whitespace
 (the typed-lane token grammar).
+
+THE PER-KIND CONDUCT (URGENT#6, M5) — ``KIND_CONDUCT`` maps a kind to
+its conduct:
+
+* ``generic-reclaim`` (disk-cleanup, worktree-reclaim) — the commission
+  text is UNCHANGED, byte for byte: the class-admissibility fence text
+  VERBATIM plus the bare typed token.
+* ``stage-tree-close-gate`` (stage-tree) — the commission is built by
+  ``stage_tree_leg.build_stage_tree_commission`` and carries the
+  STAGE-TREE class contract instead of the generic reclaim fence text:
+  the content-defined class, the 24 h floor (an ADDITIONAL PROTECTION,
+  never a removal licence), the S1-S6 close-gate conduct, the verbs, the
+  prohibitions, the byte effect and the report-only posture. The generic
+  fence text is deliberately NOT spliced in: its 48 h FILE recency floor
+  and its general reclaim class are a different contract, and mixing them
+  into the stage-tree class would contradict the runbook's own 24 h
+  SOURCE-age rule. The typed token contract is identical — the message
+  still ENDS with ``kind=stage-tree`` as the final non-empty line.
 """
 
 from __future__ import annotations
@@ -99,6 +118,26 @@ KIND_FALLBACK_AGENT: dict[str, str] = {
 #: Job priority for reclaim lanes (2 = near-front; a breach is urgent
 #: but must not starve interactive work at priority 1).
 LANE_PRIORITY = 2
+
+#: URGENT#6, M5 — THE PER-KIND CONDUCT. The kind → its commission conduct.
+#:
+#: * ``generic-reclaim`` — the historical text: the class-admissibility
+#:   fence text VERBATIM + the bare typed token. UNCHANGED, byte for byte.
+#: * ``stage-tree-close-gate`` — the stage-tree leg's own commission (the
+#:   content-defined class + the 24 h floor + the S1-S6 conduct + the verbs
+#:   + the prohibitions + the byte effect + the report-only posture).
+#:
+#: A kind with NO entry falls back to ``generic-reclaim`` (fail-safe: an
+#: unknown kind never loses the binding fence text).
+KIND_CONDUCT: dict[str, str] = {
+    KIND_DISK_CLEANUP: "generic-reclaim",
+    KIND_WORKTREE_RECLAIM: "generic-reclaim",
+    KIND_STAGE_TREE: "stage-tree-close-gate",
+}
+
+#: The conduct name of the stage-tree leg.
+CONDUCT_STAGE_TREE = "stage-tree-close-gate"
+CONDUCT_GENERIC = "generic-reclaim"
 
 #: G4 — the OPERATOR dry-run seam (env + restart only, NEVER an
 #: agent-callable off-switch): suppresses the enqueue but still alerts.
@@ -191,7 +230,15 @@ class Actuator:
         message ENDS with EXACTLY the bare typed token as the final
         non-empty line (the grammar ``^kind=[a-z][a-z-]*$`` full
         match, no leading whitespace, nothing after it).
+
+        THE PER-KIND CONDUCT (URGENT#6, M5): the ``stage-tree`` kind is
+        built by the stage-tree leg (``stage_tree_leg``) and carries
+        that lane's own class contract; every OTHER kind keeps the
+        historical text BYTE FOR BYTE.
         """
+        conduct = KIND_CONDUCT.get(kind, CONDUCT_GENERIC)
+        if conduct == CONDUCT_STAGE_TREE:
+            return self._build_stage_tree_commission(verdict, reason=reason)
         header = (
             f"DISK RECLAIM LANE — {kind}\n"
             f"Population: {self._fences.population()}\n"
@@ -212,6 +259,36 @@ class Actuator:
         # The fence text VERBATIM, then the bare token as the FINAL
         # non-empty line — nothing after it.
         return f"{header}\n{body}{fences_mod.FENCE_TEXT}\nkind={kind}"
+
+    def _build_stage_tree_commission(
+        self, verdict: ReclaimVerdict, *, reason: str = ""
+    ) -> str:
+        """The STAGE-TREE commission — the leg's own briefing.
+
+        The census is read here (never raises): an unreadable census
+        yields an EMPTY class list, which the commission states as such
+        (an empty list is a fact, never a silent one).
+        """
+        from .stage_tree_census import census_stage_trees_safe
+        from .stage_tree_leg import build_stage_tree_commission
+
+        census = None
+        try:
+            repo = str(getattr(self._config, "stage_tree_repo", "") or "") or None
+            census = census_stage_trees_safe(repo_root=repo)
+        except Exception:  # noqa: BLE001 — a census failure is never fatal
+            logger.warning(
+                "[disk-watchdog] the stage-tree census failed — the "
+                "commission carries an empty class list",
+                exc_info=True,
+            )
+            census = None
+        return build_stage_tree_commission(
+            census,
+            population=self._fences.population(),
+            reason=reason,
+            observed=self._observed_tail(verdict),
+        )
 
     def _observed_tail(self, verdict: ReclaimVerdict) -> str:
         """The commission's OBSERVED parenthetical — HONEST per leg.
