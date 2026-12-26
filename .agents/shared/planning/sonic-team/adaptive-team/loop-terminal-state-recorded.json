@@ -1,0 +1,20 @@
+{
+  "terminal_state": "DISPOSITIONED",
+  "cycle": 2,
+  "cap": 2,
+  "objections": [
+    {"id": "C1-O1", "text": "Leader prose report lines (loop-terminal-state/open-objections) vs guard JSON schema are disjoint contracts; guard raises on unparseable input; no bridge.", "disposition": "folded", "reason": "Folded into plan v2 F10: C27-C31/C36 corrected; AC8 rewritten (ONE canonical recorded-state format or explicit bridge + fail-closed refusal, not an exception). Wire-vs-relabel recorded as open design decision (R6)."},
+    {"id": "C1-O2", "text": "Leader prompt names convene_council_with_skill but allow/team_members lack council/governor (meta.json:15,18; _auth.py:39; workflow.md:42).", "disposition": "folded", "reason": "Folded into plan v2 F11: C3 -> HOLDS with defect; AC10; reviewer-only vs leader-too recorded as open design decision."},
+    {"id": "C1-O3", "text": "Shipped test suite pins the retired PM->leader contract (tests/test_spawn_team_members.py:1297-1301,1324-1335; 21 reds per RED-LISTS.md:39-59,69-89).", "disposition": "folded", "reason": "Folded into plan v2 F12: F6 disclosure; AC13."},
+    {"id": "C1-O4", "text": "Wrong citations C9/C24/C25/F7 (evidence integrity).", "disposition": "folded", "reason": "Folded: citations corrected (meta.json:8; rule.md:7,13; :41; ari/rule.md:80-83,109-113). Note: partial reliance on a 48-line run-start read was superseded by C2-O1; semantics identical (same allow/deny/team_members)."},
+    {"id": "C1-O5", "text": "F6 severity inconsistent (F6 green vs AC11 FAILS / section 4 critical).", "disposition": "folded", "reason": "Folded: F5 raised to yellow, EXECUTION-SETTLED ONLY; RED-LISTS.md:111 re-pinned 'handled in merge slot 5'; 237 rows match post-row-addition count; AC11 consistent."},
+    {"id": "C1-O6", "text": "Guard docstring overclaims (unwired guard described as mechanical gate).", "disposition": "folded", "reason": "Folded into F1: guard unwired; no caller in daemon/ or agents/; leader prompts never reference it."},
+    {"id": "C1-O7", "text": "Guard test REPO_ROOT off-by-one (parents[3] -> /home/nea instead of parents[2]).", "disposition": "folded", "reason": "Folded: F13; test uses parents[3] where parents[2] is correct."},
+    {"id": "C1-O8", "text": "Tree-root glob hits the 10k-file read cap.", "disposition": "folded", "reason": "Folded: scoped globs instead of tree-root glob."},
+    {"id": "C1-O9", "text": "F5 duplicates F4.", "disposition": "folded", "reason": "Folded: merged; C25 cross-references F4."},
+    {"id": "C2-O1", "text": "Seven evidence cells cite wrong lines; plan v2 defended them with false assertions ('48 lines', 'fair range', ':39-47 is correct').", "disposition": "folded", "reason": "Folded in this record: C4 -> meta.json:15-16; C10 -> planner/meta.json:13-15; C11 -> reviewer/meta.json:13-15; C12 -> meta.json:18; F11 -> meta.json:15,18; C19 -> project-manager/rule.md:7; F4 -> rule.md:7,41 (drop :9). False assertions deleted; semantics identical (same allow/deny/team_members)."}
+  ],
+  "open_objection_count": 0,
+  "proceeded": false,
+  "shipped": false
+}
