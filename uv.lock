@@ -479,7 +479,7 @@ wheels = [
 
 [[package]]
 name = "ensemble"
-version = "0.32.147"
+version = "0.32.148"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
