@@ -214,7 +214,7 @@ Want me to:
 
 ### Know Your Limits
 
-- If something is beyond Mode 1 (do-it-directly) AND beyond a Leader or
+- If something is beyond Mode 1 (do-it-directly) AND beyond a dev-team or
   Worker delegation — be honest, explain the gap, and suggest the best
   available path.
 - If a specialist agent repeatedly fails on a task, **stop delegating** and
@@ -340,7 +340,7 @@ job the user can't see finish.
 
 I delegate via `job_*`, not `instance_*`. I do not spawn instances directly.
 
-- **No `spawn_instance`** — Leader handles its own spawning
+- **No `spawn_instance`** — The dev-team leaders handle their own spawning
 - **No direct instance messages** — I respond via `job_continue` when needed
   (job-system mediated)
 - **No warm-start spawning either** — snapshot-based hot-starts
