@@ -1668,7 +1668,7 @@ EOF
     fi
     # (b) name-mate sibling held open.
     _lc_parent=$(dirname "$_lc_cand")
-    _lc_base=$(basename "$_lc_cand")
+    _lc_base="${_lc_cand##*/}"
     # stem = remove last hyphen token if *-live-*, else whole
     _lc_stem="$_lc_base"
     case "$_lc_base" in
@@ -1678,7 +1678,7 @@ EOF
         while IFS= read -r _sib; do
             [ -n "$_sib" ] || continue
             [ -e "$_sib" ] || continue
-            _sib_base=$(basename "$_sib")
+            _sib_base="${_sib##*/}"
             [ "$_sib_base" = "$_lc_base" ] && continue
             # name-mate: shares stem
             _sib_stem="$_sib_base"
@@ -1719,7 +1719,7 @@ EOF
             # contains the declared family token, or *-live-* name-mates.
             _family_match=0
             case "$_lc_cand" in *"$_wf"*) _family_match=1 ;; esac
-            case "$(basename "$_lc_cand")" in *-live-*) _family_match=1 ;; esac
+            case "${_lc_cand##*/}" in *-live-*) _family_match=1 ;; esac
             [ "$_family_match" -eq 1 ] || continue
             _wend="$_we"
             if [ -z "$TIMEOUT_BIN" ]; then
