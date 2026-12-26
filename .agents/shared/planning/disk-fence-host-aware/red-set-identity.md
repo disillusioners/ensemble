@@ -1,7 +1,7 @@
 # Red-set identity — post-fix-round-1 tip
 
 Base: `f521913e57cc0c7063c6ec2d0291e3f7aa2e9f04` (v0.32.148).
-Tip: `c635dc251e893bf8e9adf3957c4487e562118d89` (post-fix-round-1, 6 commits after 4aa311757).
+Tip: `c635dc251e893bf8e9adf3957c4487e562118d89` (post-fix-round-1, 10 commits after 4aa311757).
 
 ## Node-id table (base f521913e5 vs tip 37cdfa2c7)
 
@@ -38,8 +38,8 @@ Cause: interpreter pin (`/home/nea/ensemble-src/.venv/bin/python` vs the bare in
 ### Residuals at tip (base-identical/environmental, non-blocking)
 - `tests/unit/test_disk_sweep_fence.py::test_lane_disk_sweep_marker_integrity` — requires a `<!-- BEGIN ADDED 2026-12-25 -->` block that base lacks; per adjudication, not fabricated; left red.
 - `tests/unit/test_packs_row_citations.py::test_packs_fence_row_cites_only_existing_nodes` — pre-existing red (PACKS.md cites `disk_class_tmp_unattended.py`); lane-unchanged.
-- Chain test `test_r6_host_resolution_chain_hostname_failure_unresolved`: introduced red in `1f786d15e` (setdefault pin defeated premise), fixed in this pass (`<this commit>`).
-- 4 nea-host-only skips remain (protected paths absent on Mac).
+- Chain test `test_r6_host_resolution_chain_hostname_failure_unresolved`: introduced red in `1f786d15e` (setdefault pin defeated premise), fixed in this pass (`c635dc251`).
+- 3 nea-host-only skips remain (protected paths absent on Mac; @_nea_only count = 3).
 
 ## M1 full explanation
 macOS platform-signed binaries (`awk`, `tr`, `sed`, …) are SIGKILLed when exec'd from a non-canonical path (minimal repro `cp /usr/bin/awk $TD/awk; … | $TD/awk` → `Killed: 9`, rc 137; `codesign -dv` → Platform identifier). `tr` dying empties the candidate set (`CANDIDATES=$(tr -d '\r' …)`) → empty-candidate-set refusal (exit 3). This is environmental (does not exist on Linux/nea). G-B(i) replaced byte-copies with `os.symlink` to canonical paths, curing all 6 nodes.

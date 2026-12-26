@@ -2278,12 +2278,12 @@ def test_r6_host_resolution_chain_env_beats_hostname(fx):
     scratch = root / "scratch"
     scratch.mkdir()
     cands = root / "cands.txt"
-    cands.write_text("/Users/nguyenminhkha/agents-ensemble\n")
+    cands.write_text(str(scratch) + "\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
                    "--host-facts", _facts_override()],
-                  home, extra_env={"DISK_SWEEP_FENCE_HOST": "mac"})
-    assert r.returncode == 4, r.stderr
-    assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_PROTECTED"
+                  home, extra_env={"DISK_SWEEP_FENCE_HOST": "unknownhost"})
+    assert r.returncode == 3, r.stderr
+    assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_HOST_UNRESOLVED"
 
 
 def test_r6_host_resolution_chain_hostname_failure_unresolved(fx):
@@ -2410,7 +2410,7 @@ def test_r6_fence4_b_trailing_slash(fx):
     sib = parent / "cs-live-qa"
     sib.mkdir()
     cands = root / "cands.txt"
-    cands.write_text(str(cand) + "/\n")
+    cands.write_text(str(cand) + "//\n")
     proc = __import__("subprocess").Popen(["sleep", "30"], cwd=str(sib))
     try:
         __import__("time").sleep(0.3)
@@ -2418,6 +2418,7 @@ def test_r6_fence4_b_trailing_slash(fx):
         assert r.returncode == 4, r.stderr
         parts = rows(r.stdout)[0].split("\t")
         assert parts[0] == "REFUSED_LIVE_COMMISSION"
+        assert parts[1] == "live_commission_open_handle"
     finally:
         proc.terminate()
         proc.wait()
@@ -2489,7 +2490,8 @@ def test_r6_regression_fixture(fx):
         assert verdicts[str(control)] == "FENCE_OK"
         lc_line = [l for l in r.stdout.split("\n") if l.startswith("# refused_by_reason:")]
         assert lc_line, r.stdout
-        assert "live_commission=2" in lc_line[0] or "live_commission=3" in lc_line[0], lc_line[0]
+        import re as _re
+        assert _re.search(r"(^| )live_commission=2( |$)", lc_line[0]), lc_line[0]
     finally:
         proc.terminate()
         proc.wait()
@@ -2552,7 +2554,7 @@ def test_r6_fence4_c_find_failure_is_hit(fx, tmp_path):
     comm.write_text(f"scratch\t{start}\t{end}\n")
     bindir = root / "bin"
     bindir.mkdir()
-    for c in ("sh", "dash", "sort", "sed", "awk", "printf", "cut",
+    for c in ("sh", "dash", "env", "sort", "sed", "awk", "printf", "cut",
               "dirname", "timeout", "date", "grep", "git", "realpath", "readlink", "tr"):
         src = __import__("shutil").which(c)
         if src:
@@ -2560,18 +2562,23 @@ def test_r6_fence4_c_find_failure_is_hit(fx, tmp_path):
                 (bindir / c).symlink_to(src)
             except FileExistsError:
                 pass
-    # find exits 137 with empty output
+    sentinel = tmp_path / "find_ran.sentinel"
+    # find exits 137 with empty output, but only after touching sentinel
     try:
         (bindir / "find").unlink()
     except FileNotFoundError:
         pass
-    (bindir / "find").write_text("#!/bin/sh\ncase \"$*\" in *scratch*) exit 137 ;; esac\nexec /usr/bin/find \"$@\"\n")
+    (bindir / "find").write_text("#!/bin/sh\nif echo \"$*\" | grep -q scratch; then /usr/bin/touch " + str(sentinel) + "; exit 137; fi\nexec /usr/bin/find \"$@\"\n")
     __import__("os").chmod(bindir / "find", 0o755)
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
                    "--host", "testhost", "--host-facts", str(facts),
                    "--live-commissions-file", str(comm)],
                   home, extra_env={"PATH": str(bindir)})
+    assert sentinel.exists(), "fake find did not run"
     assert r.returncode == 4, r.stderr
+    parts = rows(r.stdout)[0].split("\t")
+    assert parts[0] == "REFUSED_LIVE_COMMISSION"
+    assert parts[1] == "live_commission_recent_write"
     parts = rows(r.stdout)[0].split("\t")
     assert parts[0] == "REFUSED_LIVE_COMMISSION"
     assert parts[1] == "live_commission_recent_write"

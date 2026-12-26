@@ -241,6 +241,7 @@ Receipt (classify, STDOUT, after the rows - one "# key=value" line each):
   # fence_ok=<n>              rows cleared
   # repos=<n>                 repos in the derived set
   # timestamp=<ISO8601Z>      when this receipt was produced
+  # host_facts_sha256=<sha>  sha256 of the evaluated host-facts file (or "unavailable")
   # candidates-file=<path>    the candidate file this receipt is about
   # candidate-set-digest=<s>  sha256 over the candidate SET (as-written lines,
                               CR stripped, empty lines dropped, sorted and
@@ -268,6 +269,10 @@ REFUSAL SHAPES (why a candidate was refused):
                                   the container is refused (component-wise)
   repo_working_tree             - P is at or under a working tree whose repo
                                   the discovery missed
+  host_facts_unresolved        - host facts unresolved/malformed/empty (fail-closed)
+  live_commission_family       - (c) live-commission family match
+  live_commission_open_handle  - (b) name-mate sibling held open
+  live_commission_recent_write - (c) entry modified in commission window
   enumeration_error:<clause>    - the candidate could not be evaluated
 
 DUAL-FORM EVALUATION (membership and protection):
@@ -294,7 +299,7 @@ Options:
   --census <file>       KV-census file whose lines carry a path field (repeatable).
   --protected <path>    ADDITIVE protected path (repeatable). There is NO
                         switch that turns the protected set off: the set is
-                        always DEFAULT-PROTECTED (below) plus every --protected
+                        always the HOST-PROTECTED set (host-keyed, see HOST-PROTECTED) plus every --protected
                         path, and a candidate at or under any of them is
                         REFUSED_PROTECTED.
   Fence 4 (b): a name-mate sibling held open by a process (lsof) keeps
@@ -1153,7 +1158,11 @@ if [ -r "$HOST_FACTS_FILE" ]; then
         HOST_FACTS_SHA=$(shasum -a 256 "$HOST_FACTS_FILE" 2>&1 | cut -d' ' -f1)
     fi
 fi
-[ -n "$HOST_FACTS_SHA" ] || HOST_FACTS_SHA="unavailable"
+# validate shape: only accept a 64-hex sha; otherwise unavailable
+case "$HOST_FACTS_SHA" in
+    *[!0-9a-f]*|"") HOST_FACTS_SHA="unavailable" ;;
+esac
+[ "${#HOST_FACTS_SHA}" -eq 64 ] || HOST_FACTS_SHA="unavailable"
 
 # ---------- live commissions input ----------
 # Env: comma-separated families (for the (a) name convention + declared families).
@@ -1647,7 +1656,7 @@ _held_open() {
 _LC_REASON=""
 _is_live_commission() {
     _LC_REASON=""
-    _lc_cand="${1%/}"
+    _lc_cand="$(_normlex "$1")"
     _lc_cand_lex="$2"
     # (a) default name convention *-live-* on any component/basename, ALWAYS ON.
     _lc_hit=0
@@ -1686,7 +1695,7 @@ EOF
         while IFS= read -r _sib; do
             [ -n "$_sib" ] || continue
             [ -e "$_sib" ] || continue
-            _sib="${_sib%/}"
+            _sib="$(_normlex "$_sib")"
             _sib_base="${_sib##*/}"
             [ "$_sib_base" = "$_lc_base" ] && continue
             # name-mate: shares stem

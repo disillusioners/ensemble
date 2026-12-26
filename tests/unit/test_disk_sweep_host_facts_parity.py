@@ -39,12 +39,8 @@ def _run_sh(facts: Path, host: str):
 
 
 def _run_py(facts: Path, host: str, monkeypatch=None):
-    if monkeypatch is not None:
-        monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
-        monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", host)
-    else:
-        os.environ["DISK_SWEEP_FENCE_HOST_FACTS"] = str(facts)
-        os.environ["DISK_SWEEP_FENCE_HOST"] = host
+    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
+    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", host)
     from daemon.services.disk_watchdog import fences as fmod
     import importlib
     importlib.reload(fmod)
