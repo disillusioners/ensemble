@@ -53,7 +53,11 @@ RETIRE_RUNBOOK = REPO_ROOT / "docs" / "runbooks" / "disk-stage-tree-retire.md"
 RETIRE_EXECUTOR = REPO_ROOT / "scripts" / "maintenance" / "retire_stage_trees.sh"
 
 # The baseline row that pins the ari tools_note prompt artifact.
-BASELINE_ROW = 32
+# RE-PINNED 32 -> 44 (commission adaptive-team, 2026-12-26: three new
+# agents x four prompt artifacts = 12 baseline rows inserted BEFORE the
+# ari rows, so the row COUNT moved by 12 and this row's POSITION moved;
+# this row's BYTES pin is unchanged).
+BASELINE_ROW = 44
 BASELINE_ENTRY = "agents/ari/tools_note.md"
 
 # The persona-lore guard (tests/unit/test_persona_neutrality.py) scans `tests/`
