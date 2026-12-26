@@ -749,3 +749,102 @@ class TestAllowListGates:
         registry_for(tmp_path / "agents")
         by_name = _build_instance_tools("syn-settings-deny")
         assert _settings_names(by_name) == set()
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# Empress_Love — the OPERATOR-ONLY fence (the agent tools never write it)
+# ────────────────────────────────────────────────────────────────────────────
+
+
+class TestEmpressLoveOperatorOnly:
+    """The Empress_Love flag is OPERATOR-ONLY: the agent settings tools
+    NEVER write it.
+
+    The DB settings tier is agent-writable, so THIS refusal IS the trust
+    boundary. The refusal must win BEFORE the service is resolved — the
+    tool must not touch the service at all.
+    """
+
+    @staticmethod
+    def _manager_for(agent_id: str) -> Any:
+        manager = MagicMock(name="InstanceManager")
+        manager._resolve_agent_id_for_actor = None
+        row = _InstanceRow()
+        row.agent_id = agent_id
+        manager._instance_repository.get.return_value = row
+        return manager
+
+    @pytest.mark.parametrize("agent_id", ["ari", "leader"])
+    @pytest.mark.parametrize(
+        ("tool_name", "kwargs"),
+        [
+            ("settings_set", {"key": "empress_love.enabled", "value": True}),
+            ("settings_clear", {"key": "empress_love.enabled"}),
+        ],
+    )
+    def test_refusal_wins_for_ari_and_leader(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        wired_service: SettingsService,
+        agent_id: str,
+        tool_name: str,
+        kwargs: dict[str, Any],
+    ) -> None:
+        import daemon.tools.settings_tools as settings_tools
+
+        def _boom(*args: Any, **kwargs: Any) -> Any:
+            raise AssertionError(
+                "the settings service must NEVER be resolved for the "
+                "Empress_Love key — the refusal wins"
+            )
+
+        monkeypatch.setattr(settings_tools, "_resolve_service", _boom)
+        tool_obj = _tool_by_name(tool_name, self._manager_for(agent_id))
+        out = _invoke(tool_obj, **kwargs)
+        assert out.startswith("ERROR:")
+        assert "EMPRESS_LOVE_OPERATOR_ONLY" in out
+        # The detail names BOTH operator paths.
+        assert "Empress_Love=true" in out
+        assert "PUT /daemon/empress_love.enabled" in out
+        # Nothing was written.
+        assert wired_service.get_overrides() == {}
+
+    @pytest.mark.parametrize(
+        ("tool_name", "kwargs"),
+        [
+            ("settings_set", {"key": " EMPRESS_LOVE.ENABLED ", "value": True}),
+            ("settings_clear", {"key": "Empress_Love.Enabled"}),
+        ],
+    )
+    def test_refusal_is_case_and_space_insensitive(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tool_name: str,
+        kwargs: dict[str, Any],
+    ) -> None:
+        """The tool-layer comparison strips + lowercases the key (the
+        registry itself is exact-case) — a spelling variant must not slip
+        past the refusal."""
+        import daemon.tools.settings_tools as settings_tools
+
+        def _boom(*args: Any, **kwargs: Any) -> Any:
+            raise AssertionError(
+                "the settings service must NEVER be resolved for the "
+                "Empress_Love key — the refusal wins"
+            )
+
+        monkeypatch.setattr(settings_tools, "_resolve_service", _boom)
+        tool_obj = _tool_by_name(tool_name)
+        out = _invoke(tool_obj, **kwargs)
+        assert out.startswith("ERROR:")
+        assert "EMPRESS_LOVE_OPERATOR_ONLY" in out
+
+    def test_an_ordinary_key_is_not_refused(
+        self, wired_service: SettingsService
+    ) -> None:
+        """The refusal is key-scoped: an ordinary managed key still
+        writes through the service."""
+        tool_obj = _tool_by_name("settings_set")
+        out = _invoke(tool_obj, key=KEY, value=8)
+        assert "EMPRESS_LOVE_OPERATOR_ONLY" not in out
+        assert wired_service.get_overrides()[KEY] == 8

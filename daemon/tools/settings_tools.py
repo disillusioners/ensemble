@@ -520,6 +520,22 @@ Use tool_help("settings_get") for details."""
         """Write a DB override for a managed key. NEVER live — applies at next daemon restart.
 
 Use tool_help("settings_set") for details."""
+        # The Empress_Love flag is OPERATOR-ONLY: the agent settings tools
+        # NEVER write it (the DB settings tier is agent-writable, so this
+        # refusal IS the trust boundary). The refusal runs BEFORE the
+        # service is resolved — the tool must not touch the service at all.
+        # The operator arms it in the env file (Empress_Love=true) or over
+        # the operator route (PUT /daemon/empress_love.enabled).
+        from daemon.services import empress_love
+
+        if key.strip().lower() == empress_love.MANAGED_KEY:
+            return (
+                "ERROR: REFUSED [EMPRESS_LOVE_OPERATOR_ONLY] — "
+                "'empress_love.enabled' is an OPERATOR-ONLY managed key: the "
+                "agent settings tools NEVER write it. The operator arms it "
+                "in the env file (Empress_Love=true) or over the operator "
+                "route (PUT /daemon/empress_love.enabled)."
+            )
         try:
             svc = _resolve_service(caller_manager)
         except Exception as exc:  # noqa: BLE001
@@ -581,6 +597,22 @@ Use tool_help("settings_set") for details."""
         """Clear a managed key's DB override (idempotent). NEVER live — applies at next daemon restart.
 
 Use tool_help("settings_clear") for details."""
+        # The Empress_Love flag is OPERATOR-ONLY: the agent settings tools
+        # NEVER write it — a CLEAR is a write too (it would drop the DB
+        # override back to the env/default tier). The refusal runs BEFORE
+        # the service is resolved — the tool must not touch the service at
+        # all. The operator disarms it in the env file or over the
+        # operator route (DELETE /daemon/empress_love.enabled).
+        from daemon.services import empress_love
+
+        if key.strip().lower() == empress_love.MANAGED_KEY:
+            return (
+                "ERROR: REFUSED [EMPRESS_LOVE_OPERATOR_ONLY] — "
+                "'empress_love.enabled' is an OPERATOR-ONLY managed key: the "
+                "agent settings tools NEVER write it. The operator arms it "
+                "in the env file (Empress_Love=true) or over the operator "
+                "route (PUT /daemon/empress_love.enabled)."
+            )
         try:
             svc = _resolve_service(caller_manager)
         except Exception as exc:  # noqa: BLE001

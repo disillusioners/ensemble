@@ -2451,18 +2451,56 @@ class CheckpointCleanupErrorResponse(BaseModel):
 # ==================== Ari Managing Empyrea Settings Schemas ====================
 
 
+class EmpressLoveStatus(BaseModel):
+    """The Empress_Love arming flag — the read surface of the managed key
+    ``empress_love.enabled``.
+
+    Additive and READ-ONLY: it reports the resolved flag and the tier it
+    came from. It carries NO write route of its own.
+    """
+
+    enabled: bool = Field(
+        ...,
+        description=(
+            "Whether Empress_Love is armed. ``true`` only when the "
+            "``empress_love.enabled`` managed key resolves to true (a DB "
+            "override wins over the env tier ``Empress_Love``); absent, "
+            "false, or unreadable ⇒ ``false`` (default OFF, fail-closed)."
+        ),
+    )
+    source: str = Field(
+        ...,
+        description=(
+            "Which tier the resolved value came from: ``db`` (a DB "
+            "override), ``env`` (the ``Empress_Love`` env var), ``default`` "
+            "(neither tier present — the registry default), or "
+            "``unreadable`` (the state could not be resolved ⇒ off)."
+        ),
+    )
+
+
 class AriManagingEmpyreaResponse(BaseModel):
     """Response for ``GET /api/settings/ari-managing-empyrea``.
 
-    ENV-ONLY, read-only capability gate — the server-side truth lives
-    entirely in ``ENSEMBLE_ARI_MANAGING_EMPYREA_ENABLED``
-    (``daemon/services/ari_managing_empyrea.py``), re-read PER REQUEST
-    (no managed key, no DB tier, no cache — a flip needs no daemon
-    restart). DEFAULT OFF; absent = off; an invalid/garbage value
-    fails CLOSED to off. GET-ONLY by design: there is NO put/post/
-    delete for this path, and the flag is deliberately NOT a managed
-    key (a managed key would carry a DB-override write path — an
-    API-flippable switch, which is forbidden).
+    TWO members, TWO different truths — the docstrings below must not be
+    merged into one claim:
+
+    * ``enabled`` — the "Ari is managing Empyrea" capability gate: ENV-ONLY,
+      read-only, re-read PER REQUEST. The server-side truth lives entirely
+      in ``ENSEMBLE_ARI_MANAGING_EMPYREA_ENABLED``
+      (``daemon/services/ari_managing_empyrea.py``) — THAT flag has no
+      managed key, no DB tier, no cache (a flip needs no daemon restart).
+      DEFAULT OFF; absent = off; an invalid/garbage value fails CLOSED to
+      off. GET-ONLY by design: there is NO put/post/delete for this path,
+      and THAT flag is deliberately NOT a managed key (a managed key would
+      carry a DB-override write path — an API-flippable switch, which is
+      forbidden).
+    * ``empress_love`` — the Empress_Love arming flag: a MANAGED KEY
+      (``empress_love.enabled``) WITH a DB tier AND an L5 cache, read per
+      consult (never boot-cached — the cache is invalidated by the
+      DB-override write path). DEFAULT OFF; absent or unreadable = off
+      (fail-closed). OPERATOR-ONLY: the agent settings tools refuse the
+      key, and with auth OFF the DB arm route is refused.
     """
 
     enabled: bool = Field(
@@ -2472,5 +2510,14 @@ class AriManagingEmpyreaResponse(BaseModel):
             "``true`` only when ``ENSEMBLE_ARI_MANAGING_EMPYREA_ENABLED`` is "
             "explicitly set to 1/true/yes (case-insensitive, whitespace-trimmed); "
             "absent, empty, or any other value ⇒ ``false`` (default OFF, fail-closed)."
+        ),
+    )
+    empress_love: EmpressLoveStatus = Field(
+        ...,
+        description=(
+            "The Empress_Love arming flag (the Emperor's switch) — the "
+            "managed key ``empress_love.enabled`` (DB tier + env tier "
+            "``Empress_Love``), read per consult. Default OFF; absent or "
+            "unreadable ⇒ off (fail-closed)."
         ),
     )

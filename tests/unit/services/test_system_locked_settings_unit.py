@@ -4,10 +4,11 @@ Pins:
 
 * the lock set — ``SYSTEM_LOCKED_KEYS`` is EXACTLY the fourteen
   ``limits.disk_watchdog_*`` keys, enumerated from the settings registry;
-* the registry census — ``len(MANAGED_KEYS) == 45`` (disk-cleanup-v2 adds
+* the registry census — ``len(MANAGED_KEYS) == 47`` (disk-cleanup-v2 adds
   seven watchdog knobs, R10 the deleted-open alert threshold,
-  pok-store-tooling adds ``limits.pok_family_max``, and S2 adds
-  ``services.legacy_qa_template_conversion_enabled``; a new key must be a
+  pok-store-tooling adds ``limits.pok_family_max``, S2 adds
+  ``services.legacy_qa_template_conversion_enabled``, and Empress_Love
+  wave 1 adds ``empress_love.enabled``; a new key must be a
   deliberate, re-pinned act);
 * the service refusal — ``SettingsService.set_override`` AND
   ``clear_override`` raise the typed ``SystemSettingReadOnlyError``
@@ -84,13 +85,36 @@ def test_locked_set_is_enumerated_from_the_registry():
     assert registry_watchdog == SYSTEM_LOCKED_KEYS
 
 
-def test_managed_keys_census_stays_forty_six():
+def test_managed_keys_census_stays_forty_seven():
     """disk-cleanup-v2 adds SEVEN watchdog knobs (35 -> 42), R10 the
     deleted-open alert threshold (42 -> 43), pok-store-tooling the
     POK family admission bound (43 -> 44) and S2 the legacy-Q&A-template
     conversion kill switch (44 -> 45) — a count change must be
-    deliberate."""
-    assert len(MANAGED_KEYS) == 46
+    deliberate.
+    RE-PINNED 46 -> 47 (Empress_Love wave 1): ONE new DB/ENV-ONLY
+    ManagedKeySpec — empress_love.enabled (env_var Empress_Love,
+    default False, config_path=None). Plain registry-tracker update."""
+    assert len(MANAGED_KEYS) == 47
+
+
+def test_empress_love_key_is_not_system_locked():
+    """The Empress_Love flag is a MANAGED key but NOT a system-locked one.
+
+    It belongs to the Emperor (the operator), not to the daemon-owned
+    disk-watchdog system row: the lock set is prefix-derived
+    (``limits.disk_watchdog_``) and the flag is not in that namespace —
+    so the write chokepoint must NOT refuse it (the operator-only fences
+    are the tool layer + the auth-off DB-arm refusal, NOT the lock).
+    """
+    assert "empress_love.enabled" in MANAGED_KEYS
+    assert "empress_love.enabled" not in SYSTEM_LOCKED_KEYS
+    assert not is_locked("empress_love.enabled")
+    assert lock_indicator("empress_love.enabled") == {
+        "locked": False,
+        "writable": True,
+    }
+    # The chokepoint does not raise for it.
+    assert_setting_writable("empress_love.enabled")
 
 
 def test_is_locked_and_indicator():

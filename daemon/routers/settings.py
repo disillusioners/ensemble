@@ -5,7 +5,9 @@ server control, default agent versions, blueprint peak hours, Plane
 config, agent-snapshot toggle/metrics, the DB-backed daemon
 runtime settings section (``/settings/daemon``, db-backed-settings),
 and the env-gated read-only Ari-managing-Empyrea capability flag
-(``/settings/ari-managing-empyrea`` — GET-only, no managed key).
+(``/settings/ari-managing-empyrea`` — GET-only; the ``enabled`` member is
+NOT a managed key, while the additive ``empress_love`` member IS one — the
+managed key ``empress_love.enabled``, reported read-only here).
 Grows by one ``# ==================== <Surface> ====================``
 divider block per new surface; sync DB/repository work in handlers
 stays behind ``asyncio.to_thread`` (file-wide idiom — see the
@@ -27,6 +29,7 @@ from daemon.auth.decorators import scope_required
 from daemon.repositories import SQLModelProjectRepository
 from daemon.registry import get_registry
 from daemon.services.ari_managing_empyrea import is_ari_managing_empyrea_enabled
+from daemon.services import empress_love
 from daemon.services.language_utils import get_language_preference, LANGUAGE_METADATA_KEY, DEFAULT_LANGUAGE
 from daemon.services.user_timezone_utils import (
     current_utc_offset,
@@ -73,6 +76,7 @@ from .schemas import (
     SnapshotCreatePreferenceUpdate,
     SnapshotUsageMetricsResponse,
     AriManagingEmpyreaResponse,
+    EmpressLoveStatus,
     DaemonSettingEntry,
     DaemonSettingsResponse,
     DaemonSettingUpdate,
@@ -1034,6 +1038,28 @@ async def put_daemon_setting(
                 "detail": detail,
             },
         )
+    # The Empress_Love flag is OPERATOR-ONLY. Under auth OFF there is no
+    # authenticated subject, so ARMING it over the DB tier is refused: the
+    # operator arms it in the env file (Empress_Love=true) instead. DISARM
+    # (value=false) and DELETE stay allowed under auth-off.
+    # The auth-off signal is EXACTLY the one ``daemon/auth/decorators.py``
+    # uses (``_auth_enabled``): the app's ``auth_config`` attribute is
+    # present ONLY when auth is ON.
+    if key == empress_love.MANAGED_KEY and parsed is True:
+        app_state = getattr(request.app, "state", None)
+        if getattr(app_state, "auth_config", None) is None:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "EMPRESS_LOVE_AUTH_OFF_REFUSED",
+                    "key": key,
+                    "message": (
+                        "arming Empress_Love over the DB requires auth ON; "
+                        "under auth-off arm via the env file "
+                        "(Empress_Love=true) or enable auth"
+                    ),
+                },
+            )
     subject = _actor_subject_from_request(request)
     try:
         await asyncio.to_thread(service.set_override, key, parsed, updated_by=subject)
@@ -1123,11 +1149,27 @@ async def get_ari_managing_empyrea():
 
     ENV-ONLY, DEFAULT OFF, read-only: the truth is
     ``ENSEMBLE_ARI_MANAGING_EMPYREA_ENABLED``, re-read PER REQUEST by
-    ``daemon/services.ari_managing_empyrea`` (never boot-cached, never
+    ``daemon/services/ari_managing_empyrea`` (never boot-cached, never
     TTL-cached) — a flip takes effect on the next request with NO
     daemon restart. GET-ONLY by design: there is NO put/post/delete
-    for this path, and the flag is deliberately NOT a managed key (a
+    for this path, and THAT flag is deliberately NOT a managed key (a
     managed key would carry a DB-override write path, making the flag
     flippable over the API — forbidden).
+
+    The response ALSO carries ``empress_love`` — the Empress_Love arming
+    flag. THAT one IS a managed key (``empress_love.enabled``) WITH a DB
+    tier and an L5 cache, read per consult (never boot-cached; the cache
+    is invalidated by the DB-override write path). DEFAULT OFF; absent or
+    unreadable = off (fail-closed). It is OPERATOR-ONLY: the agent
+    settings tools refuse the key and, with auth OFF, the DB arm route is
+    refused — but it is reported here, READ-ONLY, and this path exposes no
+    write for it.
     """
-    return AriManagingEmpyreaResponse(enabled=is_ari_managing_empyrea_enabled())
+    state = await empress_love.is_empress_love_enabled()
+    return AriManagingEmpyreaResponse(
+        enabled=is_ari_managing_empyrea_enabled(),
+        empress_love=EmpressLoveStatus(
+            enabled=state.enabled,
+            source=state.source,
+        ),
+    )

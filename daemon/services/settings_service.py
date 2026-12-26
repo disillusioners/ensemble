@@ -1082,6 +1082,43 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
             "alone is void)."
         ),
     ),
+    # ── empress-love (2026-12-26) — the Emperor's arming flag ──────────
+    # DB/ENV-ONLY (config_path=None): there is NO backing Config field and
+    # NO yaml tier, so the boot Step-3 Config mutation is skipped. The env
+    # tier is the EXACT mixed-case name ``Empress_Love`` — the resolver
+    # reads os.environ VERBATIM, so there is NO upper-snake alias and NO
+    # case folding (EMPRESS_LOVE=true is simply an absent variable ⇒ the
+    # default tier ⇒ OFF).
+    # DEFAULT OFF: the absence of the key means NONE of the Empress
+    # authorizations apply. Read PER CONSULT through the L5 cache in
+    # daemon/services/empress_love.py (never boot-cached): a DB-override
+    # write invalidates the cache and the next consult re-resolves, so a
+    # flip needs NO daemon restart.
+    # OPERATOR-ONLY (the trust boundary): the DB settings tier is
+    # agent-writable, so the agent settings TOOLS refuse this key
+    # (EMPRESS_LOVE_OPERATOR_ONLY) and, with auth OFF, the DB-ARM route is
+    # refused (EMPRESS_LOVE_AUTH_OFF_REFUSED) — under auth-off the env
+    # file is the only arm path.
+    "empress_love.enabled": ManagedKeySpec(
+        key="empress_love.enabled",
+        config_path=None,  # DB/ENV-ONLY — no backing Config field (read per consult)
+        env_var="Empress_Love",
+        value_type="bool",
+        default=False,
+        requires_restart=False,
+        sensitive=False,
+        description=(
+            "The Empress_Love arming flag (the Emperor's switch). DEFAULT "
+            "OFF: the absence of the key means none of the Empress "
+            "authorizations apply. The env tier is the EXACT mixed-case "
+            "name Empress_Love (no upper-snake alias); a DB override wins "
+            "over the env tier. Read per consult (the L5 cache is "
+            "invalidated by the DB-override write path) — a flip needs no "
+            "daemon restart. OPERATOR-ONLY: the agent settings tools never "
+            "write this key, and with auth OFF the DB arm route is refused "
+            "(arm via the env file: Empress_Love=true)."
+        ),
+    ),
     # ── Background admission THRESHOLD (bg-claim-gate-parity, 2026-12-08) ──
     # The BACKGROUND lane's admission bound ``B``. The atomic claim path
     # admits a background candidate when the FLEET-WIDE count of live
