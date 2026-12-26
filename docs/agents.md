@@ -31,6 +31,8 @@ Agents live in the `agents/` directory as a collection of markdown files. The sy
 
 The following agents are available:
 
+> **Note**: `jober` was retired on 2026-12-26 (the user's directive): jobs are commissioned by the front door (`ari`) and `adaptive-leader` holds a `default_queue`; the job-orchestration innate skill now ships to `ari` alone.
+
 | ID | Name | Icon | Role | Key Skills | Tools Access |
 |----|------|------|------|------------|--------------|
 | `leader` | Leader | 👑 | Coordinates tasks and manages workflow delegation | coordination | time, instance, self, project, help, knowledge, mcp, critical_notes, project_history |
@@ -42,7 +44,6 @@ The following agents are available:
 | `approver` | Approver | ✅ | Independent verification dispatcher — plans approvals, delivers binary APPROVED/REJECTED verdicts | todo, chart, dynamic-skill | bash, filesystem, time, self, help, knowledge, mcp |
 | `planner` | Planner | 📋 | Strategic planning dispatcher — researches codebase via explorer, delegates plan creation to skill-equipped workers | todo, chart, dynamic-skill | bash, filesystem, time, self, help, knowledge, mcp |
 | `giter` | Giter | 🔀 | Git operations — commits, branches, version control | — | bash, filesystem, time, self, help, knowledge, mcp |
-| `jober` | Job Orchestrator | 📋 | Creates and monitors jobs, never does tasks directly | job-orchestration | job, help, self, time, project, knowledge, mcp |
 | `gaia` | Gaia | 🌍 | Environment terraformer — provisions, configures, upgrades, healthchecks, and repairs machine infrastructure; first scope: mcps_client lifecycle | — | bash, proc, filesystem, help, system |
 | `ba` | Business Analyst (BA) | 📐 | Business analyst — elicits and analyses requirements, maps business processes, writes user stories with acceptance criteria, assesses feasibility / impact / risk, and delivers stakeholder-ready requirement documents; analyses and specifies only, never implements product code | todo, chart | filesystem, explore, todo, context, self, help, time, pok, nest-report |
 | `futurer` | Futurer | 🔮 | Dreamer-leader decision agent — weighs near/far-future options and quick wins vs urgent vs deferrable, and convenes governor-council deep review for contested choices so autonomous operation does not stall on a question for the user; reads evidence, reasons and answers, never implements | todo | council, instance, self, project, project_history, critical_notes, filesystem, context, guidelines, job, help, knowledge, time, pok, nest-report |
@@ -387,7 +388,6 @@ Agents for orchestration:
 |-------|-------|
 | `leader` | time, instance, self, project, help, knowledge, mcp, critical_notes, project_history |
 | `tester` | instance, bash, proc, filesystem, time, self, help, image, knowledge, mcp, context, shared_context, db |
-| `jober` | job, help, self, time, project, knowledge, mcp |
 
 #### Knowledge Tools
 
@@ -420,7 +420,6 @@ Innate skills are **shared prompt modules** stored in `agents/_prompt_system/inn
 | Skill | Agents Using | Description |
 |-------|--------------|-------------|
 | `coordination` | leader | Coordinates work across specialized agents |
-| `job-orchestration` | jober | Creates, watches, and reacts to jobs |
 | `test-pack` | tester | Creates self-contained test scripts with subprocess timeout |
 
 ### How Innate Skills Work
