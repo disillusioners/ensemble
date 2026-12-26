@@ -226,10 +226,25 @@ def evaluate(state: Union[Mapping[str, Any], str, Path, None]) -> AdaptiveLoopDe
         errors.append("objections must be a list")
         objections = []
 
-    # Each objection must carry a disposition.
+    # Claimed terminal state decides whether an OPEN objection is legitimate.
+    claimed_ts = raw_ts
+    if isinstance(claimed_ts, str):
+        claimed_ts = claimed_ts.strip().upper()
+        claimed_ts = _TERMINAL_ALIASES.get(claimed_ts, claimed_ts)
+    escalating = claimed_ts in ("ESCALATED", "REJECT")
+
+    # Each objection must be dispositioned, OR (only in an ESCALATED state)
+    # legitimately open. An open objection in a non-escalating state is an error.
     for idx, o in enumerate(objections):
         disp = _objection_disposition(o)
-        if not (isinstance(disp, str) and disp.strip().lower() in {d.lower() for d in VALID_DISPOSITIONS}):
+        if isinstance(disp, str) and disp.strip().lower() in {d.lower() for d in VALID_DISPOSITIONS}:
+            continue
+        if _is_open_disposition(disp):
+            if not escalating:
+                errors.append(
+                    f"objection[{idx}] is open but terminal_state is not ESCALATED: {disp!r}"
+                )
+        else:
             errors.append(f"objection[{idx}] has no valid disposition: {disp!r}")
 
     open_count = _count_open(objections)

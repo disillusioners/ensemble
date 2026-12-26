@@ -168,3 +168,37 @@ def test_proceed_claim_refused_when_open():
     m = _import_guard()
     d = m.evaluate(_red_open_state())
     assert d.may_proceed is False
+
+
+def _escalated_state():
+    return {
+        "terminal_state": "ESCALATED",
+        "cycle": 2,
+        "cap": 2,
+        "objections": [
+            {"id": "O1", "text": "rename foo", "disposition": "folded"},
+            {"id": "O2", "text": "add test"},
+        ],
+        "open_objection_count": 1,
+        "proceeded": False,
+        "shipped": False,
+    }
+
+
+def test_escalated_open_objection_accepted_wellformed():
+    m = _import_guard()
+    d = m.evaluate(_escalated_state())
+    assert d.terminal_state == "ESCALATED"
+    assert d.well_formed is True
+    assert d.escalated is True
+    assert d.may_proceed is False
+    assert d.may_ship is False
+    assert d.open_objections == 1
+
+
+def test_illegal_proceed_refused():
+    m = _import_guard()
+    d = m.evaluate(_red_open_state())
+    assert d.well_formed is False
+    assert d.may_proceed is False
+    assert d.may_ship is False
