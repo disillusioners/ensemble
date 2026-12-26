@@ -730,6 +730,7 @@ fi
 # provenance survives the txn close. It is "" on every non-operator lane
 # (the commit row stays byte-identical there).
 PROVENANCE_JSON=""
+PROVENANCE_ROW_JSON=""
 if [ "$UP_TARGET" = "live" ] && [ "$F2_VERIFIED_CLOSED" = "1" ]; then
     journal_mark_f2_verified || journal_fail_loud "preflight: journal_mark_f2_verified (F2 attestation record)"
 elif [ "$UP_TARGET" = "live" ] && [ "$OPERATOR_ATTESTED" = "1" ]; then
@@ -741,8 +742,19 @@ elif [ "$UP_TARGET" = "live" ] && [ "$OPERATOR_ATTESTED" = "1" ]; then
     # FAIL-CLOSED BEFORE THE STOP: a provenance capture that cannot produce
     # the required fields (uid/argv/ts) aborts the ceremony — no stop, no
     # flip, and the txn is closed by journal_fail_loud's exit discipline.
-    PROVENANCE_JSON="$(_provenance_build "$0" "$VERSION" "${CUR:-}" "forward" -- "${args[@]}")" \
+    # argv form = the slot-1 contract's exact shape (${args[@]+"${args[@]}"}
+    # — set -u robust even for an empty argv slice).
+    PROVENANCE_JSON="$(_provenance_build "$0" "$VERSION" "${CUR:-}" "forward" -- ${args[@]+"${args[@]}"})" \
         || journal_fail_loud "preflight: provenance capture (required field unavailable — uid/argv/ts) — no stop, no flip"
+    # TWO forms of the SAME block (slot-1 contract, mirrors rollback.sh):
+    #   - the TXN stamp takes the RAW object — journal_mark_operator_attested
+    #     nests it itself ("provenance":{…});
+    #   - the 8a HISTORY row takes the block NESTED under `provenance`:
+    #     journal_splice.py's append-history REFUSES extra-fields that set the
+    #     reserved keys ts/event/detail/tag/version/release, and
+    #     _provenance_build emits a TOP-LEVEL `ts` — a raw object there is
+    #     refused, i.e. a loud journal_fail_loud AFTER the flip.
+    PROVENANCE_ROW_JSON="{\"provenance\":$PROVENANCE_JSON}"
     journal_mark_operator_attested "$PROVENANCE_JSON" || journal_fail_loud "preflight: journal_mark_operator_attested (operator attestation record)"
 fi
 # P1 §5: stamp supervision=<state> / unit=<name|null> ADDITIVELY on the
@@ -1298,10 +1310,14 @@ if [ -z "$gate_fail_reason" ]; then
     _COMMIT_DETAIL="${_COMMIT_DETAIL})"
     # Outcome C: the operator-attested lane carries the provenance block on
     # the commit row too (the 3rd arg = the journal's extra-fields JSON) —
-    # the operator's provenance outlives the txn close. EVERY other lane is
-    # byte-identical (the 2-arg call).
-    if [ "$OPERATOR_ATTESTED" = "1" ]; then
-        journal_history_append commit "$_COMMIT_DETAIL" "$PROVENANCE_JSON" \
+    # the operator's provenance outlives the txn close. The block rides
+    # NESTED under `provenance` (PROVENANCE_ROW_JSON): journal_splice.py's
+    # append-history refuses extra-fields that set the reserved keys
+    # ts/event/detail/tag/version/release and _provenance_build emits a
+    # top-level `ts` — a RAW object would fail the 8a append AFTER the flip.
+    # EVERY other lane is byte-identical (the 2-arg call).
+    if [ "$OPERATOR_ATTESTED" = "1" ] && [ -n "$PROVENANCE_ROW_JSON" ]; then
+        journal_history_append commit "$_COMMIT_DETAIL" "$PROVENANCE_ROW_JSON" \
                                               || journal_fail_loud "commit: history append"
     else
         journal_history_append commit "$_COMMIT_DETAIL" \

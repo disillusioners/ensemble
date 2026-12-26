@@ -311,6 +311,52 @@ if [ "$MUT_RC" -eq 0 ]; then
         "$(grep -c '\[ "\$F2_VERIFIED_CLOSED" != "1" \] && \[ "\$OPERATOR_ATTESTED" != "1" \]' "$UPGRADE_DIR/promote.sh")"
 fi
 
+# ─── 5. the provenance → history-row NESTING contract (slot-1 interop) ────
+# The 8a commit row carries the provenance block NESTED under `provenance`:
+# journal_splice.py's append-history refuses extra-fields that set the
+# reserved keys ts/event/detail/tag/version/release, and _provenance_build
+# emits a TOP-LEVEL `ts` — a RAW object there is REFUSED, i.e. a loud
+# journal_fail_loud AFTER the flip. The TXN stamp takes the RAW object
+# (journal_mark_operator_attested nests it internally); the HISTORY row takes
+# the nested form. This leg drives the REAL splice helper.
+section "provenance → history-row nesting (journal_splice append-history)"
+SPLICE_FIX="$FIXTURE/splice"
+mkdir -p "$SPLICE_FIX/releases"
+printf '{"current":"v0.0.1","previous":null,"in_flight":null,"rollback_window_count":{"24h":0,"window_start":null},"cooldown_until":null,"quarantined":[],"history":[]}\n' \
+    > "$SPLICE_FIX/releases/state.json"
+SPLICE_J="$SPLICE_FIX/releases/state.json"
+# the SAME shape _provenance_build emits (a top-level `ts` is the killer key)
+PROV_RAW='{"user":"nea","uid":1000,"argv":["promote.sh","live","--operator-attested"],"ts":"2026-12-25T22:00:00Z","direction":"forward","target":"vX","displaced":"v0.0.1"}'
+SPLICE_BEFORE="$(sha256sum "$SPLICE_J" 2>/dev/null | awk '{print $1}')"
+
+sp_out="$(python3 "$UPGRADE_DIR/journal_splice.py" "$SPLICE_J" append-history commit \
+    "promote vX committed (fixture)" "$PROV_RAW" 2>&1)"; sp_rc=$?
+assert_eq "splice: a RAW provenance object (top-level ts) is REFUSED (78)" "78" "$sp_rc"
+assert_contains "splice: the refusal names the reserved-key contract" \
+    "may not set the reserved keys ts/event/detail/tag/version/release" "$sp_out"
+assert_eq "splice: the refused append left the journal byte-identical" \
+    "$SPLICE_BEFORE" "$(sha256sum "$SPLICE_J" 2>/dev/null | awk '{print $1}')"
+
+PROV_NESTED="{\"provenance\":$PROV_RAW}"
+sp_out="$(python3 "$UPGRADE_DIR/journal_splice.py" "$SPLICE_J" append-history commit \
+    "promote vX committed (fixture)" "$PROV_NESTED" 2>&1)"; sp_rc=$?
+assert_eq "splice: the NESTED provenance row lands (rc 0)" "0" "$sp_rc"
+SPLICE_J_CONTENT="$(cat "$SPLICE_J" 2>/dev/null)"
+assert_contains "splice: the landed row carries the commit event" '"event":"commit"' "$SPLICE_J_CONTENT"
+assert_contains "splice: the landed row carries provenance.argv" \
+    '"argv":["promote.sh","live","--operator-attested"]' "$SPLICE_J_CONTENT"
+assert_contains "splice: the landed row nests the block under provenance" '"provenance":{' "$SPLICE_J_CONTENT"
+
+# grep pins: promote.sh builds and passes the NESTED row — never the RAW one.
+assert_eq "splice pin: promote.sh builds the nested provenance row" "1" \
+    "$(grep -cF 'PROVENANCE_ROW_JSON="{' "$UPGRADE_DIR/promote.sh")"
+assert_eq "splice pin: the commit row passes the NESTED row" "1" \
+    "$(grep -cF 'journal_history_append commit "$_COMMIT_DETAIL" "$PROVENANCE_ROW_JSON"' "$UPGRADE_DIR/promote.sh")"
+assert_eq "splice pin: the commit row NEVER passes the RAW provenance object" "0" \
+    "$(grep -cF 'journal_history_append commit "$_COMMIT_DETAIL" "$PROVENANCE_JSON"' "$UPGRADE_DIR/promote.sh")"
+assert_eq "splice pin: the txn stamp still takes the RAW object" "1" \
+    "$(grep -cF 'journal_mark_operator_attested "$PROVENANCE_JSON"' "$UPGRADE_DIR/promote.sh")"
+
 # ─── summary ───────────────────────────────────────────────────────────────
 printf '\n== summary: %d passed, %d failed ==\n' "$PASS" "$FAIL"
 if [ "$FAIL" -gt 0 ]; then
