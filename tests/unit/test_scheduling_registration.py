@@ -3,8 +3,9 @@
 Static verification that the ``scheduling`` category is correctly
 registered and granted — NO daemon restart involved (runtime exposure
 lands at the next registry exposure). Five test groups, three of them
-parametrized over the registered agents ``["ari", "leader", "jober"]``
-(all three ARE registered — no xfail/skip per OD-6):
+parametrized over the registered agents ``["ari", "leader"]``
+(both ARE registered — no xfail/skip per OD-6; the ``jober`` agent was
+retired 2026-12-26 and dropped from the roster):
 
 1. ``test_scheduling_in_meta_json_allowlist`` — each agent grants the category.
 2. ``test_meta_json_allowlist_subset_of_registry`` — every allow entry is a
@@ -32,7 +33,11 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AGENTS_DIR = REPO_ROOT / "agents"
 
-REGISTERED_AGENTS = ["ari", "leader", "jober"]
+#: 2026-12-26 (jober-retire lane — Emperor directive): the ``jober``
+#: agent dir was deleted with the agent, so it is no longer a registered
+#: agent and drops out of the roster (the four agent-parametrized groups
+#: below lose their ``[jober]`` node).
+REGISTERED_AGENTS = ["ari", "leader"]
 
 #: The BASE roster.  ``task_schedule_run_now`` (the A4 run-now verb) is
 #: deliberately NOT parametrized here: this module's
