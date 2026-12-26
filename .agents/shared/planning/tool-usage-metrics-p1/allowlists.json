@@ -40,6 +40,7 @@
         "instance",
         "job_pause",
         "job_resume",
+        "knowledge",
         "nest-report",
         "pok",
         "self",
@@ -48,9 +49,7 @@
         "todo"
       ],
       "deny": [
-        "edit_file",
-        "image_save",
-        "write_file"
+        "image_save"
       ],
       "innate": [
         "todo"
@@ -1185,9 +1184,7 @@
         "time"
       ],
       "deny": [
-        "edit_file",
-        "image_save",
-        "write_file"
+        "image_save"
       ],
       "innate": [
         "todo"
@@ -2273,15 +2270,15 @@
     "generator_version": 2,
     "inputs": {
       "agents": {
-        "content_sha256": "b59b46f0d5d395fb49aa280bec4eabb81aa895aad0acd0dc2df45064f160824d",
-        "last_commit": "29e08e23e1e2869b2705d8aefbc5f0a5089f28b9"
+        "content_sha256": "6a0cc7e2271e667587e5e1aee41f5089e7d49a301ab932c4b498999697d5c27f",
+        "last_commit": "a9c5c567249a4a768a34ce6c1ea5432a413f6136"
       },
       "taxonomy": {
         "content_sha256": "b93910c9ee3126ca1989474ff08bebdcc424801186ad28970705a54f0a3d4c03",
         "last_commit": "29e08e23e1e2869b2705d8aefbc5f0a5089f28b9"
       }
     },
-    "tree_commit": "29e08e23e1e2869b2705d8aefbc5f0a5089f28b9"
+    "tree_commit": "54cd34017d65813578c60a281acd4024e4a80a3f"
   },
   "runtime_only_categories": [
     "mcp",
