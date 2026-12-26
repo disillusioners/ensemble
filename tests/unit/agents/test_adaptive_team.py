@@ -1,4 +1,4 @@
-"""Census pins for the adaptive team (adaptive-leader / adaptive-planner / adaptive-reviewer)."""
+"""Census pins for the adaptive team (adaptive-leader / adaptive-planner / adaptive-plan-reviewer)."""
 
 from __future__ import annotations
 
@@ -72,7 +72,7 @@ def _canonical_home(agent_id: str) -> Path:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("agent_id", ["adaptive-leader", "adaptive-planner", "adaptive-reviewer"])
+@pytest.mark.parametrize("agent_id", ["adaptive-leader", "adaptive-planner", "adaptive-plan-reviewer"])
 def test_meta_parses_and_allow_nonempty(agent_id):
     meta = _load_meta(agent_id)
     assert isinstance(meta, dict)
@@ -86,7 +86,7 @@ def test_meta_parses_and_allow_nonempty(agent_id):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("agent_id", ["adaptive-leader", "adaptive-planner", "adaptive-reviewer"])
+@pytest.mark.parametrize("agent_id", ["adaptive-leader", "adaptive-planner", "adaptive-plan-reviewer"])
 def test_duty_block_byte_identical_and_last(agent_id):
     text = _canonical_home(agent_id).read_text(encoding="utf-8")
     assert text.endswith(_DUTY), f"{agent_id} duty block must be byte-identical and last"
@@ -105,16 +105,16 @@ def test_planner_no_write_exec_surface():
 
 
 # ---------------------------------------------------------------------------
-# adaptive-reviewer: council tools present, no write/exec
+# adaptive-plan-reviewer: council tools present, no write/exec
 # ---------------------------------------------------------------------------
 
 
 def test_reviewer_council_tools_present():
-    resolved = _resolved_tools("adaptive-reviewer")
+    resolved = _resolved_tools("adaptive-plan-reviewer")
     for tool in ("convene_council", "spawn_councilor", "clear_councilor_errors"):
-        assert tool in resolved, f"adaptive-reviewer must resolve {tool}"
+        assert tool in resolved, f"adaptive-plan-reviewer must resolve {tool}"
     for forbidden in ("edit_file", "write_file", "bash", "proc"):
-        assert forbidden not in resolved, f"adaptive-reviewer must not resolve {forbidden}"
+        assert forbidden not in resolved, f"adaptive-plan-reviewer must not resolve {forbidden}"
 
 
 # ---------------------------------------------------------------------------
@@ -123,8 +123,8 @@ def test_reviewer_council_tools_present():
 
 
 FROZEN_ADAPTIVE_LEADER_TEAM = [
-    "adaptive-planner", "adaptive-reviewer", "sonic-developer", "sonic-coder",
-    "sonic-tester", "sonic-reviewer", "giter", "devops", "maintenancer", "ba",
+    "adaptive-planner", "adaptive-plan-reviewer", "adaptive-developer", "adaptive-coder",
+    "adaptive-tester", "adaptive-code-reviewer", "giter", "devops", "maintenancer", "ba",
     "futurer", "explorer", "worker", "wanderer", "kb-writer", "architect",
     "approver", "tester", "tidier", "governor", "aegis",
 ]
@@ -268,3 +268,16 @@ def test_adaptive_self_edit_policy_no_pending():
     assert "pending" not in policy.lower(), (
         "adaptive-leader self-edit policy must contain no 'pending'"
     )
+
+
+# ---------------------------------------------------------------------------
+# model pin: adaptive-planner and adaptive-plan-reviewer are "agentic"
+# ---------------------------------------------------------------------------
+
+
+def test_adaptive_planner_and_plan_reviewer_llm_model_agentic():
+    for agent_id in ("adaptive-planner", "adaptive-plan-reviewer"):
+        meta = _load_meta(agent_id)
+        assert meta.get("llm_model") == "agentic", (
+            f"{agent_id} llm_model must be 'agentic', got {meta.get('llm_model')!r}"
+        )
