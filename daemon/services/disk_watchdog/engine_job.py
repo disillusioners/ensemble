@@ -37,6 +37,15 @@ MODULE_INFO = "daemon.services.disk_watchdog"
 OBSERVABILITY_INTERVAL_S = 60
 
 
+def _liveness_roster():
+    """The ONE truth for the published surface — derived lazily to
+    keep this module import-safe/cycle-free (liveness imports nothing
+    from engine_job)."""
+    from daemon.services.disk_watchdog import liveness
+
+    return liveness.METRIC_ROSTER
+
+
 def build_disk_watchdog_spec():
     """Build the self-describing observer JobSpec (no executor).
 
@@ -72,12 +81,7 @@ def build_disk_watchdog_spec():
                 "only — wi-942c1844"
             ),
             "arm_env": "ENSEMBLE_DISK_WATCHDOG_ENABLED",
-            "gauges": [
-                "ensemble_disk_watchdog_up",
-                "ensemble_disk_watchdog_last_sample_age_seconds",
-                "ensemble_disk_watchdog_sustained_breach",
-                "ensemble_disk_watchdog_samples_total",
-            ],
+            "gauges": list(_liveness_roster()),
             "authoriser_rule": (
                 "THE DAEMON EVALUATOR IS THE ONLY AUTHORISER of a "
                 "reclaim dispatch; the CLI detector is suppress-only"
