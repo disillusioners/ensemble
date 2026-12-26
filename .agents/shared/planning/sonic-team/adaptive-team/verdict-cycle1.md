@@ -1,3 +1,5 @@
+> **Retraction banner (added by adaptive-fix/C, 2026-12-25).** This is a dated verdict of the run at the superseded tip; the shipped tree was re-judged afterwards. Retained verbatim as the dated run record.
+
 verdict: REVISE
 
 **Council round (one, as dispatched): complete.** Governor `fence-council-round-1` (`a27cd952-f2ac-4e9d-a6dd-319f14b0964c`) — 2 councilors (`developer`), models `agentic` + `coding`, both COMPLETED, full agreement, Round 0 only, no degraded-confidence notice. I verified the council's anchor corrections myself before adopting them: `daemon/routers/messages.py:423` and `:798` do hard-code `source="api"` (the plan's `:691` is stale), `daemon/routers/jobs_crud.py:612` is the live enqueue site (`:597` drifted), `daemon/tools/upgrade_journal.py:8820` is `_USER_ORIGIN_EXACT = frozenset({"api"})`, `daemon/repositories/instance_ops/repository.py:97 write_audit_and_act` exists, and `agents/sonic-leader/rule.md:5` reads verbatim "HANDOVER TARGET: the ADAPTIVE team (`adaptive-leader`). The expert team (`leader`) is MANUAL-ONLY (user-invoked) — no lane routes to it."

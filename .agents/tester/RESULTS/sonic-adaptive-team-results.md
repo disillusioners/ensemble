@@ -1,3 +1,5 @@
+> **Banner added by adaptive-fix/C (2026-12-25), not by the tester.** This record preserves the leg as it existed at tip 0bc36c480. The mechanical gate described here was withdrawn by the Emperor on 2026-12-25 (policy only now). Retained verbatim as the dated run record.
+
 # Sonic adaptive-team verification — RESULTS
 
 TEST: PASS (with 3 pre-existing reds, base-identical; 0 net-new)

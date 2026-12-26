@@ -1,3 +1,5 @@
+> **Retraction banner (added by adaptive-fix/C, 2026-12-25).** This is the v1 plan of the retracted design. The mechanical dispatch gate described herein was withdrawn by the Emperor on 2026-12-25 (policy only, carried in the Ari prompts; no mechanical enforcement). The current plan is `plan-v2.md`. Retained verbatim as the dated run record at the superseded tip.
+
 # Adaptive-Team Commission — Implementation Record Plan
 
 **Scope:** documents and stress-tests the three already-merged parts of the adaptive-team commission. Plan only; no implementation. Critical parts flagged `needs council` per the adaptive-reviewer's rule (security, auth, credentials, data loss, schema, release/upgrade pipeline, cross-cutting behaviour).

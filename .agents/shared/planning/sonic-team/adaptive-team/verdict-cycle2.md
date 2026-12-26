@@ -1,3 +1,5 @@
+> **Retraction banner (added by adaptive-fix/C, 2026-12-25).** This is a dated verdict of the run at the superseded tip; the shipped tree was re-judged afterwards. Retained verbatim as the dated run record.
+
 verdict: REVISE
 
 **Cycle-2 review (no council available; judged on my own verification).** I re-read every load-bearing anchor in the tree (`/home/nea/ensemble-src-wt-adaptive-proof`): `agents/ari/{rule,soul,workflow,user,tools_note}.md`, `agents/.prompt-artifacts.sha256`, `agents/sonic-leader/rule.md`, `agents/adaptive-*/meta.json`, `daemon/services/expert_team_fence.py`, `daemon/tools/instance.py`, `daemon/tools/job_queue.py`, `daemon/services/settings_service.py`, `daemon/repositories/instance_ops/repository.py`, `test/packs/sonic_agent_defs_checks.py`, `tests/test_chart_image_delivery_e2e.py`, `tests/unit/agents/test_adaptive_team.py`.
