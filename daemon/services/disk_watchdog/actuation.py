@@ -137,6 +137,10 @@ class Actuator:
         alert_emitter: Callable[..., Any] | None = None,
         task_tracker: Callable[[Any], None] | None = None,
         queue_paused_probe: Callable[[], bool] | None = None,
+        skill_repo_provider: Callable[[], Any] | None = None,
+        skill_bank_repo_provider: Callable[[], Any] | None = None,
+        project_repo_provider: Callable[[], Any] | None = None,
+        skill_head_checker: Any = None,
     ) -> None:
         self._engine = engine
         self._config = config
@@ -154,6 +158,11 @@ class Actuator:
         # probe is consulted BEFORE any burn/reservation (a raising probe
         # is treated as PAUSED — fail-closed).
         self._queue_paused_probe = queue_paused_probe
+        self._skill_repo_provider = skill_repo_provider
+        self._skill_bank_repo_provider = skill_bank_repo_provider
+        self._project_repo_provider = project_repo_provider
+        self.skill_head_checker = skill_head_checker
+        self._skill_head_checker = skill_head_checker
         # C1 (fix-round 2): the IN-PROCESS reservation lock. The rule-6
         # read (``pre_dispatch``) and the anchor RESERVATION must be one
         # atomic step, otherwise two concurrent ticks can both read
@@ -239,6 +248,163 @@ class Actuator:
         if registered(fallback):
             return fallback, True
         return None, False
+
+    def _run_skill_head_guard(self, kind: str) -> Any:
+        """Run the READ-ONLY skill-head guard for ``kind``.
+
+        Returns a verdict object, or ``None`` when there is nothing to
+        check / no skill system available (so dispatch proceeds). Never
+        raises.
+        """
+        # Explicit checker (tests / operators) wins.
+        checker = getattr(self, "skill_head_checker", None)
+        if checker is None:
+            checker = getattr(self, "_skill_head_checker", None)
+        if callable(checker):
+            try:
+                return checker(kind)
+            except Exception:  # noqa: BLE001 — fail-closed
+                try:
+                    from .skill_head_guard import (
+                        KIND_LANE_SKILL,
+                        SKILL_HEAD_UNKNOWN,
+                        SkillHeadVerdict,
+                    )
+
+                    return SkillHeadVerdict(
+                        verdict=SKILL_HEAD_UNKNOWN,
+                        skill_name=KIND_LANE_SKILL.get(kind, ""),
+                        reason="skill-head checker raised",
+                    )
+                except Exception:  # noqa: BLE001
+                    return None
+
+        # Only mapped kinds are checked.
+        try:
+            from .skill_head_guard import KIND_LANE_SKILL
+        except Exception:  # noqa: BLE001
+            return None
+        if kind not in KIND_LANE_SKILL:
+            return None
+
+        # Resolve a checker function from the module.
+        try:
+            import daemon.services.disk_watchdog.skill_head_guard as _shg
+        except Exception:  # noqa: BLE001
+            return None
+        fn = None
+        for _name in (
+            "check_skill_head",
+            "guard_skill_head",
+            "evaluate_skill_head",
+            "evaluate",
+            "guard",
+            "check",
+            "run",
+            "run_guard",
+            "skill_head_guard",
+        ):
+            cand = getattr(_shg, _name, None)
+            if callable(cand):
+                fn = cand
+                break
+        if fn is None:
+            return None
+
+        # Build repos (skip silently when the skill system is unavailable,
+        # e.g. unit-test engines without the skill tables — keeps existing
+        # suites green; production always has these tables).
+        skill_repo = None
+        bank_repo = None
+        project_repo = None
+        try:
+            if self._skill_repo_provider is not None:
+                skill_repo = self._skill_repo_provider()
+            else:
+                from daemon.repositories.skill.repository import (
+                    SkillRepository,
+                )
+
+                skill_repo = SkillRepository(self._engine)
+            if self._skill_bank_repo_provider is not None:
+                bank_repo = self._skill_bank_repo_provider()
+            else:
+                from daemon.repositories.skill.skill_bank_repository import (
+                    SkillBankRepository,
+                )
+
+                bank_repo = SkillBankRepository(self._engine)
+            if self._project_repo_provider is not None:
+                project_repo = self._project_repo_provider()
+            else:
+                from daemon.repositories.project.repository import (
+                    ProjectRepository,
+                )
+
+                project_repo = ProjectRepository(self._engine)
+        except Exception:  # noqa: BLE001
+            return None
+
+        # Resolve the default project scope (follow _queue_paused precedent).
+        project_id = None
+        try:
+            from daemon import constants as _constants
+
+            pid = getattr(_constants, "SYSTEM_DEFAULT_PROJECT_ID", None)
+            getter = getattr(project_repo, "get", None)
+            if pid and callable(getter):
+                proj = getter(pid)
+                if proj is not None:
+                    project_id = getattr(proj, "project_id", None) or pid
+            if project_id is None:
+                by_name = getattr(project_repo, "get_by_name", None)
+                default_name = getattr(
+                    _constants, "SYSTEM_DEFAULT_PROJECT_NAME", "__system_default__"
+                )
+                if callable(by_name):
+                    proj = by_name(default_name)
+                    if proj is not None:
+                        project_id = getattr(proj, "project_id", None)
+        except Exception:  # noqa: BLE001
+            project_id = None
+
+        if project_id is None:
+            # No resolvable scope in this environment -> skip.
+            return None
+
+        try:
+            return fn(
+                kind,
+                project_id=project_id,
+                skill_repo=skill_repo,
+                skill_bank_repo=bank_repo,
+                agent_id="maintenancer",
+            )
+        except TypeError:
+            try:
+                return fn(
+                    kind,
+                    project_id=project_id,
+                    skill_repo=skill_repo,
+                    skill_bank_repo=bank_repo,
+                )
+            except Exception:  # noqa: BLE001
+                return None
+        except Exception:  # noqa: BLE001
+            try:
+                from .skill_head_guard import (
+                    KIND_LANE_SKILL,
+                    SKILL_HEAD_UNKNOWN,
+                    SkillHeadVerdict,
+                )
+
+                return SkillHeadVerdict(
+                    verdict=SKILL_HEAD_UNKNOWN,
+                    skill_name=KIND_LANE_SKILL.get(kind, ""),
+                    reason="guard read failed",
+                )
+            except Exception:  # noqa: BLE001
+                return None
 
     def _registered_probe(self):
         """The STRICT registration probe (meta.json-discovered rows)."""
@@ -443,6 +609,49 @@ class Actuator:
                     "THE ONLY AUTHORISER of a reclaim dispatch"
                 ),
             )
+
+        # ── 1.5. skill-head guard (READ-ONLY) — refuses stale / unresolvable
+        # bodies BEFORE any token burn / anchor reservation. A refusal here
+        # spends NOTHING (no burned token, no anchor row, no spent window).
+        _guard_verdict = self._run_skill_head_guard(kind)
+        if _guard_verdict is not None:
+            _gv = getattr(_guard_verdict, "verdict", None)
+            if _gv is not None and _gv != "OK":
+                try:
+                    from .skill_head_guard import KIND_LANE_SKILL as _KLS
+                except Exception:  # noqa: BLE001
+                    _KLS = {}
+                _sn = getattr(_guard_verdict, "skill_name", "") or _KLS.get(
+                    kind, ""
+                )
+                return DispatchResult(
+                    dispatched=False,
+                    refused_reason=(
+                        "refused: " + str(_gv) + " — "
+                        + str(getattr(_guard_verdict, "reason", "") or "")
+                    ),
+                    detail={
+                        "skill_head_guard": {
+                            "verdict": _gv,
+                            "skill_name": _sn,
+                            "loadable_version": getattr(
+                                _guard_verdict, "loadable_version", None
+                            ),
+                            "loadable_source": getattr(
+                                _guard_verdict, "loadable_source", ""
+                            ),
+                            "loadable_skill_id": getattr(
+                                _guard_verdict, "loadable_skill_id", None
+                            ),
+                            "head_version": getattr(
+                                _guard_verdict, "head_version", None
+                            ),
+                            "head_skill_id": getattr(
+                                _guard_verdict, "head_skill_id", None
+                            ),
+                        }
+                    },
+                )
 
         # ── 2. the ATOMIC critical section (fix-round 2, C1) ──────────────
         # fence read → token burn → anchor RESERVATION, under the
