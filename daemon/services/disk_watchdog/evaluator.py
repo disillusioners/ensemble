@@ -38,6 +38,15 @@ pruned). ``actuation.dispatch_reclaim_lane`` verifies the token — a
 hand-built (forged) verdict cannot carry a token in the live set, a
 stale token (past TTL) is refused. THE DAEMON EVALUATOR IS THE ONLY
 AUTHORISER of a reclaim dispatch; the CLI detector is suppress-only.
+
+THE WORK-DUE MINT (URGENT#6, M3b): a THIRD authorisation leg beside
+the breach legs and the operator override. The timer path asks whether
+WORK is due, and the answer is a MEASURED FACT — aged stage trees
+(``>= 1`` past the 24 h floor) — never a caller's mood.
+``mint_work_due`` mints a normal one-shot token bound to
+``(kind, population)`` and marks the verdict ``authorised_by=
+"work-due"`` / ``level="work-due"``; ``aged_trees < 1`` REFUSES
+(``None``). The timer path NEVER mints an operator override.
 """
 
 from __future__ import annotations
@@ -96,11 +105,20 @@ class ReclaimVerdict:
     #: (``used_ratio >= relay_ratio`` sustained over
     #: ``critical_sustain_s``), independent of ``sustained`` (the cap leg).
     critical: bool = False
-    #: ``"none" | "cap" | "critical"`` — the highest fired leg.
+    #: ``"none" | "cap" | "critical"`` — the highest fired leg;
+    #: ``"below-cap"`` for the manual operator override and
+    #: ``"work-due"`` for the timer path's measured work-due mint
+    #: (M3b) — the existing values are unchanged.
     level: str = "none"
     #: ``"evaluator"`` for an evaluated verdict; ``"operator-override"``
-    #: for the manual run-now mint at a non-breaching level.
+    #: for the manual run-now mint at a non-breaching level;
+    #: ``"work-due"`` for the timer path's measured work-due mint.
     authorised_by: str = "evaluator"
+    #: WORK-DUE (URGENT#6, M3b): the verdict was authorised by a
+    #: MEASURED fact — aged stage trees >= 1 — not by a disk breach and
+    #: not by an operator override. The field is the explicit leg the
+    #: ``authorised`` property reads (the marker alone is never enough).
+    work_due: bool = False
 
     @property
     def authorised(self) -> bool:
@@ -112,12 +130,20 @@ class ReclaimVerdict:
         construction (it exists for a below-cap run-now), so its
         ``authorised_by`` marker stands in for the breach legs: the
         token is still an evaluator mint, one-shot and bound.
+
+        The TIMER path's WORK-DUE mint (M3b) is a third leg: the
+        evaluator measured aged stage trees >= 1 and minted a token
+        bound to ``(kind, population)`` for the stage-tree leg. It
+        carries no breach (the disk may be fine) — the work-due FACT
+        stands in for the breach legs, exactly as the operator override
+        does, and the token is still a one-shot evaluator mint.
         """
         return bool(
             (
                 self.sustained
                 or self.critical
                 or self.authorised_by == "operator-override"
+                or self.work_due
             )
             and self.token
         )
@@ -344,6 +370,89 @@ class Evaluator:
             authorised_by="operator-override",
         )
 
+    def mint_work_due(
+        self,
+        *,
+        kind: str,
+        aged_trees: int,
+        issued_at: float | None = None,
+        census_error: str = "",
+        used_ratio: float | None = None,
+        avail_bytes: int | None = None,
+    ) -> ReclaimVerdict | None:
+        """Mint the TIMER path's WORK-DUE authorisation (URGENT#6, M3b).
+
+        The timer path asks ONE question — is work due? — and the answer
+        is a MEASURED FACT, never a caller's mood: the stage-tree census
+        counted ``aged_trees`` stage trees aged past the 24 h floor.
+        ``aged_trees >= 1`` mints a one-shot token bound to
+        ``(kind, population)`` (exactly like every other mint) and
+        returns a verdict marked ``authorised_by="work-due"`` /
+        ``level="work-due"`` / ``work_due=True``.
+
+        ``aged_trees < 1`` REFUSES (``None``): work-due is a measured
+        fact, so a caller can never talk the evaluator into a dispatch.
+        The timer path then reports only — no mint, no anchor, no token,
+        nothing dispatched.
+
+        The disk telemetry rides along (the OBSERVED numbers the lane's
+        commission prints) — the caller's last evaluation by default,
+        so the commission NEVER carries a fabricated zero.
+
+        The verdict is NOT recorded as ``last_verdict``: a work-due
+        authorisation is a per-request authorisation, not an evaluation
+        outcome (the same posture as the operator override).
+        """
+        try:
+            aged = int(aged_trees)
+        except (TypeError, ValueError):
+            return None
+        if aged < 1:
+            # REFUSED — work-due is a MEASURED fact (aged stage trees).
+            return None
+        cfg = self._config
+        if used_ratio is None or avail_bytes is None:
+            last = self._last_verdict
+            if used_ratio is None:
+                used_ratio = float(getattr(last, "used_ratio", 0.0) or 0.0)
+            if avail_bytes is None:
+                avail_bytes = int(getattr(last, "avail_bytes", 0) or 0)
+        reason = (
+            f"work due: {aged} aged stage tree(s) (>= 24 h floor) — the "
+            "timer path's measured work-due authorisation (the disk "
+            "breach legs are independent; rule 6 + spacing + backoff + "
+            "the one-lane census still bind)"
+        )
+        if census_error:
+            reason += f"; census error: {census_error}"
+        return ReclaimVerdict(
+            issued_at_epoch=self._clock(),
+            kind=kind,
+            population=self.population(),
+            sustained=False,
+            ratio_breach=False,
+            avail_breach=False,
+            relay=False,
+            used_ratio=float(used_ratio),
+            avail_bytes=int(avail_bytes),
+            cap_ratio=cfg.cap_ratio,
+            relay_ratio=cfg.relay_ratio,
+            caution_bytes=cfg.caution_bytes,
+            sustain_s=cfg.sustain_s,
+            config_valid=True,
+            reason=reason,
+            token=self._mint(
+                kind=kind,
+                population=self.population(),
+                used_ratio=float(used_ratio),
+                issued_at=issued_at if issued_at is not None else self._clock(),
+            ),
+            critical=False,
+            level="work-due",
+            authorised_by="work-due",
+            work_due=True,
+        )
+
     def _mint(self, *, kind: str, population: str, used_ratio: float,
               issued_at: float) -> str:
         """Mint ONE one-shot capability token into the live set.
@@ -518,3 +627,8 @@ class Evaluator:
 #: The typed lane kinds (the grammar ``^kind=[a-z][a-z-]*$`` values).
 KIND_DISK_CLEANUP = "disk-cleanup"
 KIND_WORKTREE_RECLAIM = "worktree-reclaim"
+#: URGENT#6, M3b — the STAGE-TREE leg (the 24 h aged stage-tree rule).
+#: Its target agent is ``giter`` (worktree surgery); the fallback is
+#: ``ari`` (the existing shape). The lane runs the Stage-Tree Close
+#: Gate S1-S6 (docs/runbooks/stage-tree-lifecycle.md).
+KIND_STAGE_TREE = "stage-tree"

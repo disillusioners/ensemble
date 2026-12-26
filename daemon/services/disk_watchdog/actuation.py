@@ -61,6 +61,7 @@ from . import storage
 from .config import WatchdogConfig
 from .evaluator import (
     KIND_DISK_CLEANUP,
+    KIND_STAGE_TREE,
     KIND_WORKTREE_RECLAIM,
     ReclaimVerdict,
 )
@@ -72,6 +73,9 @@ logger = logging.getLogger(__name__)
 KIND_TARGET_AGENT: dict[str, str] = {
     KIND_DISK_CLEANUP: "maintenancer",
     KIND_WORKTREE_RECLAIM: "giter",
+    # URGENT#6, M3b — the STAGE-TREE leg: giter is the worktree-surgery
+    # agent (it runs the Stage-Tree Close Gate S1-S6 in the lane).
+    KIND_STAGE_TREE: "giter",
 }
 
 
@@ -87,6 +91,9 @@ def _no_authorisation(*_args: Any, **_kwargs: Any) -> bool:
 KIND_FALLBACK_AGENT: dict[str, str] = {
     KIND_DISK_CLEANUP: "ari",
     KIND_WORKTREE_RECLAIM: "ari",
+    # URGENT#6, M3b — the stage-tree fallback is ari (the existing
+    # shape): the substitution is ANNOUNCED, never silent.
+    KIND_STAGE_TREE: "ari",
 }
 
 #: Job priority for reclaim lanes (2 = near-front; a breach is urgent
@@ -193,7 +200,7 @@ class Actuator:
             f"avail_bytes={verdict.avail_bytes} "
             f"(caution {verdict.caution_bytes}B), "
             f"sustain window {verdict.sustain_s}s "
-            "(two-sample rule satisfied).\n"
+            f"{self._observed_tail(verdict)}.\n"
         )
         if reason:
             header += f"Trigger context: {reason}\n"
@@ -205,6 +212,20 @@ class Actuator:
         # The fence text VERBATIM, then the bare token as the FINAL
         # non-empty line — nothing after it.
         return f"{header}\n{body}{fences_mod.FENCE_TEXT}\nkind={kind}"
+
+    def _observed_tail(self, verdict: ReclaimVerdict) -> str:
+        """The commission's OBSERVED parenthetical — HONEST per leg.
+
+        The breach legs really did satisfy the two-sample rule. The
+        WORK-DUE leg (M3b) did NOT: it was authorised by a MEASURED
+        work-due fact (aged stage trees), not by a disk breach — so it
+        says exactly that instead of claiming a satisfied two-sample
+        rule.
+        """
+        authorised_by = str(getattr(verdict, "authorised_by", "") or "")
+        if authorised_by == "work-due" or getattr(verdict, "work_due", False):
+            return "(work due — aged stage tree(s); no disk breach)"
+        return "(two-sample rule satisfied)"
 
     def resolve_agent(self, kind: str) -> str | None:
         """Target agent by kind (kept for callers that need only the id)."""

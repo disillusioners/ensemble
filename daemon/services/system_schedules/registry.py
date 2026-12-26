@@ -191,10 +191,14 @@ def _disk_watchdog_backstop_member() -> SystemScheduleDef:
 
     R5 (disk-cleanup-v2 §8): the payload is HONEST about what the wake
     may do. It runs the status, and it requests a ``timer`` run ONLY
-    when the timer path can actually dispatch; at the critical level it
-    makes NO run-now request at all (the metric path owns that bypass),
-    and it never reaches the human's chat (the daemon-side critical
-    alert is the human channel).
+    when WORK IS DUE (a sustained breach OR an aged stage tree) AND the
+    timer path can actually dispatch; it NEVER requests ``manual`` (that
+    is the operator's bypass) and it NEVER deletes anything itself (the
+    evaluator authorises the stage-tree leg and the LANE runs the
+    Stage-Tree Close Gate S1-S6); at the critical level it makes NO
+    run-now request at all (the metric path owns that bypass), and it
+    never reaches the human's chat (the daemon-side critical alert is
+    the human channel).
     """
     # The owner's published gauge (resolved lazily — import-safety).
     from daemon.services.disk_watchdog.liveness import GAUGE_WORK_DUE
@@ -221,16 +225,25 @@ def _disk_watchdog_backstop_member() -> SystemScheduleDef:
                 "Hourly disk-watchdog backstop (the improvement, not the "
                 "mechanism). 1) Run disk_watchdog_status. 2) Request "
                 "disk_watchdog_run_now with trigger=\"timer\" ONLY when "
-                "the timer path can actually dispatch: NO reclaim lane is "
-                "in flight (the census counts are empty AND every "
-                "anchors[].admissible is true), NO anchor is blocking, "
-                "and the lane is NOT in backoff (spacing.in_backoff is "
-                "false, spacing.next_auto_dispatch_at has passed and "
+                "WORK IS DUE (status.work_due is true: a sustained breach "
+                "OR aged_stage_trees.count >= 1) AND the timer path can "
+                "actually dispatch: NO reclaim lane is in flight (the "
+                "census counts are empty AND every anchors[].admissible is "
+                "true), NO anchor is blocking, and the lane is NOT in "
+                "backoff (spacing.in_backoff is false, "
+                "spacing.next_auto_dispatch_at has passed and "
                 "post_void_backoff_until has passed). Otherwise REPORT "
-                "ONLY — never force a run. 3) At the critical level "
+                "ONLY — never force a run. 3) NEVER request "
+                "trigger=\"manual\" from this row — the manual trigger is "
+                "the operator's bypass and this row is not the operator. "
+                "4) You NEVER delete anything yourself: the evaluator "
+                "authorises the stage-tree leg and the LANE runs the "
+                "Stage-Tree Close Gate S1-S6 "
+                "(docs/runbooks/stage-tree-lifecycle.md); this seat only "
+                "reports and requests. 5) At the critical level "
                 "(verdict.critical or verdict.level == \"critical\") make "
                 "NO run-now request: the metric path owns that bypass and "
-                "dispatches immediately. 4) Never message the human's "
+                "dispatches immediately. 6) Never message the human's "
                 "chat from this row — the daemon-side critical alert is "
                 "the human channel. The watchdog service owns the "
                 "two-sample decision — this schedule is a backstop, not "
