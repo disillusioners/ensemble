@@ -86,10 +86,13 @@ def test_static_no_subprocess_or_detector_or_dsn_under_package():
     )
     offenders: list[str] = []
     for path in sorted(pkg.rglob("*.py")):
-        if path.name == "stage_tree_census.py":
-            continue
         code_text = _code_only(path)
         for token in forbidden_tokens:
+            # The census is the single allowlisted exception for the
+            # ``subprocess`` token (two read-only git reads). Every other
+            # forbidden token still applies to it.
+            if path.name == "stage_tree_census.py" and token == "subprocess":
+                continue
             if token in code_text:
                 offenders.append(f"{path.name}: {token}")
     assert not offenders, "forbidden K4(a) code paths: " + ", ".join(offenders)
@@ -286,3 +289,72 @@ def test_run_now_refusal_taxonomy_is_typed():
             "SYSTEM_SCHEDULE_RUN_NOW_UNAVAILABLE",
         }
     )
+
+
+def test_stage_tree_census_subprocess_allowlist():
+    """The census is the SINGLE allowlisted exception to K4(a)'s
+    no-subprocess rule: two READ-ONLY git reads. Any new subprocess in
+    the package fails the pin above; any new subprocess in THIS file
+    fails THIS pin (exact allowlist, not a blanket skip)."""
+    import ast
+
+    path = _pkg() / "stage_tree_census.py"
+    assert path.is_file(), path
+    source = path.read_text(encoding="utf-8")
+    code_text = _code_only(path)
+
+    # (a) shell=True never appears.
+    assert "shell=True" not in source, "shell=True forbidden in census"
+
+    # (d) detector / DSN / --allow-db tokens never appear (code or docs).
+    for tok in (
+        "disk_inflight_detector",
+        "run_disk_inflight_detector",
+        "--allow-db",
+        "PGPASSWORD",
+        "DATABASE_URL",
+        "POSTGRES_DSN",
+        "psql",
+        "os.system",
+        "os.spawn",
+        "os.posix_spawn",
+    ):
+        assert tok not in source, f"forbidden token {tok!r} in census"
+
+    # (b) the ONLY subprocess call site is the _git helper, with the
+    # fixed literal argv prefix.
+    tree = ast.parse(source)
+    run_calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "run"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "subprocess"
+    ]
+    assert len(run_calls) == 1, (
+        f"expected exactly one subprocess.run in census, got {len(run_calls)}"
+    )
+    # The argv literal must be the fixed prefix (text pin).
+    assert '["git", "-C", str(root), *args]' in source
+
+    # (c) allowlisted read-only command shapes only.
+    assert '["worktree", "list", "--porcelain"]' in source
+    assert '["log", "--no-walk", "--format=%H %ct"' in source
+    assert (
+        '["for-each-ref", "--format=%(refname:short)|%(objectname)|%(*objectname)", "refs/tags"]'
+        in source
+    )
+
+    # (e) the two sidecar names appear only as the BE/FE constants.
+    assert 'BE_SIDECAR = "dist/ensemble-prod.build-provenance.json"' in source
+    assert (
+        'FE_SIDECAR = "frontend/dist/frontend/browser/index.html.build-provenance.json"'
+        in source
+    )
+    # No third sidecar path constant: only these two names are assigned.
+    sidecar_consts = [
+        line for line in source.splitlines() if "SIDECAR" in line and "=" in line
+    ]
+    assert len(sidecar_consts) <= 4, sidecar_consts
