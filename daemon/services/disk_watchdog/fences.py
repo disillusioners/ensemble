@@ -112,6 +112,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import re
 import socket
 import time
@@ -166,6 +167,9 @@ def _host_facts_path() -> Path:
     env = os.environ.get("DISK_SWEEP_FENCE_HOST_FACTS")
     if env:
         return Path(env)
+    if getattr(sys, "frozen", False):
+        import sys as _sys
+        return Path(_sys.executable).parent / "scripts" / "maintenance" / "disk_sweep_host_facts"
     # repo-root relative
     here = Path(__file__).resolve()
     # daemon/services/disk_watchdog/fences.py -> repo root
@@ -177,17 +181,21 @@ def _resolve_host_key() -> str:
     env = os.environ.get("DISK_SWEEP_FENCE_HOST")
     if env:
         return env
+    # Pure-Python resolution (no subprocess): os.uname().nodename / socket,
+    # reduced to the short form (strip the domain) to match `hostname -s`.
     try:
-        import subprocess
-        out = subprocess.run(["hostname", "-s"], capture_output=True, text=True, timeout=5)
-        if out.returncode == 0 and out.stdout.strip():
-            return out.stdout.strip()
+        node = os.uname().nodename
+        if node:
+            return node.split(".")[0]
     except Exception:  # noqa: BLE001
         pass
     try:
-        return socket.gethostname().split(".")[0]
+        node = socket.gethostname()
+        if node:
+            return node.split(".")[0]
     except Exception:  # noqa: BLE001
         return ""
+    return ""
 
 
 def _parse_host_facts(host_key: str):
@@ -204,7 +212,16 @@ def _parse_host_facts(host_key: str):
     malformed = False
     for raw in text.splitlines():
         line = raw.strip()
-        if not line or line.startswith("#"):
+        if not line:
+            continue
+        # strip trailing CR already handled by splitlines; handle inline CR
+        if line.endswith("\r"):
+            line = line[:-1].rstrip()
+        if line.startswith("#"):
+            continue
+        # reject inline comments (fail-closed)
+        if "#" in line:
+            malformed = True
             continue
         parts = line.split()
         if parts[0] == "host":
@@ -212,18 +229,46 @@ def _parse_host_facts(host_key: str):
                 malformed = True
                 continue
             host_records.append(parts[1:])
-        elif parts[0] == "protected":
-            if len(parts) < 3:
+        elif parts[0] in ("protected", "root"):
+            # keys = leading tokens up to first /-prefixed token; path = remainder
+            kw = parts[0]
+            toks = parts[1:]
+            keys = []
+            path_tokens = []
+            in_path = False
+            for t in toks:
+                if not in_path and t.startswith("/"):
+                    in_path = True
+                if in_path:
+                    path_tokens.append(t)
+                else:
+                    keys.append(t)
+            if not keys or not path_tokens:
                 malformed = True
                 continue
-            hosts = parts[1].split(",")
-            path_val = " ".join(parts[2:])
-            protected_records.append((hosts, path_val))
-        elif parts[0] == "root":
-            # roots not needed for daemon protected set; ignore
-            if len(parts) < 3:
-                malformed = True
+            path_val = " ".join(path_tokens)
+            # validate host keys declared
+            for k in keys:
+                known = False
+                for hr in host_records:
+                    if k == hr[0] or k in hr[1:]:
+                        known = True
+                        break
+                if not known:
+                    malformed = True
+                    break
+            if malformed:
                 continue
+            if kw == "protected":
+                hosts = []
+                for k in keys:
+                    hosts.append(k)
+                # support comma-separated keys
+                split_hosts = []
+                for h in hosts:
+                    split_hosts.extend(h.split(","))
+                protected_records.append((split_hosts, path_val))
+            # root ignored for daemon protected set
         else:
             malformed = True
     if malformed:
@@ -237,19 +282,14 @@ def _parse_host_facts(host_key: str):
             canonical = primary
             break
     if canonical is None:
-        # host_key may be primary not listed? treat as unresolved
-        # but allow direct primary match already handled; if no record, unresolved
         if not any(host_key in hr for hr in host_records):
             return (), "unresolved"
         canonical = host_key
     # collect protected paths
     protected = []
     for hosts, pth in protected_records:
-        # resolve host aliases: a record applies if any of its hosts resolves to canonical
-        # hosts may be aliases; map via host_records
         applies = False
         for h in hosts:
-            # find primary for h
             prim = h
             for hr in host_records:
                 if h == hr[0] or h in hr[1:]:

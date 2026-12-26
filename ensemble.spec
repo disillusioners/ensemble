@@ -38,6 +38,7 @@ a = Analysis(
         # factories, so a live derivation misses it) and the deployed
         # F0.4 freeze marker would describe the wrong label set.
         ('.agents/shared/metrics/tool-categories.json', '.agents/shared/metrics'),
+        ('scripts/maintenance/disk_sweep_host_facts', 'scripts/maintenance'),
     ],
     hiddenimports=[
         # Tiktoken plugin system
