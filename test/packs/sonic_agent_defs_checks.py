@@ -655,6 +655,11 @@ SEAL_DICT_NAME = "SEALED_SHA_BASELINES"
 # BRANCH-LOCAL RED: on the sonic-filetools branch the tree STILL has 237 rows
 # (jober-retire is a sibling module, not yet merged), so the A8 row-count leg
 # is RED there until the merge — declared, by this arithmetic.
+# 2026-12-26 (adaptive-twin / A30 lane): 233 -> 249 = +4 dirs x 4 depth-2 .md
+# (adaptive-developer / adaptive-coder / adaptive-tester / adaptive-code-reviewer),
+# re-stamped in the SAME commit by the ONE generator run; the 4
+# `adaptive-reviewer` rows became `adaptive-plan-reviewer` rows (rename, count
+# unchanged).  Prior value: 233.
 EXPECTED_BASELINE_ROWS = 249
 EXPECTED_SEAL_ROWS = 35
 SONIC_ARTIFACTS = ("soul.md", "rule.md", "workflow.md", "tools_note.md")
@@ -2404,6 +2409,15 @@ def _mutation_legs():
     def a23_audience_drop(fixture):
         fixture.pok_audience["operation"].discard("sonic-developer")
 
+    def a30_twin_drop_pok(fixture):
+        _mutate_meta(fixture, "adaptive-developer",
+                     lambda m: m["tools"]["allow"].remove("pok"))
+
+    def a30_twin_corrupt_duty_block(fixture):
+        fixture.texts["agents/adaptive-developer/rule.md"] = (
+            fixture.texts["agents/adaptive-developer/rule.md"]
+            + "\nextra trailing text\n")
+
     return [
         ("A1-drop-id", a1_drop_id),
         ("A1-trailing-comma", a1_trailing_comma),
@@ -2508,6 +2522,8 @@ def _mutation_legs():
         ("A21-packs-row-drop", a21_packs_row_drop),
         ("A22-protocol-line-drop", a22_protocol_line_drop),
         ("A23-audience-drop", a23_audience_drop),
+        ("A30-twin-drop-pok", a30_twin_drop_pok),
+        ("A30-twin-corrupt-duty-block", a30_twin_corrupt_duty_block),
     ]
 
 

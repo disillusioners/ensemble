@@ -2644,6 +2644,12 @@ class TestAegisDoctrinePins:
 #: Emperor directive): −4 jober prompt artifacts (soul / rule /
 #: workflow / tools_note) = 233, re-stamped in the SAME change by the
 #: ONE generator run.  (Prior value before this change: 237.)
+#: 2026-12-26 (adaptive-twin / A30 lane): 233 -> 249 = +4 dirs x 4
+#: depth-2 .md (adaptive-developer / adaptive-coder / adaptive-tester /
+#: adaptive-code-reviewer), re-stamped in the SAME commit by the ONE
+#: generator run; the 4 `adaptive-reviewer` rows became
+#: `adaptive-plan-reviewer` rows (rename, count unchanged).  Prior value:
+#: 233.
 EXPECTED_BASELINE_ROWS = 249
 
 
