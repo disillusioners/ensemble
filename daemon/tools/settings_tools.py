@@ -90,7 +90,7 @@ Two tiers, same boundary:
 Category registration (the four touch-points + construction)
 -------------------------------------------------------------
 
-1. ``DYNAMIC_TOOL_NAMES`` += the three names (``_tool_registry.py``).
+1. ``DYNAMIC_TOOL_NAMES`` += the four names (``_tool_registry.py``).
 2. ``PRIVILEGED_TOOL_CATEGORIES`` += ``"settings"`` (entry #8) —
    privileged because the tools mutate daemon-global runtime state
    and read tier values; the empty-allow inherit universe must NOT
@@ -98,7 +98,7 @@ Category registration (the four touch-points + construction)
    ``_strip_privileged_category_tools`` (``daemon/tools/instance.py``)
    and the ``resolve_tool_filter`` empty-allow branch.
 3. ``CATEGORY_MODULES["settings"] = "daemon.tools.settings_tools"``.
-4. ``KNOWN_TOOL_NAMES`` (frozen-binary fallback) += the three names
+4. ``KNOWN_TOOL_NAMES`` (frozen-binary fallback) += the four names
    — BOTH name-sets must carry them or
    ``test_frozen_tool_name_discovery`` fails.
 
@@ -204,6 +204,11 @@ backed by the ``app_settings`` table.
   differs.
 - `settings_clear` — delete a DB override (idempotent), falling
   back down the ladder (env > yaml > default) at the next boot.
+- `settings_env_set` — change ONE allow-listed operational env key
+  in this daemon's own env file (atomic, mode 0600, every other line
+  preserved byte-for-byte). The allow-list is a CLOSED set enforced in
+  the WRITE PATH; the write is audited (who / which key / before /
+  after) and needs a restart to take effect.
 
 Visibility: the ``settings`` category is privileged (entry #8 in
 ``PRIVILEGED_TOOL_CATEGORIES``; ``secrets`` joined 2026-10-17
@@ -648,10 +653,150 @@ Use tool_help("settings_clear") for details."""
         except Exception as exc:  # noqa: BLE001
             return _format_error_envelope(exc)
 
+    @register_tool_category("settings")
+    @tool
+    async def settings_env_set(
+        key: Annotated[
+            str,
+            Field(
+                description=(
+                    "The operational env key to change. ALLOW-LISTED "
+                    "ONLY — the fence lives in the WRITE PATH "
+                    "(daemon/services/env_write_service.py), so every "
+                    "other key is refused with env-key-not-allowlisted."
+                )
+            ),
+        ],
+        value: Annotated[
+            str,
+            Field(
+                description=(
+                    "The new value — ONE line, no newline/NUL, no "
+                    "leading/trailing whitespace, no 'export ' prefix. "
+                    "Written verbatim after '='."
+                )
+            ),
+        ],
+        reason: Annotated[
+            str,
+            Field(
+                description=(
+                    "Why (min 3 chars, <=200, printable, no newlines) — "
+                    "journaled audit trail."
+                )
+            ),
+        ],
+        target_env: Annotated[
+            str,
+            Field(
+                description=(
+                    "MUST equal the daemon's own environment "
+                    "(dev|demo|live|sandbox). Enum-checked FIRST: an "
+                    "invalid value, an unresolved self-marker or a "
+                    "cross-env target is refused before anything else "
+                    "is read or written."
+                )
+            ),
+        ],
+    ) -> str:
+        """Change ONE allow-listed operational env key (audited, atomic, 0600). Never live — applies at next daemon restart.
+
+Use tool_help("settings_env_set") for details."""
+        # The gate order IS the fence (Part 3b):
+        #   (1) target_env — the SAME enum + self-match gate the restart
+        #       tool uses, BEFORE any env read (a multi-install host can
+        #       auto-derive 'live' from an ambient POSTGRES_DB, so an
+        #       unresolved/ambiguous self-marker is FAIL-CLOSED);
+        #   (2) the Empress_Love flag — OFF or unreadable refuses;
+        #   (3) the reason — required and bounded;
+        #   (4) the write — allow-list, containment, atomic 0600.
+        from daemon.services import empress_love
+        from daemon.services import env_write_service
+        from daemon.tools import upgrade_tools as ut
+
+        label = "ENVSET"
+        try:
+            self_env, install_root, refusal = ut._actor_env_gate(
+                label, target_env
+            )
+            if refusal:
+                return refusal
+            state = empress_love.cached_flag_state()
+            if state.detail == "cold":
+                state = await empress_love.is_empress_love_enabled()
+            if state.source == empress_love.SOURCE_UNREADABLE:
+                return ut._refusal(
+                    label,
+                    "empress-love-unreadable",
+                    "the Empress_Love flag could not be resolved — refusing "
+                    "fail-closed (the write needs an ARMED flag).",
+                )
+            if not state.enabled:
+                return ut._refusal(
+                    label,
+                    "empress-love-off",
+                    "Empress_Love is not armed — the env-write path is "
+                    "authorized by the operator's flag only (arm it in the "
+                    "env file with Empress_Love=true or over the operator "
+                    "route).",
+                )
+            reason_ok, reason_detail = ut._reason_ok(reason)
+            if not reason_ok:
+                return ut._refusal(label, "reason-required", reason_detail)
+            actor = _resolve_actor(caller_manager, caller_instance_id)
+            if not isinstance(actor, str) or not actor:
+                # The audit attribution must be a STRING (it lands in the
+                # journal detail + the log line) — a non-string actor
+                # degrades to the instance id, never to a repr blob.
+                actor = caller_instance_id or "<unknown>"
+            outcome = env_write_service.write_env_key(
+                key,
+                value,
+                actor=actor,
+                instance_id=caller_instance_id or "<unknown>",
+                reason=reason_detail,
+                target_env=target_env,
+                install_root=install_root,
+            )
+            if not outcome.ok:
+                return ut._refusal(
+                    label,
+                    outcome.status,
+                    f"{outcome.detail} (env file: "
+                    f"{outcome.env_path or 'unresolved'}) — nothing was "
+                    "written.",
+                )
+            return json.dumps(
+                {
+                    "ok": True,
+                    "key": outcome.key,
+                    "before": outcome.before,
+                    "after": outcome.after,
+                    "env_path": outcome.env_path,
+                    "restart_required": True,
+                    "applies_at": APPLIES_AT,
+                    "live": False,
+                    "actor": actor,
+                    "target_env": target_env,
+                    "note": (
+                        "The env file was rewritten atomically at mode 0600 "
+                        "(every other line preserved byte-for-byte). The key "
+                        "is read from the process environment at use time, so "
+                        "it takes effect at the next daemon restart — the "
+                        "restart is a SEPARATE, separately bounded verb "
+                        "(system_restart with authorize_by=\"empress_love\" "
+                        "under the same flag)."
+                    ),
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 — the tool boundary swallows all
+            return _format_error_envelope(exc)
+
     tools_list = [
         settings_get,
         settings_set,
         settings_clear,
+        settings_env_set,
     ]
 
     # Attach _full_doc_ (the ``_full_docs[tool_name]`` registration
@@ -659,6 +804,7 @@ Use tool_help("settings_clear") for details."""
     settings_get._full_doc_ = _FULL_DOC_GET
     settings_set._full_doc_ = _FULL_DOC_SET
     settings_clear._full_doc_ = _FULL_DOC_CLEAR
+    settings_env_set._full_doc_ = _FULL_DOC_ENV_SET
 
     return tools_list
 
@@ -776,4 +922,64 @@ instance=...`` — mirroring the router-side DELETE audit line in
 ``daemon/routers/settings.py``.
 
 Visibility: see ``settings_get``.
+"""
+
+_FULL_DOC_ENV_SET = """\
+Change ONE allow-listed operational env key in THIS daemon's own env
+file (the operational ``<install_root>/.env``).
+
+Args:
+  key:   The operational env key. ALLOW-LISTED ONLY — the closed set
+         lives in ``daemon/services/env_write_service.py``
+         (``empress_love.ENV_ALLOWLIST``) and the fence is enforced in
+         the WRITE PATH: every other key is refused with
+         ``env-key-not-allowlisted``, and a secret-shaped NAME
+         (``SECRET|TOKEN|KEY|PASSWORD|DSN|DATABASE_URL|Empress_Love``)
+         is refused with ``env-key-secret-shaped``.
+  value: The new value — ONE line, no newline/NUL, no leading or
+         trailing whitespace, no ``export `` prefix. Written verbatim
+         after ``=``.
+  reason: Why (min 3 chars, <=200, printable, no newlines) — the
+         journaled audit trail.
+  target_env: MUST equal the daemon's own environment
+         (dev|demo|live|sandbox). Enum-checked FIRST: an invalid value
+         is refused with ``invalid-target-env``, an unresolved
+         self-marker with ``env-marker-absent`` and a cross-env target
+         with ``env-self-match`` — all BEFORE any env read or write.
+
+Returns (the HONEST contract — binding):
+  JSON object: {
+    "ok":              true,
+    "key":             "<key>",
+    "before":          <the previous value, or null>,
+    "after":           "<the new value>",
+    "env_path":        "<install_root>/.env",
+    "restart_required": true,
+    "applies_at":      "next daemon restart",
+    "live":            false,
+    "actor":           "<calling agent>",
+    "target_env":      "live"
+  }
+
+The write is atomic: the WHOLE file is rewritten through a 0600 tmp in
+the SAME directory (``os.replace``) and the target's mode is
+re-asserted at 0600 — the file's other lines are preserved
+byte-for-byte, a duplicated key collapses to one line, and a failure
+before the rename leaves the original byte-identical. The resolved env
+path MUST be inside the install root (a symlinked ``.env`` or root is
+refused with ``env-path-outside-install-root``).
+
+The key is read from the process environment at USE time, so it takes
+effect at the next daemon restart — the restart is a SEPARATE verb
+(``system_restart`` with ``authorize_by="empress_love"`` under the
+same flag), never part of this call.
+
+Audit: one WARN line per write —
+``[EnvWrite] key=... before=... after=... agent=... instance=...
+reason=... target_env=...`` — plus a durable ``empress_love_env_write``
+event in the DAEMON-side journal (the shell lane's journal carries no
+``empress_love`` string).
+
+Visibility: the ``settings`` category is privileged — see
+``settings_get``.
 """

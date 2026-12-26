@@ -78,6 +78,11 @@ SETTINGS_TOOL_NAMES: frozenset[str] = frozenset({
     "settings_get",
     "settings_set",
     "settings_clear",
+    # settings_env_set (2026-12-26, the Empress_Love env-write path —
+    # Part 3b): one allow-listed operational env key. The registration
+    # pin follows the registry (the same shape as every other census
+    # pin in this repo).
+    "settings_env_set",
 })
 
 KEY = "limits.worker_pool_size"
@@ -212,6 +217,7 @@ class TestStaticRegistrationChecklist:
             "settings_get",
             "settings_set",
             "settings_clear",
+            "settings_env_set",
         ]
         for tool_obj in tools:
             assert tool_obj._tool_category == SETTINGS_CATEGORY

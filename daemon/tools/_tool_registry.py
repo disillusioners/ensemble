@@ -252,6 +252,10 @@ DYNAMIC_TOOL_NAMES: frozenset[str] = frozenset({
     "settings_get",
     "settings_set",
     "settings_clear",
+    # settings_env_set (2026-12-26, the Empress_Love env-write path —
+    # Part 3b): one allow-listed operational env key, written
+    # atomically at 0600 with the fence IN the write path.
+    "settings_env_set",
     # scheduling tools (scheduled-tasks phase 2+4) — created by
     # create_scheduling_tools() factory (daemon/tools/scheduling.py).
     # Non-privileged category — granted per-agent via tools.allow
@@ -2182,6 +2186,13 @@ KNOWN_TOOL_NAMES: frozenset[str] = frozenset({
     # ``daemon/tools/settings_tools.py:create_settings_tools``
     # (flat snake_case convention).
     "settings_clear",
+    # settings_env_set — the Empress_Love env-write tool (2026-12-26).
+    "settings_env_set",
+    # futurer-history (2026-12-23, wave-0 carry-forward): the frozen
+    # fallback missed the cherry-picked tool name — the bidirectional
+    # drift pin was RED at the wave-0 tip. Closed here (the frozen
+    # fallback must cover EVERY source-discovered tool).
+    "futurer_history_read",
     "settings_get",
     "settings_set",
     "shared_meta_kv",
