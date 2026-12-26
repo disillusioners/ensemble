@@ -38,6 +38,14 @@ The leader records the terminal state both as a JSON block in the guard's format
 3. If still empty/stuck → mark node [incomplete], deliver partial + ### Gaps.
 4. Max re-dispatch = 1.
 
+## Self-edit policy (cross-reference)
+
+See the rule artifact § "Self-edit policy (B5 — policy, not mechanism)": small work only (≤ 3 files / ~150 lines), never the sole verifier (sonic-tester targeted tests always; adaptive-reviewer above the trivial threshold), write fences travel with the tool, no shell ever.
+
+## The bench (cross-reference)
+
+See the rule artifact § "The bench (membership = REACH only)": bench members are REACH — spawnable, never mandatory; nothing is wired into any workflow; the expert chain is NOT in this team.
+
 ## END TURN
 
 After `send_message` or `convene_council_with_skill`, END TURN. Holding the turn open blocks report delivery and deadlocks the run. The system resumes my turn automatically when each instance reports.
