@@ -88,6 +88,7 @@ scrub() {
       ENSEMBLE_SELF_ENV=dev \
       ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 \
       ENSEMBLE_RAM_GUARD=0 \
+      DISK_SWEEP_FENCE_HOST=nea \
       PYTHONDONTWRITEBYTECODE=1 \
       "$@"
 }
@@ -135,7 +136,7 @@ run_pytest() {  # run_pytest <worktree> <extra-pythonpath> <target...>
   local extra="$1"; shift
   ( cd "$wt" && scrub PYTHONPATH="$extra" timeout "$INNER_TIMEOUT" \
       "$PYTHON_BIN" -m pytest -p no:cacheprovider \
-        --basetemp="$BASETEMP" -q --timeout=90 -rf "$@" 2>&1 )
+        --basetemp="$BASETEMP" -q --timeout=90 -rf -rs "$@" 2>&1 )
 }
 
 # ══ LEG 1 — the shipped acceptance pins, in-tree, unmutated ══════════════
@@ -144,7 +145,7 @@ say "LEG 1 — SHIPPED ACCEPTANCE PINS (in-tree, unmutated)"
 LEG1_OUT="$(run_pytest "$WT" "$WT" \
   "$OWNER_TAP_PIN" "$RECLAIM_PIN" "$LANE_STATE_PIN" "$FENCE_PIN")"
 LEG1_RC=$?
-printf '%s\n' "$LEG1_OUT" | tail -20
+printf '%s\n' "$LEG1_OUT"
 if ! printf '%s' "$LEG1_OUT" | grep -qE '[0-9]+ (passed|failed)'; then
   say "RESULT: FAIL (VACUOUS — LEG 1 produced no pytest summary line)"
   exit 1

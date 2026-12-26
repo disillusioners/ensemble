@@ -338,8 +338,10 @@ def test_git_missing_all_refused(fx):
     for c in ("sh", "dash", "find", "sort", "sed", "awk", "printf", "cut", "dirname", "timeout", "date", "grep", "tr"):
         src = shutil.which(c)
         if src:
-            (bindir / c).write_bytes(Path(src).read_bytes())
-            os.chmod(bindir / c, 0o755)
+            try:
+                (bindir / c).symlink_to(src)
+            except FileExistsError:
+                pass
     r = run_fence(
         ["--classify", "--candidates", str(cands), "--root", str(root)],
         home,
@@ -733,9 +735,15 @@ def test_m4_discovery_timeout_refused(fx):
               "sleep", "tr"):
         src = shutil.which(c)
         if src:
-            (bindir / c).write_bytes(Path(src).read_bytes())
-            os.chmod(bindir / c, 0o755)
+            try:
+                (bindir / c).symlink_to(src)
+            except FileExistsError:
+                pass
     # fake find that hangs (exec so `timeout` kills the sleep itself)
+    try:
+        (bindir / "find").unlink()
+    except FileNotFoundError:
+        pass
     (bindir / "find").write_text("#!/bin/sh\nexec sleep 60\n")
     os.chmod(bindir / "find", 0o755)
     scratch = root / "scratch"
@@ -771,8 +779,18 @@ def test_malformed_porcelain_refused(fx):
               "tr"):
         src = shutil.which(c)
         if src:
-            (bindir / c).write_bytes(Path(src).read_bytes())
-            os.chmod(bindir / c, 0o755)
+            try:
+                (bindir / c).symlink_to(src)
+            except FileExistsError:
+                pass
+    try:
+        (bindir / "git").unlink()
+    except FileNotFoundError:
+        pass
+    try:
+        (bindir / "git").unlink()
+    except FileNotFoundError:
+        pass
     (bindir / "git").write_text(
         '#!/bin/sh\ncase "$*" in *"worktree"*"list"*"porcelain"*) '
         'printf "garbage without worktree prefix\\n"; exit 0 ;; esac\n'
@@ -1078,8 +1096,10 @@ def test_f5_missing_timeout_binary_fails_closed(fx):
               "dirname", "date", "grep", "git", "realpath", "readlink", "tr"):
         src = shutil.which(c)
         if src:
-            (bindir / c).write_bytes(Path(src).read_bytes())
-            os.chmod(bindir / c, 0o755)
+            try:
+                (bindir / c).symlink_to(src)
+            except FileExistsError:
+                pass
     scratch = root / "scratch"
     scratch.mkdir()
     cands = root / "cands.txt"
@@ -1330,15 +1350,25 @@ def test_m5_slow_repo_listing_times_out_fail_closed(fx):
               "dirname", "date", "grep", "realpath", "readlink", "tr", "sleep"):
         src = shutil.which(c)
         if src:
-            (bindir / c).write_bytes(Path(src).read_bytes())
-            os.chmod(bindir / c, 0o755)
+            try:
+                (bindir / c).symlink_to(src)
+            except FileExistsError:
+                pass
     # a `timeout` wrapper that bounds EVERY command to 2s (keeps the test fast
     # while proving the real path: timeout -> rc=124 -> fail closed -> exit 3)
+    try:
+        (bindir / "timeout").unlink()
+    except FileNotFoundError:
+        pass
     (bindir / "timeout").write_text(
         "#!/bin/sh\ndur=$1\nshift\nexec %s 1 \"$@\"\n" % real_timeout
     )
     os.chmod(bindir / "timeout", 0o755)
     # a git that HANGS on `worktree list`
+    try:
+        (bindir / "git").unlink()
+    except FileNotFoundError:
+        pass
     (bindir / "git").write_text(
         '#!/bin/sh\ncase "$*" in *"worktree"*"list"*) exec sleep 60 ;; esac\n'
         'exec %s "$@"\n' % real_git
@@ -1373,8 +1403,14 @@ def test_m6_repos_exits_3_on_listing_failure(fx):
               "dirname", "timeout", "date", "grep", "realpath", "readlink", "tr"):
         src = shutil.which(c)
         if src:
-            (bindir / c).write_bytes(Path(src).read_bytes())
-            os.chmod(bindir / c, 0o755)
+            try:
+                (bindir / c).symlink_to(src)
+            except FileExistsError:
+                pass
+    try:
+        (bindir / "git").unlink()
+    except FileNotFoundError:
+        pass
     (bindir / "git").write_text(
         '#!/bin/sh\ncase "$*" in *"worktree"*"list"*"porcelain"*) '
         'printf "garbage without worktree prefix\\n"; exit 0 ;; esac\n'
@@ -2032,8 +2068,18 @@ def test_minor3_stderr_repo_failure_uses_the_documented_verdict_token(fx):
               "tr"):
         src = shutil.which(c)
         if src:
-            (bindir / c).write_bytes(Path(src).read_bytes())
-            os.chmod(bindir / c, 0o755)
+            try:
+                (bindir / c).symlink_to(src)
+            except FileExistsError:
+                pass
+    try:
+        (bindir / "git").unlink()
+    except FileNotFoundError:
+        pass
+    try:
+        (bindir / "git").unlink()
+    except FileNotFoundError:
+        pass
     (bindir / "git").write_text(
         '#!/bin/sh\ncase "$*" in *"worktree"*"list"*"porcelain"*) '
         'printf "garbage without worktree prefix\\n"; exit 0 ;; esac\n'
@@ -2241,8 +2287,10 @@ def test_r6_host_resolution_chain_hostname_failure_unresolved(fx):
               "dirname", "timeout", "date", "grep", "git", "realpath", "readlink", "tr"):
         src = shutil.which(c)
         if src:
-            (bindir / c).write_bytes(Path(src).read_bytes())
-            os.chmod(bindir / c, 0o755)
+            try:
+                (bindir / c).symlink_to(src)
+            except FileExistsError:
+                pass
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
                    "--host-facts", _facts_override()], home,
                   extra_env={"PATH": str(bindir)})
@@ -2300,6 +2348,10 @@ def test_r6_fence4_b_lsof_unavailable_fails_closed(fx):
     bindir = root / "bin"
     bindir.mkdir()
     # fake lsof that fails (exit 2) -> fail-closed branch
+    try:
+        (bindir / "lsof").unlink()
+    except FileNotFoundError:
+        pass
     (bindir / "lsof").write_text("#!/bin/sh\nexit 2\n")
     os.chmod(bindir / "lsof", 0o755)
     orig_path = os.environ.get("PATH", "")
@@ -2323,6 +2375,10 @@ def test_r6_fence4_b_lsof_timeout(fx):
     bindir = root / "bin"
     bindir.mkdir()
     # lsof that hangs -> timeout -> fail closed
+    try:
+        (bindir / "lsof").unlink()
+    except FileNotFoundError:
+        pass
     (bindir / "lsof").write_text("#!/bin/sh\nsleep 30\n")
     os.chmod(bindir / "lsof", 0o755)
     orig_path = os.environ.get("PATH", "")
