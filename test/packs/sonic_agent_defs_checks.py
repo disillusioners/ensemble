@@ -187,7 +187,14 @@ FROZEN_TOOLS = {
                   "context", "shared_meta_kv", "midflight", "knowledge", "image",
                   "job_pause", "job_resume", "pok", "nest-report", "guidelines",
                   "room"],
-        "deny": ["edit_file", "write_file", "image_save"],
+        # 2026-12-26 bounded self-edit grant (sonic-filetools): edit_file /
+        # write_file UN-DENIED — held under the bounded self-edit policy
+        # (agents/sonic-leader/rule.md rule 15: ≤3 files, ≤~150 lines,
+        # tester-child verification always, reviewer above the trivial
+        # threshold, write fences with the tool, no command execution in a
+        # self-edit).  `bash` STAYS in the allow list (user ruling 2026-12-26:
+        # "Sonic keep the shell."); image_save stays denied.
+        "deny": ["image_save"],
     },
     "sonic-developer": {
         "allow": ["instance", "knowledge", "bash", "proc", "filesystem", "todo",
@@ -625,7 +632,13 @@ SEAL_DICT_NAME = "SEALED_SHA_BASELINES"
 # team (adaptive-leader / adaptive-planner / adaptive-reviewer) adds 3 x 4
 # versioned artifacts = +12 -> 237, re-stamped in the SAME change by the ONE
 # generator run.  Prior value: 225.
-EXPECTED_BASELINE_ROWS = 237
+# 2026-12-26 (sonic-filetools / three-team-bench lane): 237 -> 233 — module
+# jober-retire (SAME integration) retires agents/jober/** (its 4 depth-2
+# prompt artifacts: soul/rule/workflow/tools_note).  Arithmetic: 237 - 4 = 233.
+# BRANCH-LOCAL RED: on the sonic-filetools branch the tree STILL has 237 rows
+# (jober-retire is a sibling module, not yet merged), so the A8 row-count leg
+# is RED there until the merge — declared, by this arithmetic.
+EXPECTED_BASELINE_ROWS = 233
 EXPECTED_SEAL_ROWS = 35
 SONIC_ARTIFACTS = ("soul.md", "rule.md", "workflow.md", "tools_note.md")
 SONIC_BASELINE_PATHS = tuple(
@@ -1984,6 +1997,10 @@ def _mutation_legs():
         _mutate_meta(fixture, "sonic-leader",
                      lambda m: m["tools"]["deny"].remove("image_save"))
 
+    def a3_leader_deny_readd_editfile(fixture):
+        _mutate_meta(fixture, "sonic-leader",
+                     lambda m: m["tools"]["deny"].append("edit_file"))
+
     def a3_developer_deny_drop_image_save(fixture):
         _mutate_meta(fixture, "sonic-developer",
                      lambda m: m["tools"]["deny"].remove("image_save"))
@@ -2317,6 +2334,7 @@ def _mutation_legs():
         ("A3-coder-drop-image", a3_coder_drop_image),
         ("A3-reviewer-drop-image", a3_reviewer_drop_image),
         ("A3-leader-deny-drop-image_save", a3_leader_deny_drop_image_save),
+        ("A3-leader-deny-readd-editfile", a3_leader_deny_readd_editfile),
         ("A3-developer-deny-drop-image_save", a3_developer_deny_drop_image_save),
         ("A3-coder-deny-drop-image_save", a3_coder_deny_drop_image_save),
         ("A3-reviewer-deny-drop-image_save", a3_reviewer_deny_drop_image_save),

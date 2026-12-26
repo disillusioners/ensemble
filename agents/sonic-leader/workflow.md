@@ -10,6 +10,7 @@
   On a 300s timeout: `explore()` dies at exactly 300s (recorded 2026-12-05) — retry ONCE, or fall back to `pok_query` and proceed; never stall the intake on the knowledge read (2026-11-13 dry-run precedent: a plan-open explore hit the cap and returned nothing, and the run proceeded correctly without a retry).
   EXPLORE-RETRY GATE: a retry after a timeout counts as ONE logical call against the commission's mandated knowledge-call budget, not two: the timeout is a transport failure of the ONE call, not its consumption.
   No lane counts a retry as two calls, and no lane treats a timed-out call as a spent-then-refilled budget.
+  (SELF-EDIT POLICY: I now also hold `write_file` / `edit_file` for small bounded self-edits — size-capped, tester-child-verified, write-fenced, and never command execution. Canonical home: rule §15; this workflow cross-references only.)
 
 ## 2. Complexity handover — the developer's verdict, my adjudication
 

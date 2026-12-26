@@ -12,6 +12,17 @@ BEFORE ``ba``.  The historical append-only convention is deliberately
 BROKEN for this lane: the "futurer before ba" ordering WINS, and ``ba``
 STAYS the tail member (the roster's LAST row is unchanged).
 
+Commission 2026-12-26 — the bounded self-edit grant (sonic-filetools):
+``tools.deny`` shrinks ``["edit_file", "write_file", "image_save"]`` ->
+``["image_save"]`` so sonic-leader HOLDS ``write_file`` / ``edit_file``
+under the BOUNDED SELF-EDIT POLICY (rule §15 of its rule.md — policy, not
+mechanism).  ``tools.allow`` (``bash`` INCLUDED), ``team_members`` and
+every other meta field stay BYTE-IDENTICAL: the bash allowance is the
+pre-existing read-only verification instrument (user ruling 2026-12-26:
+"Sonic keep the shell.").  The grant lands WITH its verification policy:
+a sonic-tester child runs the targeted tests after ANY self-edit, a
+sonic-reviewer pass is required above the trivial threshold.
+
 House precedent (commit ``35d638662``): a roster change bumps the agent's
 ``meta.json`` ``version`` and the roster in ONE commit.  This module owns
 the ``meta.json`` half; the prompt half (``rule.md`` / ``workflow.md`` /
@@ -304,3 +315,131 @@ class TestSonicLeaderTeamMembershipBehavior:
             assert err is None, (
                 f"pre-existing roster member {member!r} must stay spawnable; got: {err}"
             )
+
+
+# =============================================================================
+# 4. The 2026-12-26 bounded self-edit grant — tools.deny + resolved surface
+# =============================================================================
+
+# The EXACT frozen allow list (byte-identical to the tip; `bash` INCLUDED —
+# the user's ruling of 2026-12-26: "Sonic keep the shell.").  Order is part of the pin.
+EXPECTED_TOOLS_ALLOW = [
+    "instance", "bash", "filesystem", "time", "self", "help",
+    "context", "shared_meta_kv", "midflight", "knowledge", "image",
+    "job_pause", "job_resume", "pok", "nest-report", "guidelines",
+    "room",
+]
+
+# The EXACT deny list after the grant: image_save stays denied (no file
+# tooling needs it); edit_file / write_file are UN-DENIED and held under
+# the bounded self-edit policy (rule §15).
+EXPECTED_TOOLS_DENY = ["image_save"]
+
+# The filesystem category's resolved tool names (daemon/tools/filesystem.py).
+FILESYSTEM_TOOLS = {
+    "list_directory", "read_file", "glob_files", "write_file",
+    "grep_files", "edit_file",
+}
+
+
+class TestSonicLeaderToolsDenyGrant:
+    """The 2026-12-26 bounded self-edit grant — meta.json pins."""
+
+    def test_tools_deny_is_image_save_only(self) -> None:
+        """tools.deny is EXACTLY ["image_save"] (edit_file/write_file held)."""
+        tools = _load_meta(SONIC_LEADER_META).get("tools") or {}
+        deny = tools.get("deny")
+        assert deny == EXPECTED_TOOLS_DENY, (
+            f"sonic-leader.tools.deny mismatch: got {deny}, "
+            f"expected {EXPECTED_TOOLS_DENY} (the bounded self-edit grant: "
+            "edit_file/write_file held, image_save stays denied)"
+        )
+
+    def test_tools_allow_byte_identical_bash_included(self) -> None:
+        """tools.allow is byte-identical — `bash` INCLUDED (keep the shell)."""
+        tools = _load_meta(SONIC_LEADER_META).get("tools") or {}
+        allow = tools.get("allow")
+        assert allow == EXPECTED_TOOLS_ALLOW, (
+            f"sonic-leader.tools.allow drifted: got {allow}, "
+            f"expected {EXPECTED_TOOLS_ALLOW}"
+        )
+        assert "bash" in allow, "the bash allowance must stay (user ruling: keep the shell)"
+
+    def test_other_meta_fields_untouched(self) -> None:
+        """version / id / team_members are byte-identical to the roster tip."""
+        meta = _load_meta(SONIC_LEADER_META)
+        assert meta.get("version") == "1.1.4"
+        assert meta.get("id") == "sonic-leader"
+        assert meta.get("team_members") == EXPECTED_TEAM_MEMBERS
+
+
+class TestSonicLeaderResolvedToolSurface:
+    """Behavioral legs through the daemon's tool-filter resolver.
+
+    Mirrors tests/unit/agents/test_adaptive_team.py: the resolved set is
+    built from the REAL tool registry (list_tools_by_category +
+    scan_category_module_sources_by_category) via
+    daemon.tools.instance.resolve_tool_filter.
+    """
+
+    def _resolved(self) -> set:
+        from daemon.tools._tool_registry import (
+            list_tools_by_category,
+            scan_category_module_sources_by_category,
+        )
+        from daemon.tools.instance import resolve_tool_filter
+
+        merged = {
+            c: sorted(t)
+            for c, t in scan_category_module_sources_by_category().items()
+        }
+        for c, ts in list_tools_by_category().items():
+            merged[c] = sorted(set(merged.get(c, [])) | set(ts))
+        tools = _load_meta(SONIC_LEADER_META).get("tools") or {}
+        resolved = resolve_tool_filter(
+            allow=tools.get("allow"),
+            deny=tools.get("deny"),
+            tool_categories=merged,
+        )
+        return resolved or set()
+
+    def test_write_and_edit_and_read_trio_resolved(self) -> None:
+        """The filesystem surface resolves read + write + edit + search."""
+        resolved = self._resolved()
+        missing = FILESYSTEM_TOOLS - resolved
+        assert not missing, (
+            f"sonic-leader's resolved tool set must carry the full filesystem "
+            f"surface after the grant; missing {sorted(missing)}"
+        )
+
+    def test_bash_still_resolved(self) -> None:
+        """`bash` is STILL resolved — the shell stays (user ruling 2026-12-26)."""
+        assert "bash" in self._resolved()
+
+    def test_image_save_still_denied(self) -> None:
+        """`image_save` stays denied — viewing is not authoring."""
+        assert "image_save" not in self._resolved()
+
+    def test_no_shell_or_service_exec_tool_beyond_bash(self) -> None:
+        """No proc_*/service_* execution tool is resolved.
+
+        The ONLY command-execution instrument is the pre-existing `bash`
+        category (byte-identical to the tip); the `proc` / `service`
+        categories are NOT in the allow set, so none of their tools may
+        appear in the resolved set.
+        """
+        resolved = self._resolved()
+        exec_shaped = sorted(t for t in resolved if t.startswith(("proc_", "service_")))
+        assert exec_shaped == [], (
+            f"no proc/service tool may resolve for sonic-leader; got {exec_shaped}"
+        )
+
+    def test_grant_is_not_a_sideways_expansion(self) -> None:
+        """Every resolved tool belongs to a HELD category's known surface.
+
+        The grant must not have widened sonic-leader's surface beyond the
+        held categories — pinning against a stray allow entry.
+        """
+        tools = _load_meta(SONIC_LEADER_META).get("tools") or {}
+        assert set(tools.get("allow") or []) == set(EXPECTED_TOOLS_ALLOW)
+        assert set(tools.get("deny") or []) == set(EXPECTED_TOOLS_DENY)
