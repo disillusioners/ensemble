@@ -346,12 +346,13 @@ Exit codes:
      checked, so the run must not be read as "everything is clear".
   2  usage error                -> fail closed
 
-DEFAULT-PROTECTED (enforced in code; --protected ADDS to it, nothing removes it):
-  /home/nea/reclaim-archive
-  /home/nea/opt/android-build/sdk/system-images/android-34/google_apis/x86_64/system.img
-  /home/nea/.android/avd/vkey36.avd/userdata-qemu.img.qcow2
-  /home/nea/opt/vkey-signing
-  plus the name-pattern backstop: basename "system.img" or "*.qcow2"
+HOST-PROTECTED SET (host-keyed via scripts/maintenance/disk_sweep_host_facts):
+  Resolution order: --host > DISK_SWEEP_FENCE_HOST > hostname -s > UNRESOLVED.
+  A host that does not resolve (or an empty/malformed facts file) fails
+  closed: HOST_FACTS_STATUS != ok => no candidate is FENCE_OK.
+  The protected paths are those listed for the resolved host in the facts
+  file (e.g. /home/nea/... on nea, /Users/.../agents-ensemble on mac).
+  --protected ADDS to this set; there is NO switch that turns it off.
 
 Reason values (the COMPLETE emitted set - pinned by a test that compares this
 list, as a set, against every reason literal in the script):
@@ -370,6 +371,9 @@ list, as a set, against every reason literal in the script):
   enumeration_error:root_discovery_failed
   host_facts_unresolved
   live_commission
+  live_commission_family
+  live_commission_open_handle
+  live_commission_recent_write
 
 Envelope pre-checks (run BEFORE piping the script; any failure is a HARD STOP, no classification):
   git -C /home/nea/ensemble-src cat-file -t <MERGE_SHA>
@@ -793,6 +797,13 @@ while [ $# -gt 0 ]; do
             HOST_FACTS_FILE="${2%$_CR}"
             shift 2
             ;;
+        --print-host-facts)
+            [ $# -ge 2 ] || { printf 'disk_sweep_fence: --print-host-facts requires a key\n' >&2; exit 2; }
+            PRINT_HOST_FACTS_KEY="${2%$_CR}"
+            HOST_ARG="${2%$_CR}"
+            MODE="--print-host-facts"
+            shift 2
+            ;;
         --live-commission)
             [ $# -ge 2 ] || { printf 'disk_sweep_fence: --live-commission requires a family\n' >&2; exit 2; }
             [ -n "$2" ] || { printf 'disk_sweep_fence: --live-commission family must be non-empty\n' >&2; exit 2; }
@@ -899,6 +910,10 @@ else
         _hf_trimmed=$(printf '%s' "$_hf_line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         [ -z "$_hf_trimmed" ] && continue
         case "$_hf_trimmed" in \#*) continue ;; esac
+        # reject inline comments (fail-closed)
+        case "$_hf_trimmed" in
+            *\#*) _hf_malformed=1; continue ;;
+        esac
         set -- $_hf_trimmed
         case "$1" in
             host)
@@ -906,21 +921,60 @@ else
                 HOST_RECORDS="$HOST_RECORDS$_hf_trimmed
 "
                 ;;
-            protected)
-                [ $# -ge 3 ] || { _hf_malformed=1; continue; }
-                PROTECTED_RECORDS="$PROTECTED_RECORDS$_hf_trimmed
+            protected|root)
+                # keys = leading tokens up to first /-prefixed token; path = remainder
+                _hf_kw="$1"; shift
+                _hf_keys=""
+                while [ $# -gt 0 ]; do
+                    case "$1" in
+                        /*) break ;;
+                    esac
+                    _hf_keys="$_hf_keys $1"
+                    shift
+                done
+                [ -n "$_hf_keys" ] || { _hf_malformed=1; continue; }
+                [ $# -ge 1 ] || { _hf_malformed=1; continue; }
+                case "$1" in /*) ;; *) _hf_malformed=1; continue ;; esac
+                if [ "$_hf_kw" = "protected" ]; then
+                    PROTECTED_RECORDS="$PROTECTED_RECORDS$_hf_trimmed
 "
-                ;;
-            root)
-                [ $# -ge 3 ] || { _hf_malformed=1; continue; }
-                ROOT_RECORDS="$ROOT_RECORDS$_hf_trimmed
+                else
+                    ROOT_RECORDS="$ROOT_RECORDS$_hf_trimmed
 "
+                fi
                 ;;
             *)
                 _hf_malformed=1
                 ;;
         esac
     done < "$HOST_FACTS_FILE"
+    # Validate that every host key referenced in protected/root records is declared.
+    if [ "$_hf_malformed" -eq 0 ]; then
+        while IFS= read -r _vr; do
+            [ -n "$_vr" ] || continue
+            set -- $_vr
+            [ "$1" = "protected" ] || [ "$1" = "root" ] || continue
+            shift
+            for _vk in "$@"; do
+                case "$_vk" in /*) break ;; esac
+                _known=0
+                while IFS= read -r _vhr; do
+                    [ -n "$_vhr" ] || continue
+                    set -- $_vhr
+                    [ "$1" = "host" ] && shift
+                    for _va in "$@"; do
+                        if [ "$_va" = "$_vk" ]; then _known=1; break 2; fi
+                    done
+                done <<EOF
+$HOST_RECORDS
+EOF
+                if [ "$_known" -eq 0 ]; then _hf_malformed=1; break 2; fi
+            done
+        done <<EOF
+$PROTECTED_RECORDS
+$ROOT_RECORDS
+EOF
+    fi
     if [ "$_hf_malformed" -eq 1 ]; then
         HOST_FACTS_STATUS="malformed"
     fi
@@ -947,7 +1001,7 @@ if [ "$HOST_FACTS_STATUS" = "ok" ]; then
 $HOST_RECORDS
 EOF
 fi
-if [ -z "$HOST_CANONICAL" ]; then
+if [ "$HOST_FACTS_STATUS" = "ok" ] && [ -z "$HOST_CANONICAL" ]; then
     HOST_FACTS_STATUS="unresolved"
 fi
 
@@ -958,8 +1012,16 @@ if [ "$HOST_FACTS_STATUS" = "ok" ]; then
     while IFS= read -r _pr; do
         [ -n "$_pr" ] || continue
         set -- $_pr
-        _hosts="$2"; shift 2
+        # skip keyword
+        [ "$1" = "protected" ] || [ "$1" = "root" ] && shift
+        _hosts=""
+        while [ $# -gt 0 ]; do
+            case "$1" in /*) break ;; esac
+            _hosts="$_hosts $1"
+            shift
+        done
         _path="$*"
+        _hosts="${_hosts# }"
         # hosts may be comma or space separated (already split by set); handle commas
         _match=0
         for _h in $(printf '%s' "$_hosts" | tr ',' ' '); do
@@ -999,8 +1061,15 @@ EOF
     while IFS= read -r _rr; do
         [ -n "$_rr" ] || continue
         set -- $_rr
-        _hosts="$2"; shift 2
+        [ "$1" = "root" ] && shift
+        _hosts=""
+        while [ $# -gt 0 ]; do
+            case "$1" in /*) break ;; esac
+            _hosts="$_hosts $1"
+            shift
+        done
         _path="$*"
+        _hosts="${_hosts# }"
         _match=0
         for _h in $(printf '%s' "$_hosts" | tr ',' ' '); do
             if [ "$_h" = "$HOST_CANONICAL" ]; then _match=1; break; fi
@@ -1067,6 +1136,17 @@ if [ "$HOST_FACTS_STATUS" != "ok" ]; then
     HAS_ENUM_ERROR=1
 fi
 
+# ---------- print-host-facts dump mode ----------
+if [ -n "${PRINT_HOST_FACTS_KEY:-}" ]; then
+    printf 'status=%s\n' "$HOST_FACTS_STATUS"
+    printf 'protected:\n'
+    printf '%s\n' "$HOST_PROTECTED" | sed '/^$/d'
+    printf 'roots:\n'
+    printf '%s\n' "$HOST_ROOTS" | sed '/^$/d'
+    printf 'canonical=%s\n' "$HOST_CANONICAL"
+    exit 0
+fi
+
 # ---------- live commissions input ----------
 # Env: comma-separated families (for the (a) name convention + declared families).
 if [ -n "${DISK_SWEEP_FENCE_LIVE_COMMISSIONS:-}" ]; then
@@ -1098,7 +1178,8 @@ if [ -n "$LIVE_COMMISSIONS_FILE" ]; then
         case "$_trim" in \#*) continue ;; esac
         # Canonical input is TAB-separated: family<TAB>start<TAB>end(optional).
         # Parse with IFS tab (never awk whitespace split).
-        IFS=$'\t' read -r _f _s _e <<EOF
+        _TAB=$(printf '\t')
+        IFS="$_TAB" read -r _f _s _e <<EOF
 $_trim
 EOF
         [ -n "$_f" ] && [ -n "$_s" ] || { printf 'disk_sweep_fence: malformed live-commission line: %s\n' "$_trim" >&2; exit 2; }
@@ -1634,22 +1715,26 @@ EOF
             _ws=$(printf '%s' "$_wline" | cut -f2)
             _we=$(printf '%s' "$_wline" | cut -f3)
             [ -n "$_wf" ] && [ -n "$_ws" ] || continue
-            # family filter: only apply if candidate family matches declared family? Apply all windows to all candidates? 
-            # Apply window if candidate is in that family OR candidate matches *-live-*. Keep simple: apply all declared windows.
+            # Scope this window to its family: only candidates whose path
+            # contains the declared family token, or *-live-* name-mates.
+            _family_match=0
+            case "$_lc_cand" in *"$_wf"*) _family_match=1 ;; esac
+            case "$(basename "$_lc_cand")" in *-live-*) _family_match=1 ;; esac
+            [ "$_family_match" -eq 1 ] || continue
             _wend="$_we"
             if [ -z "$TIMEOUT_BIN" ]; then
                 _scan_rc=124
                 _scan_out=""
             elif [ "$_wend" = "now" ]; then
                 # no upper bound
-                _scan_out=$($TIMEOUT_BIN ${DISK_SWEEP_FENCE_LSOFF_TIMEOUT:-10} env TZ=UTC find "$_lc_cand" -mindepth 1 -newermt "$_ws" -print 2>&1)
+                _scan_out=$($TIMEOUT_BIN ${DISK_SWEEP_FENCE_LSOFF_TIMEOUT:-10} env TZ=UTC find "$_lc_cand" -newermt "$_ws" -print 2>&1)
                 _scan_rc=$?
             else
-                _scan_out=$($TIMEOUT_BIN ${DISK_SWEEP_FENCE_LSOFF_TIMEOUT:-10} env TZ=UTC find "$_lc_cand" -mindepth 1 -newermt "$_ws" ! -newermt "$_wend" -print 2>&1)
+                _scan_out=$($TIMEOUT_BIN ${DISK_SWEEP_FENCE_LSOFF_TIMEOUT:-10} env TZ=UTC find "$_lc_cand" -newermt "$_ws" ! -newermt "$_wend" -print 2>&1)
                 _scan_rc=$?
             fi
-            if [ "$_scan_rc" -eq 124 ]; then
-                # timeout => fail closed (treat as hit)
+            if [ "$_scan_rc" -ne 0 ]; then
+                # any non-zero exit (incl. timeout 124, 137, ...) => fail closed (hit)
                 _LC_REASON="live_commission_recent_write"
                 return 0
             fi
@@ -1863,7 +1948,7 @@ EOF
             registered_worktree) RC_REG=$((RC_REG + 1)) ;;
             registered_worktree_ancestor) RC_RWA=$((RC_RWA + 1)) ;;
             repo_working_tree) RC_RWT=$((RC_RWT + 1)) ;;
-            live_commission) RC_LC=$((RC_LC + 1)) ;;
+            live_commission|live_commission_family|live_commission_open_handle|live_commission_recent_write) RC_LC=$((RC_LC + 1)) ;;
             host_facts_unresolved) RC_HF=$((RC_HF + 1)) ;;
             enumeration_error:no_repo_set) RC_NRS=$((RC_NRS + 1)) ;;
             enumeration_error:census_unreadable) RC_CU=$((RC_CU + 1)) ;;

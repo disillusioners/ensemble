@@ -12,7 +12,7 @@ protected nea /home/nea/opt/vkey-signing
 root nea /home/nea
 root nea /home/nea/Code
 
-# PROPOSED (operator confirms) — Mac host record.
+# PROPOSED for operator confirmation; ships active at the next release — Mac host record.
 host Nguyens-MacBook-Air mac
 protected mac /Users/nguyenminhkha/agents-ensemble
 protected mac /Users/nguyenminhkha/agents-ensemble-demo
