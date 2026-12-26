@@ -212,11 +212,17 @@ class TestEnumerationStability:
         collapsed the two developer directories into one colliding
         'developer' entry."""
         assert sorted(_scan_snapshot_enabled_space_keys()) == [
+            "adaptive-code-reviewer",
+            "adaptive-tester",
             "developer",
             "developer[v2]",
             "sonic-reviewer",
             "sonic-tester",
             "tester",
+            "video-capturer",
+            "video-editor",
+            "video-producer",
+            "video-verifier",
         ]
 
     def test_scan_distinguishes_base_and_tagged_developer_dirs(self):
