@@ -8,6 +8,13 @@ instruction any more, while the protected path is still named (so the pin
 cannot be satisfied by deleting the protected-list entry) and the class
 script no longer performs a same-fs move into the archive dir.
 
+FIX ROUND 2 - the FENCE-TEXT node is now HOST-INDEPENDENT: it applies the
+GENERIC_SHAPES (anchored on the archive DIRECTORY NAME) in addition to the
+exact shapes (anchored on the RESOLVED path), so a retired archive line
+restored with a HARDCODED path is caught too. The exact shapes alone left
+this node blind to exactly that restore - the resolved path never appears in
+a hardcoded restore, so the node stayed GREEN.
+
 HERMETICITY (FIX ROUND 1b - F-11): the protected path under test comes
 from a SYNTHETIC host-facts record built in the fixture - NEVER from a Mac
 or nea literal and NEVER from an ambient ``DISK_SWEEP_FENCE_HOST``. The env
@@ -135,7 +142,22 @@ def test_fence_text_has_no_same_fs_archive_instruction(synthetic_host):
     assert archive in text, (
         "the resolved protected path %r must be named in FENCE_TEXT" % archive
     )
+    # NON-VACUITY control (FIX ROUND 2): the HOST-INDEPENDENT shapes really
+    # match a retired archive line, so the "no match" below is a real
+    # negative and not a vacuous pass.
+    assert any(s.search(_retired_line(archive)) for s in GENERIC_SHAPES)
     for shape in _exact_shapes(archive):
+        assert not shape.search(text), (
+            "FENCE_TEXT still carries a same-filesystem archive instruction: %r"
+            % shape.pattern
+        )
+    # HOST-INDEPENDENT net (FIX ROUND 2): the fence text must carry the
+    # instruction on NO host - a HARDCODED archive path (e.g. the retired
+    # /home/nea/reclaim-archive line) is caught here, not only the
+    # host-resolved one. Without this net the pin was BLIND to a retired
+    # line restored with a hardcoded path: the exact shapes are anchored on
+    # the RESOLVED path, so such a restore left the pin GREEN.
+    for shape in GENERIC_SHAPES:
         assert not shape.search(text), (
             "FENCE_TEXT still carries a same-filesystem archive instruction: %r"
             % shape.pattern
