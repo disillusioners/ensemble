@@ -173,6 +173,19 @@ def _rows(engine):
     return repo.list_source_configs()
 
 
+def _member_rows(engine, member):
+    """The rows carrying this member's SYSTEM KEY (the identity scan).
+
+    The boot pass ensures EVERY registered member, so the row COUNT is
+    per-member — the identity is the system key, never the label.
+    """
+    return [
+        r
+        for r in _rows(engine)
+        if (r.config or {}).get("system_key") == member.key
+    ]
+
+
 # ── C2: the fresh install ────────────────────────────────────────────────
 
 
@@ -189,7 +202,7 @@ async def test_a_fresh_install_gets_the_row(engine, monkeypatch):
     outcome = outcomes[member.key]
     assert outcome.action == seeder.ACTION_MINTED
     assert outcome.ok
-    rows = _rows(engine)
+    rows = _member_rows(engine, member)
     assert len(rows) == 1
     row = rows[0]
     assert row.source_type == "scheduler"
@@ -217,7 +230,7 @@ async def test_the_boot_pass_does_not_start_the_row_itself(
 
     assert starts == [], "the boot seeder started a row by itself"
     # ...but the row is armed for the central boot filter.
-    row = _rows(engine)[0]
+    row = _member_rows(engine, reg.DISK_WATCHDOG_BACKSTOP)[0]
     assert row.enabled is True
     assert row.autostart is True
     assert row.status == seeder.SEEDED_STATUS
@@ -269,7 +282,7 @@ async def test_the_row_is_never_bound_to_an_instance(engine, monkeypatch):
     with Session(engine) as session:
         mappings = list(session.exec(select(InstanceMapping)))
     assert mappings == []
-    row = _rows(engine)[0]
+    row = _member_rows(engine, reg.DISK_WATCHDOG_BACKSTOP)[0]
     assert "instance_id" not in (row.config or {})
 
 
@@ -289,7 +302,7 @@ async def test_a_second_pass_never_duplicates_the_row(engine, monkeypatch):
     assert first[member.key].action == seeder.ACTION_MINTED
     assert second[member.key].action == seeder.ACTION_ADOPTED
     assert first[member.key].source_id == second[member.key].source_id
-    assert len(_rows(engine)) == 1
+    assert len(_member_rows(engine, member)) == 1
 
 
 @pytest.mark.asyncio
@@ -323,10 +336,10 @@ async def test_a_drifted_row_converges_in_place(engine, monkeypatch):
     assert outcome.action == seeder.ACTION_CONVERGED
     assert outcome.source_id == "seed-drifted-1"
     assert outcome.drift, "the drift was not NAMED"
-    rows = _rows(engine)
+    member = reg.DISK_WATCHDOG_BACKSTOP
+    rows = _member_rows(engine, member)
     assert len(rows) == 1, "the convergence minted a SECOND row"
     row = rows[0]
-    member = reg.DISK_WATCHDOG_BACKSTOP
     assert row.config["agent"] == member.payload["agent"]
     assert row.config["schedule"] == member.payload["schedule"]
     assert row.config["condition"] == dict(member.condition)
@@ -358,10 +371,11 @@ async def test_the_row_keeps_its_name_when_it_converges(engine, monkeypatch):
     outcome = outcomes[reg.DISK_WATCHDOG_BACKSTOP.key]
 
     assert outcome.action == seeder.ACTION_CONVERGED
-    row = _rows(engine)[0]
+    member_rows = _member_rows(engine, reg.DISK_WATCHDOG_BACKSTOP)
+    row = member_rows[0]
     assert row.name == "renamed-by-an-operator"
     assert row.config["agent"] == reg.DISK_WATCHDOG_BACKSTOP.payload["agent"]
-    assert len(_rows(engine)) == 1
+    assert len(member_rows) == 1
 
 
 # ── C2: the refusal postures ─────────────────────────────────────────────
@@ -413,7 +427,8 @@ async def test_a_label_squatter_is_never_adopted(engine, monkeypatch):
     assert outcome.action == seeder.ACTION_MINTED
     assert outcome.label == reg.DISK_WATCHDOG_BACKSTOP.label + "-system"
     rows = _rows(engine)
-    assert len(rows) == 2
+    # The squatter + ONE row per registered member.
+    assert len(rows) == len(reg.SYSTEM_SCHEDULES) + 1
     squatter = [r for r in rows if r.config.get("foreign")][0]
     assert squatter.name == reg.DISK_WATCHDOG_BACKSTOP.label
     assert squatter.system_owned is False
@@ -467,7 +482,9 @@ async def test_a_cancelled_row_does_not_hold_the_slot(engine, monkeypatch):
     assert outcome.action == seeder.ACTION_MINTED
     assert outcome.source_id != source_id
     live = [
-        r for r in _rows(engine) if r.status not in (None, "cancelled")
+        r
+        for r in _member_rows(engine, reg.DISK_WATCHDOG_BACKSTOP)
+        if r.status not in (None, "cancelled")
     ]
     assert len(live) == 1
 

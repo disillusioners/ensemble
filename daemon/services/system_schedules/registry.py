@@ -41,6 +41,15 @@ THE REGISTRY SHAPE (one frozen dataclass per member)
   ``daemon/constants.py``; the registry never restates a default).
 * ``enabled_default`` / ``autostart_default`` — the boot filter's
   predicates (both True: an ensured system row MUST fire).
+* ``enabled_resolver`` — an OPTIONAL ``() -> bool`` that says whether
+  the member's row must be ENABLED RIGHT NOW. ``None`` (the default)
+  means "the row's own ``enabled_default`` decides" — every member that
+  ships WITHOUT a resolver behaves exactly as before. A member WITH a
+  resolver is one whose enablement is owned by a RUNTIME FLAG: the boot
+  seeder reads the resolver instead of re-asserting the static
+  ``enabled_default`` (fail-closed: a raising resolver is reported once
+  per boot and the row counts as DISABLED), so a row the operator
+  turned OFF is never re-enabled by the next boot.
 
 HOW MEMBER #2 IS ADDED (the documented procedure)
 ==================================================
@@ -52,6 +61,11 @@ HOW MEMBER #2 IS ADDED (the documented procedure)
    member is minted (or converged) on the next boot with ZERO
    configuration; the central core starts it through the ordinary boot
    filter (``enabled`` + ``autostart`` + a non-stopped ``status``).
+4. OPTIONAL — a member whose enablement is owned by a RUNTIME FLAG
+   supplies ``enabled_resolver`` (``() -> bool``, SYNC, fail-closed):
+   the boot seeder then reads the resolver instead of re-asserting the
+   static ``enabled_default``, so a disarmed flag keeps the row
+   DISABLED across boots (and an armed flag keeps it ENABLED).
 
 That is the WHOLE procedure — there is no second table to update, no
 per-member wiring in ``daemon/manager.py``, and no per-member code in
@@ -125,6 +139,18 @@ class SystemScheduleDef:
     #: default) means "no run-now authority" → the caller fails closed
     #: with ``SYSTEM_SCHEDULE_RUN_NOW_UNAVAILABLE``.
     owner_service_resolver: Callable[[], Any] | None = None
+    #: The ENABLEMENT resolver (the OPTIONAL runtime-flag seam).
+    #: ``() -> bool`` — ``True`` means the row must be ENABLED, ``False``
+    #: means it must be DISABLED. ``None`` (the default) means the row's
+    #: own :attr:`enabled_default` decides — the UNCHANGED path for
+    #: every member that ships without a resolver (member #1 carries
+    #: none and stays byte-identical). A member WITH a resolver is one
+    #: whose enablement is owned by a RUNTIME FLAG: the boot seeder
+    #: reads it (SYNC, fail-closed — a raising resolver is reported ONCE
+    #: per boot and the row counts as DISABLED) instead of re-asserting
+    #: ``enabled_default``, so a row the operator turned OFF is never
+    #: re-enabled by the next boot.
+    enabled_resolver: Callable[[], bool] | None = None
 
     def resolve_owner_service(self) -> Any:
         """Call the resolver (``None`` when absent or when it returns
@@ -284,6 +310,81 @@ def _disk_watchdog_service() -> Any:
     return get_disk_watchdog()
 
 
+def _empress_love_enabled_cached() -> bool:
+    """The Empress_Love flag — SYNC, CACHE-ONLY (the seeder's seam).
+
+    The seeder's drift check is SYNC, so the ASYNC resolve
+    (``empress_love.is_empress_love_enabled()``) CANNOT be used here: a
+    coroutine's ``.enabled`` would raise ``AttributeError`` inside the
+    fail-soft boot block and the row would silently never converge.
+    This reads the L5 cache (``cached_flag_state()``) instead — the boot
+    re-verify (``daemon/api.py``, before the manager exists) warms that
+    cache, so the seed reads a WARM value.
+
+    FAIL-CLOSED: a cold cache, an unreadable state or a raising import
+    is DISABLED — never an exception out of the boot path.
+    """
+    try:
+        from daemon.services import empress_love
+
+        return bool(empress_love.cached_flag_state().enabled)
+    except Exception:  # noqa: BLE001 — fail-closed: the row stays disabled
+        return False
+
+
+def _empress_love_sweep_member() -> SystemScheduleDef:
+    """MEMBER #2 — the Empress_Love hourly futurer sweep.
+
+    The row fires the Ari ONCE an hour while the ensemble is NOT busy
+    (``ensemble_workers_busy`` < 3 — the EXISTING F11 family gauge, NO
+    new gauge; the owner is
+    ``daemon/services/metrics_query/wiring/w2.py``) and while the
+    Empress_Love flag is ARMED (``enabled_resolver`` — the seeder reads
+    the flag's CACHE, so a disarmed flag keeps the row DISABLED across
+    boots instead of being re-enabled by the drift repair).
+
+    The fired Ari makes ONE tool call (``futurer_sweep_tick``); the
+    daemon does the rest.
+    """
+    return SystemScheduleDef(
+        key="empress_love_sweep_v1",
+        label="empress-love-futurer-sweep",
+        owner="daemon.services.futurer_sweep",
+        trigger_kind=TRIGGER_KIND_METRIC,
+        condition={
+            "type": "metric",
+            "metric": "ensemble_workers_busy",
+            "op": "lt",
+            "threshold": 3,
+            "on_no_data": "closed",
+        },
+        payload={
+            "agent": "ari",
+            "message": (
+                "Empress_Love hourly sweep — call futurer_sweep_tick "
+                "exactly once; if it reports UNARMED or DEFERRED stop; "
+                "otherwise read the returned status and stop."
+            ),
+            "timezone": "UTC",
+            "recurrence": "cron",
+            "local_time": "",
+            "instance_mode": "new_instance",
+            "schedule": "0 * * * *",
+        },
+        settings_key_prefix="",
+        threshold_keys=(),
+        description=(
+            "Hourly while ensemble_workers_busy < 3 — the Empress_Love "
+            "flag gates the row through the member's enabled_resolver "
+            "(the seeder reads the flag's cache, so a disarmed flag "
+            "keeps the row disabled). The fired Ari makes ONE tool call "
+            "(futurer_sweep_tick); the daemon does the rest."
+        ),
+        enabled_resolver=_empress_love_enabled_cached,
+        owner_service_resolver=None,
+    )
+
+
 
 #: THE REGISTRY — every system schedule member, in registration order.
 #: MEMBER #1 is the disk cleanup backstop (the disk-watchdog commission's
@@ -291,10 +392,15 @@ def _disk_watchdog_service() -> Any:
 #: module docstring's "HOW MEMBER #2 IS ADDED").
 SYSTEM_SCHEDULES: tuple[SystemScheduleDef, ...] = (
     _disk_watchdog_backstop_member(),
+    _empress_love_sweep_member(),
 )
 
 #: MEMBER #1 (named for the callers that want it by name).
 DISK_WATCHDOG_BACKSTOP: SystemScheduleDef = SYSTEM_SCHEDULES[0]
+
+#: MEMBER #2 (named for the callers that want it by name) — the
+#: Empress_Love hourly futurer sweep.
+EMPRESS_LOVE_SWEEP: SystemScheduleDef = SYSTEM_SCHEDULES[1]
 
 
 def get_definition(key: str) -> SystemScheduleDef | None:
@@ -326,6 +432,7 @@ def default_threshold_table() -> list[dict[str, Any]]:
 
 __all__ = [
     "DISK_WATCHDOG_BACKSTOP",
+    "EMPRESS_LOVE_SWEEP",
     "SYSTEM_SCHEDULES",
     "SystemScheduleDef",
     "TRIGGER_KIND_METRIC",

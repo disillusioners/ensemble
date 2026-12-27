@@ -3484,6 +3484,22 @@ class InstanceManager:
         # Initialize MCP warm-up pool (non-blocking background warmup)
         self._init_warmup_pool()
 
+        # ── Empress_Love — the write-path callback ───────────────────────
+        # The flag flips WITHOUT a daemon restart (the settings write path
+        # invalidates the L5 cache), so the Empress system-schedule row's
+        # enablement must follow the flip. The subscription happens HERE,
+        # at CONSTRUCTION time: the callback list is process-global, and a
+        # re-``initialize()`` must never subscribe twice.
+        #
+        # The import is LAZY (import-safety: the registry/flag modules stay
+        # importable on their own).
+        from daemon.services import empress_love as _empress_love_module
+
+        self._empress_love_reconcile_tasks: set[asyncio.Task] = set()
+        _empress_love_module.register_state_callback(
+            self._on_empress_love_state_change
+        )
+
     def _has_non_terminal_injection_for(self, report_message_id: str) -> bool:
         """Return ``True`` if a non-terminal ``report_injections`` row exists for ``report_message_id``.
 
@@ -4903,6 +4919,189 @@ class InstanceManager:
         """
         self._write_guard.resume_writes()
 
+    async def _ensure_empress_love_adapter_started(
+        self, source_id: str | None, row: Any
+    ) -> None:
+        """Ensure the Empress_Love row's adapter is STARTED (the ON path).
+
+        ``start_all()`` runs ONCE at boot, so a post-boot arm must start
+        the adapter itself. The registry already holding the adapter ⇒
+        ``start_adapter`` (idempotent on ``_running``); nothing
+        registered ⇒ the rebuild+register seam — and NEVER a blind
+        ``register()`` of an adapter that is already registered (the
+        registry raises ``ValueError`` on a duplicate ``source_id``).
+        """
+        if not source_id:
+            return
+        registry = getattr(self, "source_registry", None)
+        if registry is None:
+            logger.warning(
+                "[empress-love-schedule] the source registry is absent — the "
+                "adapter is left to the boot filter"
+            )
+            return
+        try:
+            adapter = registry.get(source_id)
+        except Exception:  # noqa: BLE001 — a broken registry degrades
+            adapter = None
+        if adapter is not None:
+            try:
+                await registry.start_adapter(source_id)
+            except Exception as exc:  # noqa: BLE001 — reported, never fatal
+                logger.warning(
+                    "[empress-love-schedule] start_adapter FAILED for %s (%s)",
+                    source_id,
+                    type(exc).__name__,
+                )
+            return
+        try:
+            module = self.scheduling_service
+            await module._rebuild_register_start(source_id, row)
+        except Exception as exc:  # noqa: BLE001 — reported, never fatal
+            logger.warning(
+                "[empress-love-schedule] rebuild+start FAILED for %s (%s) — "
+                "the row persists and starts on the next boot",
+                source_id,
+                type(exc).__name__,
+            )
+
+    async def _ensure_empress_love_adapter_stopped(self, source_id: str | None) -> None:
+        """Ensure the Empress_Love row's adapter is STOPPED (the OFF path).
+
+        The stop seam evicts the registry entry FIRST and then drains
+        the captured adapter — a no-op when the adapter was never
+        registered.
+        """
+        if not source_id:
+            return
+        try:
+            module = self.scheduling_service
+            await module._evict_and_stop_adapter(source_id)
+        except Exception as exc:  # noqa: BLE001 — reported, never fatal
+            logger.warning(
+                "[empress-love-schedule] stop FAILED for %s (%s)",
+                source_id,
+                type(exc).__name__,
+            )
+
+    async def _reconcile_empress_love_schedule(self) -> None:
+        """CONCILE the Empress_Love system schedule row with the FLAG.
+
+        The row's enablement is owned by the operator's flag
+        (``Empress_Love``), NOT by the static ``enabled_default``: while
+        the flag is OFF (or unreadable) the row is DISABLED — the boot
+        filter never starts it. While the flag is ON the row is ENABLED
+        AND its adapter is STARTED (``start_all()`` runs only at boot,
+        so a post-boot arm must start the adapter itself).
+
+        NEVER raises: a boot pass must not wedge the daemon (the caller
+        wraps this call in its own fail-soft try/except as well).
+        """
+        try:
+            from daemon.services import empress_love
+            from daemon.services.system_schedules import registry as _sysreg
+            from daemon.services.system_schedules import seeder as _sysseeder
+
+            definition = _sysreg.EMPRESS_LOVE_SWEEP
+            state = await empress_love.is_empress_love_enabled()
+            want = bool(state.enabled)
+
+            repo = getattr(self, "_source_repository", None)
+            if repo is None:
+                logger.warning(
+                    "[empress-love-schedule] reconcile skipped: no source "
+                    "repository (the row is left untouched)"
+                )
+                return
+
+            row = await asyncio.to_thread(
+                _sysseeder.find_system_row, repo, definition.key
+            )
+            if row is _sysseeder.SCAN_UNREADABLE or row is None:
+                logger.warning(
+                    "[empress-love-schedule] reconcile skipped: no readable "
+                    "row for %s (the row is left untouched)",
+                    definition.key,
+                )
+                return
+
+            source_id = getattr(row, "source_id", None)
+            current = bool(getattr(row, "enabled", None))
+            action = "unchanged"
+            if current != want:
+                updater = getattr(repo, "update_source_config", None)
+                if not callable(updater):
+                    logger.warning(
+                        "[empress-love-schedule] reconcile skipped: the source "
+                        "repository has no update path (the row keeps "
+                        "enabled=%s)",
+                        current,
+                    )
+                    return
+                try:
+                    # ONLY the changed field is written (the repository
+                    # leaves every ``None`` field untouched).
+                    await asyncio.to_thread(
+                        updater,
+                        source_id=source_id,
+                        enabled=want,
+                    )
+                except Exception as exc:  # noqa: BLE001 — reported, not fatal
+                    logger.warning(
+                        "[empress-love-schedule] reconcile WRITE FAILED for "
+                        "%s (%s) — the row keeps enabled=%s",
+                        source_id,
+                        type(exc).__name__,
+                        current,
+                    )
+                    return
+                action = "enabled" if want else "disabled"
+
+            logger.info(
+                "[empress-love-schedule] reconcile source=%s enabled=%s "
+                "source_id=%s action=%s",
+                state.source,
+                want,
+                source_id,
+                action,
+            )
+
+            if want:
+                await self._ensure_empress_love_adapter_started(source_id, row)
+            else:
+                await self._ensure_empress_love_adapter_stopped(source_id)
+        except Exception as exc:  # noqa: BLE001 — never raises out of here
+            logger.warning(
+                "[empress-love-schedule] reconcile FAILED (%s) — the boot "
+                "continues",
+                type(exc).__name__,
+            )
+
+    def _on_empress_love_state_change(self, state: Any) -> None:
+        """The flag's write-path callback — reconcile the row.
+
+        The flag flips WITHOUT a daemon restart (the settings write path
+        invalidates the L5 cache), so the row's enablement must follow
+        the flip. The subscriber is notified INSIDE the flag's resolve
+        (the reader's thread), so the reconcile is SCHEDULED on the
+        running loop — never awaited inline (a subscriber must not block
+        the reader).
+
+        Outside a running loop there is nothing to schedule onto: the
+        reconcile is SKIPPED (and said so) — it never raises.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            logger.warning(
+                "[empress-love-schedule] state callback outside a running "
+                "loop — reconcile skipped"
+            )
+            return
+        task = loop.create_task(self._reconcile_empress_love_schedule())
+        self._empress_love_reconcile_tasks.add(task)
+        task.add_done_callback(self._empress_love_reconcile_tasks.discard)
+
     async def initialize(self) -> None:
         """Initialize the checkpointer adapter.
 
@@ -5036,6 +5235,28 @@ class InstanceManager:
                 "rows are retried on the next boot): %s: %s",
                 type(_system_schedule_exc).__name__,
                 _system_schedule_exc,
+            )
+
+        # ── Empress_Love — the system-schedule RECONCILE ─────────────────
+        # The Empress row's enablement is owned by the operator's FLAG
+        # (``Empress_Love``), not by the static ``enabled_default``: while
+        # the flag is OFF (or unreadable) the row must be DISABLED — and
+        # this pass runs BEFORE the central boot filter
+        # (``source_registry.start_all()``, in ``start_sources()``), so the
+        # disabled row is never started. While the flag is ON the row is
+        # ENABLED and its adapter is STARTED (the boot filter only runs
+        # once, at boot).
+        #
+        # FAIL-SOFT (boot continues): the reconcile never raises; a failure
+        # is LOGGED (loudly) and the row is retried on the next boot.
+        try:
+            await self._reconcile_empress_love_schedule()
+        except Exception as _empress_love_schedule_exc:  # noqa: BLE001 — fail-soft
+            logger.error(
+                "[empress-love-schedule] boot reconcile FAILED (boot "
+                "continues): %s: %s",
+                type(_empress_love_schedule_exc).__name__,
+                _empress_love_schedule_exc,
             )
 
         # Mid-flight QA channel (§5.4 durability, 2026-09-21): the

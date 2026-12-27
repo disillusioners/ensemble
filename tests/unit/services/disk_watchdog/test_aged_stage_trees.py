@@ -255,7 +255,11 @@ async def test_reseed_converges_old_condition_in_place(monkeypatch):
         "condition" in d for d in outcome.drift
     ) or outcome.drift, "drift not named"
 
-    rows = repo.list_source_configs()
+    rows = [
+        r
+        for r in repo.list_source_configs()
+        if (r.config or {}).get("system_key") == member.key
+    ]
     assert len(rows) == 1, "a second row was minted"
     row = rows[0]
     assert row.source_id == "seed-reseed-1"

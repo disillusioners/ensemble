@@ -88,9 +88,15 @@ def test_every_member_is_well_formed_and_unique():
         assert member.condition.get("type") == member.trigger_kind
         assert member.condition.get("metric")
         assert member.condition.get("op")
-        assert member.threshold_keys
-        for key in member.threshold_keys:
-            assert key.startswith(member.settings_key_prefix)
+        # A member with a managed-settings NAMESPACE declares its
+        # threshold keys; a member with NO namespace (an empty prefix)
+        # declares none — the threshold table is per-namespace.
+        if member.settings_key_prefix:
+            assert member.threshold_keys
+            for key in member.threshold_keys:
+                assert key.startswith(member.settings_key_prefix)
+        else:
+            assert not member.threshold_keys
         assert member.enabled_default is True
         assert member.autostart_default is True
 

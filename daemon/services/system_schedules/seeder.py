@@ -82,6 +82,13 @@ CONTEXT_ADOPT = "adopt"
 #: row mints under a distinct, deterministic name).
 SQUATTER_LABEL_SUFFIX = "-system"
 
+#: The members whose ``enabled_resolver`` has ALREADY been reported as
+#: raising (the ONCE-per-boot warn latch, keyed by the member's system
+#: key). A broken resolver must not flood the boot log — it is reported
+#: once per member per daemon process (a restart is a new process, so
+#: "per boot" and "per process" are the same window here).
+_RESOLVER_WARNED: set[str] = set()
+
 
 @dataclass(frozen=True)
 class SeedOutcome:
@@ -238,12 +245,46 @@ async def _start_row(source_id: str | None, row: Any) -> tuple[bool, str | None]
         return False, f"{type(exc).__name__}: {exc}"
 
 
+def _expected_enabled(defn: SystemScheduleDef) -> bool:
+    """The row's EXPECTED ``enabled`` value (the resolver seam).
+
+    A member WITHOUT an ``enabled_resolver`` keeps the UNCHANGED path:
+    the static ``enabled_default`` decides (byte-identical behaviour for
+    every member that ships without a resolver). A member WITH a
+    resolver is one whose enablement is owned by a RUNTIME FLAG — the
+    resolver's verdict wins, so a row the flag keeps OFF is NOT
+    re-enabled by the drift repair (the Y5 drift fight).
+
+    FAIL-CLOSED: a raising resolver is reported ONCE per boot (per
+    member) and the row counts as DISABLED.
+    """
+    resolver = getattr(defn, "enabled_resolver", None)
+    if resolver is None:
+        return bool(defn.enabled_default)
+    try:
+        return bool(resolver())
+    except Exception as exc:  # noqa: BLE001 — fail-closed: DISABLED
+        if defn.key not in _RESOLVER_WARNED:
+            _RESOLVER_WARNED.add(defn.key)
+            logger.warning(
+                "[system-schedules] member %s enabled_resolver RAISED (%s) — "
+                "the row is treated as DISABLED (fail-closed)",
+                defn.key,
+                type(exc).__name__,
+            )
+        return False
+
+
 def _expected_drift(defn: SystemScheduleDef, row: Any) -> list[str]:
     """The drifted keys of an existing row (the drift contract).
 
     The contract is the registry's ``expected_config()`` plus the boot
     filter's two predicates (``enabled`` / ``autostart``). The LABEL is
     NOT part of the contract (the identity is the system key).
+
+    ``enabled`` is compared against :func:`_expected_enabled` — the
+    member's resolver when it has one, its static ``enabled_default``
+    otherwise.
     """
     config = dict(getattr(row, "config", None) or {})
     drift = [
@@ -251,7 +292,7 @@ def _expected_drift(defn: SystemScheduleDef, row: Any) -> list[str]:
         for key, want in defn.expected_config().items()
         if config.get(key) != want
     ]
-    if getattr(row, "enabled", None) is not True:
+    if getattr(row, "enabled", None) is not _expected_enabled(defn):
         drift.append("enabled")
     if getattr(row, "autostart", None) is not True:
         drift.append("autostart")
@@ -355,7 +396,7 @@ async def _converge_existing(
                     # shadow or fork the system row).
                     name=getattr(row, "name", defn.label),
                     config={**config, **defn.expected_config()},
-                    enabled=defn.enabled_default,
+                    enabled=_expected_enabled(defn),
                     autostart=defn.autostart_default,
                 )
                 if repaired is not None:
