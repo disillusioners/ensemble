@@ -61,10 +61,14 @@ the authority statement is stated here too, in the same substance:
 - **THE CLOSER (creator-gone)** — **S2-O3 CREATOR-GONE CLOSE**, in the sibling runbook:
   when the creator instance is confirmed TERMINAL the close authority passes to the
   housekeeping / retire lane, under four legs — REGISTRY ATTRIBUTION (the tree is a
-  registered worktree and the claim row names its EXACT path), CREATOR INSTANCE TERMINAL
-  (a read-only `instances` read), S1 DONE-PURPOSE and S4 UNOCCUPIED.  S2-O3 replaces the
-  OWNERSHIP leg only; every other leg of the gate is unchanged, and a tree with NO claim
-  row can never be closed by it.
+  registered worktree, named by its EXACT registered path, never by name), CREATOR
+  INSTANCE TERMINAL (a read-only `instances` read), S1 DONE-PURPOSE and S4 UNOCCUPIED.
+  **THE CREATOR IDENTITY COMES FROM WHICHEVER OWNER-BEARING CENSUS ROW NAMES THAT
+  PATH** — the tree's `wt.claim.<slug>` row OR the `wt.active.<branch>.<task-id>` row
+  for the tree's registered branch; both carry `owner_instance`, and the census reads
+  both families.  S2-O3 replaces the OWNERSHIP leg only; every other leg of the gate is
+  unchanged, and a tree with NO owner-bearing row at all stays `reason=no-claim-row`
+  (refused — the cure is the creation-time claim row).
 - **THE NON-CLOSER** — the `worktree-reclaim` skill: it holds its own authority and its
   own guard set, and it never runs the stage-tree gate.
 
@@ -110,13 +114,21 @@ THE STAGED ROLE — how it is established:
 
 - **Explicit flag**: a caller which KNOWS the staged tag MUST pass
   `--staged <tag>`.  The authority the ceremony lane writes is the KV claim
-  row (`wt.claim.*` with `state: staged` and `stage_tag`) — the executor
+  row (`wt.claim.*` with the `stage_tag` field) — the executor
   never guesses the tag from it; the caller reads that row and passes the
   tag it names.  Since 2026-12-27 that row is written AT CREATION by the
   creating lane, from the payload the house helper
   `scripts/maintenance/create_stage_tree.sh` prints (the WRITTEN fields
   `release_version` / `stage_tag` / `head_sha` / `owner_instance` beside
-  `path` / `slug` / `branch` / `state` / `role`).
+  `path` / `slug` / `branch` / `state` / `role`).  **AMENDED 2026-12-27 — THE ROW'S
+  `state` IS `active`, NOT `staged`:** the staged-ness of the release is carried by
+  the `stage_tag` FIELD, and the row's `state` is the house LIVE-claim vocabulary
+  (`live = {active, claimed, running, open}`; `dead = {closed, released, done, retired,
+  merged}`).  A state in NEITHER vocabulary — `staged` — classifies the row UNKNOWN on
+  the owner-unresolved fallback path and the tree is refused as OWNERSHIP_UNKNOWN, which
+  is the defect the creation-time row exists to fix.  (The executor's own header comment
+  still reads `state: staged`; that comment is stale on this point and the executor file
+  is owned by a sibling lane.)
 - **Auto-detect**: `releases/state.json`'s journal is scanned in order; a
   `staged` event (`release <tag> staged at …`) adds its tag, and a
   SUCCESSFUL promote event (`promote <tag> committed …`) removes it again —

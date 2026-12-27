@@ -1,7 +1,7 @@
 """Stage-tree OWNERSHIP BY CONSTRUCTION — the creation helper + the one authority.
 
 This file pins the 2026-12-27 commission (house-reliability-pack, module
-``hrp-stagecreate``):
+``hrp-stagecreate``), round 1 fixes included:
 
 1. **THE HELPER** ``scripts/maintenance/create_stage_tree.sh`` creates a
    release-stage worktree AND prints the exact ``wt.claim.<slug>`` row
@@ -11,20 +11,38 @@ This file pins the 2026-12-27 commission (house-reliability-pack, module
    ``stage_tag``, ``head_sha`` and the owner instance.  A MISSING field is
    RED — the gate reads those two fields by EQUALITY, so a payload that
    drops one of them silently loses the ownership transfer.
-2. **THE HELPER FAILS CLOSED** when the tree cannot be created: a non-zero
+2. **THE PAYLOAD'S ``state`` IS THE HOUSE LIVE-CLAIM VOCABULARY** (``active``).
+   The ownership census reads ``state`` against two CLOSED vocabularies —
+   live = {active, claimed, running, open}, dead = {closed, released, done,
+   retired, merged}.  A state in NEITHER (``staged``) is out of vocabulary:
+   on the owner-unresolved fallback path it yields
+   ``state_nonlive_owner_unresolved:<state>`` -> UNKNOWN -> the tree is
+   classified OWNERSHIP_UNKNOWN and REFUSED — the exact defect the
+   creation-time row exists to fix.
+3. **THE HELPER FAILS CLOSED** when the tree cannot be created: a non-zero
    exit, a named reason, and NO payload on stdout.  A helper that prints a
    claim row for a tree that does not exist is the worst possible failure:
    it would make the Close Gate attribute ownership to a phantom tree.
-3. **THE HELPER NEVER WRITES THE KV ROW ITSELF** — the store is partitioned
+4. **THE HELPER NEVER WRITES THE KV ROW ITSELF** — the store is partitioned
    by the caller's ``context_key``, so only the lane's own tool call lands in
    the lane's partition.  The helper PRINTS the call instead.
-4. **THE DOC PINS** — the sibling runbook carries the ONE AUTHORITY PER
-   TREE statement, the S2-O3 creator-gone leg, the TWO RETIRE SHAPES and the
-   machine-checkable S2-O1 creation receipt; the retire runbook carries the
-   SAME authority statement.
+5. **THE STALE-BASE FENCE** — the default repo (the canonical checkout) is
+   CHRONICALLY BEHIND ``origin/latest``, so a tree created from it stages a
+   STALE base.  The helper REFUSES (``repo-behind-origin-latest``) unless
+   the caller passes the EXPLICIT ``--allow-behind``.  The helper never
+   fetches and never fast-forwards the repo.
+6. **A POST-CREATE REFUSAL NAMES WHAT IT LEFT BEHIND** — the tree EXISTS,
+   carries NO claim row, and must be removed BY HAND (never ``--force``,
+   never ``rm -rf``; the script removes nothing).
+7. **THE DOC PINS** — the sibling runbook carries the ONE AUTHORITY PER
+   TREE statement, the S2-O3 creator-gone leg (creator identity from
+   EITHER owner-bearing census row family), the TWO RETIRE SHAPES, the
+   machine-checkable S2-O1 creation receipt and the field contract; the
+   retire runbook carries the SAME authority statement.
 
 Every fixture is a THROWAWAY git repo under pytest's ``tmp_path`` — the real
-host trees are never touched, and no live-shaped path is ever resolved (no
+host trees are never touched, no tree is ever created under the live install
+or any other live path, and no live-shaped path is ever resolved (no
 ``HOME``-derived install dir is used anywhere in this file).
 """
 
@@ -60,6 +78,11 @@ REQUIRED_FIELDS = (
     "owner_instance",
 )
 
+#: The house LIVE-claim vocabulary (disk_reclaim_eligibility.py:2028).
+LIVE_STATE_VOCABULARY = ("active", "claimed", "running", "open")
+#: The house DEAD-claim vocabulary (disk_reclaim_eligibility.py:2027).
+DEAD_STATE_VOCABULARY = ("closed", "released", "done", "retired", "merged")
+
 OWNER_INSTANCE = "inst-0f1e2d3c4b5a6978"
 
 
@@ -91,6 +114,34 @@ def stage_repo(tmp_path: Path) -> Path:
     _git(repo, "commit", "-m", "base")
     _git(repo, "tag", "v0.33.1")
     return repo
+
+
+@pytest.fixture()
+def behind_repo(tmp_path: Path) -> Path:
+    """A repo whose HEAD is a STRICT ancestor of its ``origin/latest``."""
+    origin = tmp_path / "origin.git"
+    src = tmp_path / "src"
+    subprocess.run(
+        ["git", "init", "--bare", "-b", "latest", str(origin)], check=True, capture_output=True
+    )
+    subprocess.run(["git", "init", "-b", "main", str(src)], check=True, capture_output=True)
+    _git(src, "config", "user.email", "t@example.test")
+    _git(src, "config", "user.name", "fixture")
+    _git(src, "remote", "add", "origin", str(origin))
+    (src / "app.txt").write_text("fixture\n", encoding="utf-8")
+    _git(src, "add", "app.txt")
+    _git(src, "commit", "-m", "base")
+    _git(src, "tag", "v0.33.1")
+    base = _git(src, "rev-parse", "HEAD")
+    # a newer commit, pushed: origin/latest moves AHEAD of the tagged base
+    (src / "app2.txt").write_text("newer\n", encoding="utf-8")
+    _git(src, "add", "app2.txt")
+    _git(src, "commit", "-m", "newer")
+    _git(src, "push", "origin", "HEAD:refs/heads/latest")
+    # the local HEAD goes back to the tagged base -> a STRICT ancestor of
+    # origin/latest (the canonical checkout's shape)
+    _git(src, "checkout", "--detach", base)
+    return src
 
 
 def _run_helper(repo: Path, stage_path: Path, *extra: str) -> subprocess.CompletedProcess:
@@ -146,13 +197,56 @@ def test_helper_payload_carries_every_required_field(stage_repo: Path, tmp_path:
     # The values are the tree's, not placeholders.
     assert payload["path"] == str(stage_path)
     assert payload["role"] == "release-stage"
-    assert payload["state"] == "staged"
     assert payload["release_version"] == "0.33.1"
     assert payload["stage_tag"] == "v0.33.1"
     assert payload["owner_instance"] == OWNER_INSTANCE
     assert payload["branch"] == "none"
     assert re.fullmatch(r"[0-9a-f]{40}", payload["head_sha"]), payload["head_sha"]
     assert payload["head_sha"] == _git(stage_path, "rev-parse", "HEAD")
+
+
+def test_helper_payload_state_is_the_house_live_claim_vocabulary(
+    stage_repo: Path, tmp_path: Path
+) -> None:
+    """`state` MUST be a LIVE-vocabulary value: `staged` is in NEITHER vocabulary."""
+    stage_path = tmp_path / "ensemble-src-wt-stage-v0.33.1"
+    proc = _run_helper(stage_repo, stage_path)
+
+    assert proc.returncode == 0, proc.stderr
+    payload = _payload(proc.stdout)
+    state = payload["state"]
+    assert state in LIVE_STATE_VOCABULARY, (
+        f"the payload state {state!r} is outside the live vocabulary "
+        f"{LIVE_STATE_VOCABULARY}"
+    )
+    assert state not in DEAD_STATE_VOCABULARY
+    # The out-of-vocabulary value that defeats the item's purpose.
+    assert state != "staged", (
+        "'staged' is in NEITHER house vocabulary: on the owner-unresolved "
+        "fallback path it yields state_nonlive_owner_unresolved -> UNKNOWN -> "
+        "the tree is refused as OWNERSHIP_UNKNOWN"
+    )
+
+
+def _strip_comments(script: str) -> str:
+    """Drop the shell comment markers so a wrapped header phrase can be read."""
+    out = []
+    for line in script.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            out.append(stripped.lstrip("#").strip())
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
+def test_helper_header_states_the_state_vocabulary_rule() -> None:
+    """The helper's header says WHY the state is `active`."""
+    script = _flat(_strip_comments(HELPER.read_text(encoding="utf-8")))
+    assert '"active" — THE HOUSE LIVE-CLAIM VOCABULARY' in script
+    assert "live = {active, claimed, running, open}" in script
+    assert "dead = {closed, released, done, retired, merged}" in script
+    assert "state_nonlive_owner_unresolved" in script
 
 
 def test_helper_payload_key_is_the_claim_row_key(stage_repo: Path, tmp_path: Path) -> None:
@@ -200,13 +294,18 @@ def test_helper_prohibits_the_dangerous_git_verbs() -> None:
     body = "\n".join(
         ln for ln in script.splitlines() if not ln.lstrip().startswith("#")
     )
-    assert "--force" not in body
-    assert "rm -rf" not in body
-    assert "git clean" not in body
+    # The ONLY body occurrence of those words is the PROHIBITION hint the
+    # left-behind notice prints — it is stripped before the check.
+    body_wo_hint = body.replace(
+        "(NEVER --force, NEVER rm -rf; this script removes nothing)", ""
+    )
+    assert "--force" not in body_wo_hint
+    assert "rm -rf" not in body_wo_hint
+    assert "git clean" not in body_wo_hint
     # The prohibitions are still WRITTEN DOWN in the header.
     assert "never `--force` on a git verb" in script
     assert "never `rm -rf` a tree" in script
-    assert "never" in script and "`git clean`" in script
+    assert "`git clean`" in script
 
 
 # ---------------------------------------------------------------------------
@@ -315,6 +414,7 @@ def test_helper_refuses_a_path_inside_the_live_install(
     assert proc.returncode != 0
     assert not _has_payload(proc.stdout), proc.stdout
     assert "reason=stage-path-inside-live-install" in proc.stderr
+    assert not Path("/home/nea/agents-ensemble/data/never-written").exists()
 
 
 def test_helper_refuses_a_non_release_shaped_version(
@@ -347,7 +447,125 @@ def test_helper_refuses_a_non_release_shaped_version(
 
 
 # ---------------------------------------------------------------------------
-# 3 — the doc pins: ONE authority per tree
+# 3 — the stale-base fence (the canonical checkout is BEHIND origin/latest)
+# ---------------------------------------------------------------------------
+
+
+def test_helper_refuses_a_repo_behind_origin_latest(
+    behind_repo: Path, tmp_path: Path
+) -> None:
+    """A base behind origin/latest stages a STALE artifact — refuse by default."""
+    stage_path = tmp_path / "ensemble-src-wt-stage-v0.33.1"
+    proc = _run_helper(behind_repo, stage_path)
+
+    assert proc.returncode != 0, "a stale base must NOT be staged silently"
+    assert not _has_payload(proc.stdout), proc.stdout
+    assert "reason=repo-behind-origin-latest" in proc.stderr
+    assert not stage_path.exists()
+
+
+def test_helper_allows_a_behind_repo_with_the_explicit_flag(
+    behind_repo: Path, tmp_path: Path
+) -> None:
+    """The escape is EXPLICIT: --allow-behind, and the receipt says so."""
+    stage_path = tmp_path / "ensemble-src-wt-stage-v0.33.1"
+    proc = _run_helper(behind_repo, stage_path, "--allow-behind")
+
+    assert proc.returncode == 0, proc.stderr
+    assert _has_payload(proc.stdout), proc.stdout
+    receipt = next(
+        ln for ln in proc.stdout.splitlines() if ln.startswith("wt-stage-create:")
+    )
+    assert "allow-behind=yes" in receipt
+    assert stage_path.exists()
+
+
+def test_helper_does_not_refuse_a_repo_at_origin_latest(
+    behind_repo: Path, tmp_path: Path
+) -> None:
+    """No false red: a repo AT origin/latest is not behind it."""
+    _git(behind_repo, "checkout", "--detach", "origin/latest")
+    stage_path = tmp_path / "ensemble-src-wt-stage-v0.33.1"
+    proc = _run_helper(behind_repo, stage_path)
+
+    assert proc.returncode == 0, proc.stderr
+    assert "repo-behind-origin-latest" not in proc.stderr
+    receipt = next(
+        ln for ln in proc.stdout.splitlines() if ln.startswith("wt-stage-create:")
+    )
+    assert "allow-behind=no" in receipt
+
+
+def test_helper_never_syncs_the_source_repo() -> None:
+    """The fence REFUSES; it never fetches or fast-forwards the repo."""
+    script = HELPER.read_text(encoding="utf-8")
+    body = "\n".join(
+        ln for ln in script.splitlines() if not ln.lstrip().startswith("#")
+    )
+    assert "fetch" not in body
+    assert "pull" not in body
+    assert "merge --ff" not in body
+    assert "reset --hard" not in body
+    assert "never fetch or" in script
+    assert "NEVER FETCHES AND NEVER FAST-FORWARDS" in script
+
+
+# ---------------------------------------------------------------------------
+# 4 — a post-create refusal names what it left behind
+# ---------------------------------------------------------------------------
+
+
+def test_helper_post_create_refusal_names_what_it_left_behind(
+    stage_repo: Path, tmp_path: Path
+) -> None:
+    """A refusal AFTER the creation says: the tree EXISTS, NO claim row, BY HAND.
+
+    The stage path carries a `..` segment: git REGISTERS the RESOLVED path, so
+    the registry check fails deterministically AFTER the tree was created.
+    """
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    stage_path = sub / ".." / "wt-stage-v0.33.1"
+    proc = _run_helper(stage_repo, stage_path)
+
+    assert proc.returncode != 0
+    assert not _has_payload(proc.stdout), proc.stdout
+    assert "reason=tree-not-registered" in proc.stderr
+    # The left-behind notice is PART of the refusal.
+    assert "wt-stage-create-left-behind:" in proc.stderr
+    assert "state=TREE-EXISTS" in proc.stderr
+    assert "claim-row=NONE" in proc.stderr
+    assert "removal=BY-HAND" in proc.stderr
+    assert "NEVER --force" in proc.stderr
+    assert "NEVER rm -rf" in proc.stderr
+    assert str(stage_path) in proc.stderr
+    # The tree really is left behind — the script removed NOTHING.
+    assert (tmp_path / "wt-stage-v0.33.1").exists()
+
+
+def test_every_post_create_refusal_emits_the_left_behind_notice() -> None:
+    """No post-create refusal may forget the left-behind notice."""
+    script = HELPER.read_text(encoding="utf-8")
+    for reason in (
+        "worktree-add-failed",
+        "head-unreadable",
+        "head-mismatch",
+        "tree-not-registered",
+    ):
+        assert f'refuse_after_create "{reason}"' in script, (
+            f"the post-create refusal {reason!r} must go through refuse_after_create"
+        )
+    # Exactly ONE emitter of the notice — the post-create refusal helper.
+    body = "\n".join(
+        ln for ln in script.splitlines() if not ln.lstrip().startswith("#")
+    )
+    assert body.count("wt-stage-create-left-behind:") == 1
+    assert "removal=BY-HAND" in script
+    assert "claim-row=NONE" in script
+
+
+# ---------------------------------------------------------------------------
+# 5 — the doc pins: ONE authority per tree
 # ---------------------------------------------------------------------------
 
 
@@ -416,8 +634,22 @@ def test_runbook_carries_the_s2_o3_creator_gone_leg(lifecycle: str) -> None:
     assert "S4 UNOCCUPIED" in flat
     # It replaces the OWNERSHIP leg only.
     assert "S2-O3 NEVER RELAXES S1, S3, S4, S5 OR S6" in flat
-    # A tree with no claim row can never be closed by it.
-    assert "A TREE WITH NO CLAIM ROW CAN NEVER BE CLOSED BY S2-O3" in flat
+
+
+def test_runbook_s2_o3_takes_the_creator_from_either_owner_bearing_row(
+    lifecycle: str,
+) -> None:
+    """The creator identity comes from EITHER owner-bearing census row family."""
+    flat = _flat(lifecycle)
+    assert (
+        "THE CREATOR IDENTITY COMES FROM WHICHEVER OWNER-BEARING CENSUS ROW NAMES "
+        "THAT PATH" in flat
+    )
+    assert "wt.active.<branch>.<task-id>" in flat
+    assert "BOTH families carry `owner_instance`" in flat
+    # No owner-bearing row at all -> the refusal stands.
+    assert "A TREE WITH NO OWNER-BEARING ROW AT ALL" in flat
+    assert "reason=no-claim-row" in flat
 
 
 def test_runbook_makes_s2_o1_machine_checkable(lifecycle: str) -> None:
@@ -430,6 +662,20 @@ def test_runbook_makes_s2_o1_machine_checkable(lifecycle: str) -> None:
     assert "journalctl --user" in flat
     # It is a fallback, never the primary leg.
     assert "A FALLBACK — NEVER THE PRIMARY LEG" in flat
+
+
+def test_runbook_field_contract_states_the_live_claim_vocabulary(lifecycle: str) -> None:
+    """The field contract says the row's `state` is `active`, NOT `staged`."""
+    flat = _flat(lifecycle)
+    assert "THE FIELD CONTRACT (2026-07-27)" not in flat  # the date is 2026-12-27
+    assert "THE FIELD CONTRACT (2026-12-27)" in flat
+    assert "`state` IS `active` — THE HOUSE LIVE-CLAIM VOCABULARY, NOT `staged`" in flat
+    assert "live = {`active`, `claimed`, `running`, `open`}" in flat
+    assert "dead = {`closed`, `released`, `done`, `retired`, `merged`}" in flat
+    assert "state_nonlive_owner_unresolved:<state>" in flat
+    assert (
+        "THE STAGED-NESS OF THE RELEASE IS CARRIED BY THE `stage_tag` FIELD" in flat
+    )
 
 
 def test_runbook_states_the_two_retire_shapes(lifecycle: str) -> None:
@@ -459,10 +705,19 @@ def test_retire_runbook_carries_the_same_authority_statement(retire: str) -> Non
     section = _flat(retire[start:end])
     assert "ALIGNED WITH THE SIBLING RUNBOOK" in section
     assert "S2-O3 CREATOR-GONE CLOSE" in section
-    for role in ("THE CREATOR", "THE CLOSER (normal)", "THE CLOSER (creator-gone)", "THE NON-CLOSER"):
+    for role in (
+        "THE CREATOR",
+        "THE CLOSER (normal)",
+        "THE CLOSER (creator-gone)",
+        "THE NON-CLOSER",
+    ):
         assert role in section, f"the aligned section must name {role}"
     assert "scripts/maintenance/create_stage_tree.sh" in section
     assert "BY CONSTRUCTION" in section
+    # The creator identity rule is the SAME rule on both sides.
+    assert "WHICHEVER OWNER-BEARING CENSUS ROW NAMES THAT PATH" in section
+    assert "wt.active.<branch>.<task-id>" in section
+    assert "NO owner-bearing row at all stays `reason=no-claim-row`" in section
 
 
 def test_retire_runbook_states_the_two_retire_shapes(retire: str) -> None:
@@ -482,3 +737,5 @@ def test_retire_runbook_records_the_new_creation_site(retire: str) -> None:
     assert "AMENDED 2026-12-27" in flat
     assert "THERE IS NOW A CREATION SITE" in flat
     assert "scripts/maintenance/create_stage_tree.sh" in flat
+    # The row's state is the LIVE vocabulary, not `staged`.
+    assert "THE ROW'S `state` IS `active`, NOT `staged`" in flat

@@ -222,6 +222,18 @@ interchangeable:**
   `purpose` is free text and may name a version, a tag or both — a substring match on it
   is NEVER ownership. Ownership is established ONLY by `release_version` / `stage_tag`
   EQUALITY against this lane's `<v>` / `<tag>`.
+  **THE FIELD CONTRACT (2026-12-27) — WHAT THE CREATION-TIME ROW MUST CARRY.** The row
+  the house helper prints carries these WRITTEN fields: `path`, `slug`, `branch`,
+  `state`, `role`, `release_version`, `stage_tag`, `head_sha` and `owner_instance`.
+  **`state` IS `active` — THE HOUSE LIVE-CLAIM VOCABULARY, NOT `staged`.** The ownership
+  census reads the row's `state` against TWO closed vocabularies — live = {`active`,
+  `claimed`, `running`, `open`} and dead = {`closed`, `released`, `done`, `retired`,
+  `merged`} (`scripts/maintenance/disk_reclaim_eligibility.py`) — and a state in NEITHER
+  (`staged`) is OUT OF VOCABULARY: on the owner-unresolved fallback path it yields
+  `state_nonlive_owner_unresolved:<state>` → UNKNOWN → the tree is classified
+  `OWNERSHIP_UNKNOWN` and REFUSED, which is the exact defect the creation-time row
+  exists to fix. **THE STAGED-NESS OF THE RELEASE IS CARRIED BY THE `stage_tag` FIELD
+  (which S2-O2 reads by EQUALITY), NEVER BY THE `state` VALUE.**
   **RE-READ THE CLAIM ROW AT CLOSE TIME — A THIRD, DISTINCT REFUSAL.** The row is read
   again immediately before the verbs: a row whose `head_sha` does not match the tree's
   HEAD is REFUSED —
@@ -263,10 +275,15 @@ interchangeable:**
   and emits the SAME receipt vocabulary. **ALL FOUR LEGS must hold** — S2-O3 replaces the
   OWNERSHIP leg ONLY; every other leg of the gate is unchanged:
   1. **REGISTRY ATTRIBUTION** — the tree is a REGISTERED worktree of the repo
-     (`git worktree list --porcelain` names its EXACT path) AND the tree's claim row
-     names that EXACT path. The attribution is by the registry's exact path, NEVER by
-     the tree's name.
-  2. **CREATOR INSTANCE TERMINAL** — the claim row's recorded owner instance
+     (`git worktree list --porcelain` names its EXACT path). The attribution is by that
+     EXACT registered path, NEVER by the tree's name. **THE CREATOR IDENTITY COMES FROM
+     WHICHEVER OWNER-BEARING CENSUS ROW NAMES THAT PATH** — the tree's
+     `wt.claim.<slug>` row OR the `wt.active.<branch>.<task-id>` row for the tree's
+     REGISTERED branch. BOTH families carry `owner_instance`, and the census reads BOTH
+     (`meta_key LIKE 'wt.active.%' OR meta_key LIKE 'wt.claim.%'`), so a creator-gone
+     tree whose claim row is ABSENT but whose dispatch row EXISTS is still closable
+     under this leg.
+  2. **CREATOR INSTANCE TERMINAL** — the owner-bearing row's recorded owner instance
      (`owner_instance`) is confirmed TERMINAL (completed / terminated / error / failed)
      by a READ-ONLY `instances` read. An UNRESOLVED or unreadable owner is NOT
      terminal: the tree stays OWNERSHIP_UNKNOWN and is REFUSED.
@@ -274,9 +291,10 @@ interchangeable:**
      `<v>` is the version whose promote COMPLETED and whose tag the tree carries (§S1).
   4. **S4 UNOCCUPIED** — the tree is unoccupied under the §S4b occupancy census (both
      legs, strictly merged, COMPLETE and holder-free at the moment of removal).
-  **A TREE WITH NO CLAIM ROW CAN NEVER BE CLOSED BY S2-O3** — there is no owner to prove
-  TERMINAL. The cure is the claim row, written AT CREATION by the house helper; a tree
-  with no row is `reason=no-claim-row` and is refused.
+  **A TREE WITH NO OWNER-BEARING ROW AT ALL — NEITHER a `wt.claim.<slug>` row NOR a
+  `wt.active.<branch>.<task-id>` row for its registered branch — STAYS
+  `reason=no-claim-row`** and is refused: there is no creator to prove TERMINAL. The
+  cure is the creation-time claim row the house helper prints.
   **S2-O3 NEVER RELAXES S1, S3, S4, S5 OR S6.** The close receipt names the leg that
   carried it: `ownership-leg=S2-O3(owner=<instance[:8]>,registry=<path>)`.
 

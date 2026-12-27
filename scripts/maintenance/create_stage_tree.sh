@@ -31,8 +31,20 @@
 #   path             the tree absolute path
 #   slug             the claim row slug (the KV key is wt.claim.<slug>)
 #   branch           the tree branch, or the literal "none" when detached
-#   state            "staged" (the house vocabulary for a staged, not-yet-
-#                   promoted release tree)
+#   state            "active" — THE HOUSE LIVE-CLAIM VOCABULARY.  The
+#                   ownership census reads the row's `state` against TWO
+#                   closed vocabularies: live = {active, claimed, running,
+#                   open} and dead = {closed, released, done, retired,
+#                   merged} (scripts/maintenance/disk_reclaim_eligibility.py).
+#                   A state in NEITHER (the old "staged") is OUT OF
+#                   VOCABULARY: on the owner-unresolved fallback path it
+#                   yields `state_nonlive_owner_unresolved:<state>` ->
+#                   UNKNOWN -> the tree is classified OWNERSHIP_UNKNOWN and
+#                   REFUSED — the exact defect this helper exists to fix.
+#                   So the row carries the LIVE vocabulary every live claim
+#                   row carries, and the STAGED-ness of the release is
+#                   carried by the `stage_tag` FIELD (S2-O2 reads it), never
+#                   by the `state` value.
 #   role             "release-stage"
 #   release_version  the version the tree stages (<v>, dot-numeric)
 #   stage_tag        the release tag the tree is detached at (<tag>)
@@ -47,18 +59,47 @@
 #   Any doubt is a REFUSAL with a named reason and rc=78; nothing is
 #   created, no payload is printed.  In particular: an unknown tag, an
 #   existing target path, a non-repo --repo, a path inside the live
-#   install, a non-dot-numeric version, a missing owner instance and a
+#   install, a non-dot-numeric version, a missing owner instance, a repo
+#   whose HEAD is BEHIND origin/latest (see the stale-base fence) and a
 #   head that does not match the tag all refuse.
+#
+# THE STALE-BASE FENCE (2026-12-27)
+#   The default --repo is the CANONICAL CHECKOUT, which the house records as
+#   CHRONICALLY BEHIND origin/latest — a stage tree created from it stages a
+#   STALE base.  When the repo has an `origin/latest` AND the repo's HEAD is a
+#   STRICT ancestor of it, this helper REFUSES with the named reason
+#   `repo-behind-origin-latest`.  The escape is EXPLICIT: the caller passes
+#   `--allow-behind` (the release lane may legitimately stage from a pinned
+#   worktree / a pinned commit) and the receipt then carries
+#   `allow-behind=yes`.  **THE HELPER NEVER FETCHES AND NEVER FAST-FORWARDS
+#   THE REPO** — it reads the LOCAL origin/latest ref and refuses; it never
+#   syncs a checkout in place.
+#
+# WHAT A REFUSAL AFTER A CREATION LEAVES BEHIND (2026-12-27)
+#   A refusal can happen AFTER `git worktree add` succeeded (the tree exists)
+#   and a FAILED `git worktree add` can leave a PARTIAL DIRECTORY.  Every
+#   post-create refusal therefore emits a LEFT-BEHIND line that says so:
+#
+#     wt-stage-create-left-behind: path=<path> state=<TREE-EXISTS|
+#       PARTIAL-DIR-EXISTS> claim-row=NONE removal=BY-HAND hint=git
+#       worktree remove <path> (NEVER --force, NEVER rm -rf; this script
+#       removes nothing)
+#
+#   The tree EXISTS, carries NO claim row, and MUST BE REMOVED BY HAND.  The
+#   helper removes nothing, ever: never `--force`, never `rm -rf`, never
+#   `git clean`.
 #
 # PROHIBITIONS (house rules, all of them)
 #   never `--force` on a git verb; never `rm -rf` a tree; never
 #   `git clean`; never write under the LIVE INSTALL (/home/nea/agents-ensemble);
-#   never write a KV row (the lane own tool call does that).
+#   never write a KV row (the lane own tool call does that); never fetch or
+#   fast-forward the source repo.
 #
 # USAGE
 #   create_stage_tree.sh --version <v> --owner-instance <id>
 #                         [--repo <path>] [--stage-path <path>]
 #                         [--tag <tag>] [--slug <slug>] [--branch <name>]
+#                         [--allow-behind]
 #
 #   --version <v>          REQUIRED.  The release version, dot-numeric
 #                          (0.33.1).  A leading "v" is accepted and stripped.
@@ -73,11 +114,19 @@
 #   --branch <name>        Create the tree ATTACHED to this branch instead of
 #                          detached at the tag.  Default: detached (the class
 #                          predicate in the runbooks is DETACHED at a tag).
+#   --allow-behind         EXPLICIT escape from the stale-base fence: stage
+#                          from a base that is behind origin/latest.  Without
+#                          it the helper REFUSES (`repo-behind-origin-latest`).
 #
 # EXIT CODES
 #   0  the tree was created and the payload was printed
 #   2  usage error (a missing/invalid argument) — nothing was created
-#   78 refused (the tree could not be created) — nothing was created
+#   78 refused (the tree could not be created) — nothing was created, or a
+#      post-create refusal that names what it left behind
+#
+# CHANNELS
+#   stdout carries ONLY the receipt and the payload.  Every refusal line and
+#   every left-behind notice goes to STDERR.
 #
 # pipefail is NOT POSIX — /bin/sh on this host is dash, which REJECTS
 # `set -o pipefail`.  The use is therefore CONDITIONAL.
@@ -98,16 +147,28 @@ STAGE_PATH=""
 SLUG=""
 OWNER_INSTANCE="${ENSEMBLE_OWNER_INSTANCE:-}"
 BRANCH=""
+ALLOW_BEHIND="no"
 
 usage() {
     printf '%s\n' "$PROG: $1" >&2
-    printf 'usage: %s --version <v> --owner-instance <id> [--repo <p>] [--stage-path <p>] [--tag <t>] [--slug <s>] [--branch <b>]\n' "$PROG" >&2
+    printf 'usage: %s --version <v> --owner-instance <id> [--repo <p>] [--stage-path <p>] [--tag <t>] [--slug <s>] [--branch <b>] [--allow-behind]\n' "$PROG" >&2
     exit 2
 }
 
 refuse() {
-    # refuse <reason> <detail...> — the fail-closed exit.
+    # refuse <reason> <detail...> — the fail-closed exit (nothing was created).
     printf 'wt-stage-create-refuse: reason=%s detail=%s\n' "$1" "$2" >&2
+    exit 78
+}
+
+refuse_after_create() {
+    # refuse_after_create <reason> <detail> <left-behind-state>
+    # A refusal AFTER something was created: the left-behind notice is
+    # PART OF THE REFUSAL — the tree exists, carries NO claim row, and must
+    # be removed BY HAND.  This script removes nothing.
+    printf 'wt-stage-create-refuse: reason=%s detail=%s\n' "$1" "$2" >&2
+    printf 'wt-stage-create-left-behind: path=%s state=%s claim-row=NONE removal=BY-HAND hint=git worktree remove %s (NEVER --force, NEVER rm -rf; this script removes nothing)\n' \
+        "$STAGE_PATH" "$3" "$STAGE_PATH" >&2
     exit 78
 }
 
@@ -120,6 +181,7 @@ while [ "$#" -gt 0 ]; do
         --slug)            [ "$#" -ge 2 ] || usage "--slug needs a value"; SLUG="$2"; shift 2 ;;
         --owner-instance)  [ "$#" -ge 2 ] || usage "--owner-instance needs a value"; OWNER_INSTANCE="$2"; shift 2 ;;
         --branch)          [ "$#" -ge 2 ] || usage "--branch needs a value"; BRANCH="$2"; shift 2 ;;
+        --allow-behind)    ALLOW_BEHIND="yes"; shift ;;
         -h|--help)         usage "help requested" ;;
         *)                 usage "unknown argument: $1" ;;
     esac
@@ -170,6 +232,24 @@ esac
 [ -d "$REPO" ] || refuse "repo-missing" "$REPO"
 git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1 || refuse "repo-not-a-git-repo" "$REPO"
 
+# --- THE STALE-BASE FENCE ----------------------------------------------------
+# The canonical checkout is CHRONICALLY BEHIND origin/latest (house record), so
+# a stage tree created from it stages a STALE base.  The fence reads the LOCAL
+# origin/latest ref; it NEVER fetches and NEVER fast-forwards the repo.
+if [ "$ALLOW_BEHIND" = "yes" ]; then
+    :
+else
+    origin_sha="$(git -C "$REPO" rev-parse --verify --quiet refs/remotes/origin/latest 2>/dev/null || true)"
+    if [ -n "$origin_sha" ]; then
+        repo_head="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || true)"
+        if [ -n "$repo_head" ] && [ "$repo_head" != "$origin_sha" ]; then
+            if git -C "$REPO" merge-base --is-ancestor "$repo_head" "$origin_sha" 2>/dev/null; then
+                refuse "repo-behind-origin-latest" "repo=$REPO head=$repo_head origin_latest=$origin_sha (pass --allow-behind to stage from a pinned base; the helper never syncs the repo)"
+            fi
+        fi
+    fi
+fi
+
 if [ -z "$STAGE_PATH" ]; then
     _repo_base="$(basename "$REPO")"
     _repo_parent="$(dirname "$REPO")"
@@ -201,19 +281,25 @@ else
     git -C "$REPO" worktree add --detach "$STAGE_PATH" "$TAG" >&2 || _wt_rc=$?
     DETACHED="true"
 fi
-[ "$_wt_rc" -eq 0 ] || refuse "worktree-add-failed" "path=$STAGE_PATH rc=$_wt_rc"
+if [ "$_wt_rc" -ne 0 ]; then
+    # A FAILED `worktree add` can leave a PARTIAL DIRECTORY behind.
+    if [ -e "$STAGE_PATH" ]; then
+        refuse_after_create "worktree-add-failed" "path=$STAGE_PATH rc=$_wt_rc" "PARTIAL-DIR-EXISTS"
+    fi
+    refuse "worktree-add-failed" "path=$STAGE_PATH rc=$_wt_rc"
+fi
 
 # --- verify what was created -----------------------------------------------
 HEAD_SHA="$(git -C "$STAGE_PATH" rev-parse HEAD 2>/dev/null || true)"
-[ -n "$HEAD_SHA" ] || refuse "head-unreadable" "path=$STAGE_PATH"
+[ -n "$HEAD_SHA" ] || refuse_after_create "head-unreadable" "path=$STAGE_PATH" "TREE-EXISTS"
 if [ "$DETACHED" = "true" ]; then
     if [ "$HEAD_SHA" != "$TAG_SHA" ]; then
-        refuse "head-mismatch" "path=$STAGE_PATH head=$HEAD_SHA tag=$TAG"
+        refuse_after_create "head-mismatch" "path=$STAGE_PATH head=$HEAD_SHA tag=$TAG" "TREE-EXISTS"
     fi
 fi
 if ! git -C "$REPO" worktree list --porcelain 2>/dev/null \
         | grep -F -x "worktree $STAGE_PATH" >/dev/null 2>&1; then
-    refuse "tree-not-registered" "path=$STAGE_PATH"
+    refuse_after_create "tree-not-registered" "path=$STAGE_PATH" "TREE-EXISTS"
 fi
 
 # --- the claim-row payload --------------------------------------------------
@@ -221,11 +307,14 @@ BRANCH_FIELD="$BRANCH"
 [ -n "$BRANCH_FIELD" ] || BRANCH_FIELD="none"
 CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf 'unknown')"
 CLAIM_KEY="wt.claim.$SLUG"
-PAYLOAD="$(printf '{"path":"%s","slug":"%s","branch":"%s","state":"staged","role":"release-stage","release_version":"%s","stage_tag":"%s","head_sha":"%s","owner_instance":"%s","detached":%s,"created_at":"%s","purpose":"release stage tree - ownership evidence is the WRITTEN fields release_version/stage_tag, never this free text"}' \
+# state=active — the house LIVE-claim vocabulary (live = {active, claimed,
+# running, open}).  "staged" is in NEITHER vocabulary and would classify the
+# row UNKNOWN on the owner-unresolved fallback path.
+PAYLOAD="$(printf '{"path":"%s","slug":"%s","branch":"%s","state":"active","role":"release-stage","release_version":"%s","stage_tag":"%s","head_sha":"%s","owner_instance":"%s","detached":%s,"created_at":"%s","purpose":"release stage tree - ownership evidence is the WRITTEN fields release_version/stage_tag, never this free text"}' \
     "$STAGE_PATH" "$SLUG" "$BRANCH_FIELD" "$RELEASE_VERSION" "$TAG" "$HEAD_SHA" "$OWNER_INSTANCE" "$DETACHED" "$CREATED_AT")"
 
-printf 'wt-stage-create: path=%s slug=%s version=%s tag=%s branch=%s head_sha=%s detached=%s rc=0\n' \
-    "$STAGE_PATH" "$SLUG" "$RELEASE_VERSION" "$TAG" "$BRANCH_FIELD" "$HEAD_SHA" "$DETACHED"
+printf 'wt-stage-create: path=%s slug=%s version=%s tag=%s branch=%s head_sha=%s detached=%s allow-behind=%s rc=0\n' \
+    "$STAGE_PATH" "$SLUG" "$RELEASE_VERSION" "$TAG" "$BRANCH_FIELD" "$HEAD_SHA" "$DETACHED" "$ALLOW_BEHIND"
 printf 'wt-claim-key: %s\n' "$CLAIM_KEY"
 printf 'wt-claim-payload-begin\n'
 printf '%s\n' "$PAYLOAD"
