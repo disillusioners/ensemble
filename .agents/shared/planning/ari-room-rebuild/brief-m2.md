@@ -86,9 +86,13 @@ rule and the "no section when the seat is ACTIVE" rule.
 ### 4. The auto-join: reliable + a visible outcome
 `maybe_auto_join_tree_room` (joined_room_context.py:995-1200):
 - **the agent-id resolution ladder**: the gate `agent_id not in ARI_ROOM_JOIN_AGENT_IDS` must resolve the id
-  FIRST — `registry.resolve_to_id(agent_id)` → the raw argument → the instance row's `agent_id` — so a spawn
-  spelled `agents/ari` joins the default channel like any other Ari (the nest-room plan's M-11). Fail-closed on
-  an unresolvable id (no join) — never a wrong join.
+  FIRST — `daemon.registry.get_registry().resolve_to_id(agent_id) or agent_id` (the EXACT pattern at
+  `daemon/manager.py:13198`; `resolve_to_id` maps `agents/ari` / `./agents/ari` / an absolute agent dir → the
+  canonical id, and returns `None` for an unknown spelling) → the instance row's `agent_id` as the last resort
+  (a SEPARATE row read, never a variant of step 1) — so a spawn spelled `agents/ari` joins the default channel
+  like any other Ari (the nest-room plan's M-11). Fail-closed on an unresolvable id (no join) — never a wrong
+  join. NOTE: the resolved id must also be the one handed to the membership write, so the seat's `agent_id`
+  column carries the canonical spelling.
 - **the outcome is stamped in BOTH outcomes**: today only the SKIP is stamped (`ari_room_auto_join` instance
   metadata, `_stamp_skip`). Stamp the JOINED outcome too (status + room id + the final member name), so THE
   INSTANCE ITSELF can read its own outcome (its metadata is readable by it). The metadata key stays
