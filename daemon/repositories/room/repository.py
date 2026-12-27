@@ -96,6 +96,7 @@ from daemon.repositories.event.models import Event, EventKind
 from daemon.repositories.instance.models import Instance
 from daemon.repositories.room import membership as _membership
 from daemon.repositories.room.models import (
+    ARI_ROOM_JOIN_AGENT_IDS,
     ChatRoom,
     ChatRoomMember,
     RoomMemberRole,
@@ -103,7 +104,9 @@ from daemon.repositories.room.models import (
     RoomMessage,
     RoomMessageKind,
     RoomState,
+    SYSTEM_ROOM_KIND_ARI,
     SYSTEM_ROOM_TREE_SCOPE_ID,
+    default_channel_sql_exclusion,
     is_global_system_room,
 )
 from daemon.repositories.infra.types import JSONBType
@@ -124,6 +127,7 @@ __all__ = [
     "RoomJoinMemberCapError",
     "RoomJoinRoomCapError",
     "RoomJoinNotAMemberError",
+    "RoomGrantNotEligibleError",
     "RoomLeaveOwnerError",
     "RoomRepository",
 ]
@@ -140,6 +144,7 @@ RoomJoinCrossTreeError = _membership.RoomJoinCrossTreeError
 RoomJoinMemberCapError = _membership.RoomJoinMemberCapError
 RoomJoinRoomCapError = _membership.RoomJoinRoomCapError
 RoomJoinNotAMemberError = _membership.RoomJoinNotAMemberError
+RoomGrantNotEligibleError = _membership.RoomGrantNotEligibleError
 RoomLeaveOwnerError = _membership.RoomLeaveOwnerError
 ROOM_MAX_ACTIVE_ROOMS_PER_TREE = _membership.ROOM_MAX_ACTIVE_ROOMS_PER_TREE
 
@@ -472,6 +477,12 @@ _UNREAD_EXCLUDING_SELF_SQL = (
 #: carries per row (the full text stays in the room log).
 _PENDING_TEXT_MAX_CHARS = 200
 
+#: The nudge's "WHO" list — the distinct author names of the unread
+#: other-authored rows, in seq order, bounded to 3 (the nudge text is
+#: short by construction: it names the senders, it does not list the
+#: room).
+_NUDGE_UNREAD_AUTHORS_MAX = 3
+
 
 def _liveness_timestamp(raw: Any) -> datetime | None:
     """Parse a ``last_activity_at`` value into an aware UTC datetime.
@@ -705,6 +716,40 @@ def _build_tag_filter(tag: str, dialect: str):
         "EXISTS (SELECT 1 FROM json_each(room_messages.tags) "
         "WHERE json_each.value = :tag AND json_type(room_messages.tags) = 'array')"
     ).bindparams(tag=tag)
+
+
+def _advance_cursor_in_session(
+    session: Session,
+    *,
+    room_id: str,
+    instance_id: str,
+    column: Literal["last_read_seq", "last_delivered_seq"],
+    seq: int,
+) -> bool:
+    """Advance one membership cursor INSIDE the caller's transaction.
+
+    The monotonic guard IS the statement's WHERE clause
+    (``WHERE <column> < :seq``), so the cursor never decreases and the
+    UPDATE only fires when it actually advances. Returns True iff it
+    advanced.
+
+    WHY IT IS IN-SESSION: the append path advances the AUTHOR's own
+    read cursor in the SAME transaction as the INSERT ("you have read
+    what you wrote"), so the cursor advance and the message row commit
+    or roll back together — a rolled-back append must not leave a
+    cursor pointing past a message that does not exist. The public
+    :meth:`RoomRepository._advance_cursor` delegates here so the two
+    paths cannot drift.
+    """
+    if column not in ("last_read_seq", "last_delivered_seq"):
+        raise ValueError(f"unknown cursor column: {column}")
+    stmt = sql_text(
+        f"UPDATE chatroom_members SET {column} = :seq"
+        " WHERE room_id = :room_id AND instance_id = :instance_id"
+        f" AND {column} < :seq"
+    ).bindparams(seq=int(seq), room_id=room_id, instance_id=instance_id)
+    result = session.execute(stmt)
+    return bool(result.rowcount and result.rowcount > 0)
 
 
 class RoomRepository:
@@ -1487,6 +1532,127 @@ class RoomRepository:
         payload["rejoined"] = changed
         return payload
 
+    def grant_room_seat(
+        self,
+        *,
+        room_id: str,
+        instance_id: str,
+        joiner_tree_root: str | None,
+        agent_id: str | None = None,
+        base_name: str | None = None,
+    ) -> dict[str, Any]:
+        """GRANT a seat to an instance that holds NO membership row.
+
+        The GRANT primitive (defect B-i / D-ARR-2) — the public,
+        fail-closed surface over
+        :func:`~daemon.repositories.room.membership.grant_room_seat_in_session`.
+        Distinct from :meth:`rejoin_room` (which RESTORES an existing
+        seat and refuses a no-row caller).
+
+        Three states, ONE transaction:
+
+        * **ACTIVE seat** — a NO-OP: the member payload with
+          ``{"granted": False, "rejoined": False}``; NO write, NO event.
+          An idempotent grant must not re-broadcast a seat the room
+          already knows about.
+        * **LEFT seat** — REACTIVATED in place (name + cursors + role
+          kept, ``joined_at`` refreshed) — the rejoin's semantics, which
+          the grant subsumes: ``{"granted": False, "rejoined": True}``.
+        * **NO row** — INSERTED through the tier-4 naming registry (the
+          same mechanics as a join — one implementation): the durable
+          ``room_join`` Event carries ``"granted": true`` and the
+          payload says ``{"granted": True, "rejoined": False}``. THAT is
+          the audit distinction: an operator can tell a GRANT from a
+          RESTORE.
+
+        The GUARDS (all fail-closed, all typed):
+
+        * the room resolves — absent/purged →
+          :class:`RoomJoinUnknownRoomError`; ``state != active`` →
+          :class:`RoomJoinRoomStateError`;
+        * the INSTANCE row must EXIST and its ``agent_id`` must be an
+          Ari agent id (:data:`~daemon.repositories.room.models.ARI_ROOM_JOIN_AGENT_IDS`)
+          — else :class:`RoomGrantNotEligibleError` (a
+          :class:`RoomJoinError` subclass, so the existing catch sites
+          handle it). **The agent id comes from the ROW, never from the
+          caller's claim** — a claim can never widen a grant; the
+          ``agent_id`` parameter below is accepted for call-site
+          symmetry and is NOT what the guard reads;
+        * the ADMISSION predicate runs before the write
+          (:meth:`validate_room_join` — the tree scope, the room state
+          and the caps, with the default channel's member-cap
+          exemption and its Ari tree-scope waiver).
+
+        Failure modes: the typed refusals above; an ``IntegrityError``
+        at commit is classified by the same fingerprint-only helper as
+        the create/join paths (:class:`MemberNameCollisionError`).
+        """
+        with Session(self._engine) as session:
+            room = session.get(ChatRoom, room_id)
+            if room is None:
+                raise RoomJoinUnknownRoomError(
+                    f"room grant refused: room={room_id} not found "
+                    f"(absent or purged — R2: purged rooms are nonexistent)"
+                )
+            if room.state != RoomState.ACTIVE.value:
+                raise RoomJoinRoomStateError(
+                    f"room grant refused: room={room_id} "
+                    f"state={room.state!r} (only active rooms admit members)"
+                )
+            # THE INSTANCE ROW IS THE TRUTH: the agent id comes from the
+            # ROW (never from the caller's claim), and an absent row is
+            # an absent holder — a seat for an instance that does not
+            # exist would outlive its holder.
+            instance_row = session.get(Instance, instance_id)
+            if instance_row is None:
+                raise RoomGrantNotEligibleError(
+                    f"room grant refused: instance={instance_id} has no "
+                    f"instance row (a seat is granted to a live instance, "
+                    f"never to an absent one)"
+                )
+            row_agent_id = instance_row.agent_id
+            if row_agent_id not in ARI_ROOM_JOIN_AGENT_IDS:
+                raise RoomGrantNotEligibleError(
+                    f"room grant refused: instance={instance_id} is "
+                    f"agent_id={row_agent_id!r} (the default channel is an "
+                    f"Ari channel: only {sorted(ARI_ROOM_JOIN_AGENT_IDS)} "
+                    f"may hold a seat — the agent id is read from the "
+                    f"instance row, never from a caller's claim)"
+                )
+
+        # Admission runs BEFORE the write: the tree scope, the room
+        # state and the caps are the SAME predicate a join uses (the
+        # default channel's member cap is exempt, its tree scope is
+        # waived for an Ari).
+        self.validate_room_join(
+            room_id=room_id,
+            joiner_tree_root=joiner_tree_root,
+            agent_id=row_agent_id,
+        )
+        try:
+            with Session(self._engine) as session:
+                # The pre-state is read in the SAME transaction as the
+                # write, so the branch (insert vs restore) cannot be
+                # raced by a concurrent grant.
+                existing = session.get(ChatRoomMember, (room_id, instance_id))
+                prior_state = None if existing is None else existing.state
+                row, changed = _membership.grant_room_seat_in_session(
+                    session,
+                    room_id=room_id,
+                    instance_id=instance_id,
+                    base_name=base_name,
+                    agent_id=row_agent_id,
+                )
+                payload = member_payload(row)
+                session.commit()
+        except IntegrityError as exc:
+            self._raise_typed_integrity(
+                exc, room_id, base_name or instance_id
+            )
+        payload["granted"] = bool(changed and prior_state is None)
+        payload["rejoined"] = bool(changed and prior_state is not None)
+        return payload
+
     def list_reclaimable_member_instance_ids(
         self, *, room_id: str
     ) -> list[str]:
@@ -1583,6 +1749,12 @@ class RoomRepository:
         ``room_messages`` row). The caller resolves the targets BEFORE
         the append (the append is the commit point) and hands the
         per-name reasons over here.
+
+        THE AUTHOR'S OWN CURSOR ADVANCES (defect A / D-ARR-1): the
+        append moves the author's ``last_read_seq`` to the new seq, in
+        the SAME transaction, with the monotonic guard — "you have read
+        what you wrote". A non-member author (a system producer) matches
+        no row and is unaffected.
         """
         now = _utc_now_iso()
         try:
@@ -1622,6 +1794,22 @@ class RoomRepository:
                     )
                 new_id, new_seq = int(result[0]), int(result[1])
                 self._bump_room_counters(session, room_id, now)
+                # THE AUTHOR'S OWN READ CURSOR ADVANCES (defect A / D-ARR-1):
+                # "you have read what you wrote" — the author's own post
+                # is NEVER "unread" for them (in the nudge, in the
+                # digest, in room_read's unread echo). SAME transaction as
+                # the INSERT, with the monotonic guard (``WHERE
+                # last_read_seq < :seq``) — so the cursor and the message
+                # commit or roll back together. A NON-MEMBER author (a
+                # system producer, e.g. the sweep's producer id) simply
+                # matches no row ⇒ 0 rows updated ⇒ harmless.
+                _advance_cursor_in_session(
+                    session,
+                    room_id=room_id,
+                    instance_id=author_instance_id,
+                    column="last_read_seq",
+                    seq=new_seq,
+                )
                 session.commit()
         except IntegrityError as exc:
             self._raise_typed_append_integrity(exc, room_id)
@@ -1739,17 +1927,22 @@ class RoomRepository:
         column: Literal["last_read_seq", "last_delivered_seq"],
         seq: int,
     ) -> bool:
-        if column not in ("last_read_seq", "last_delivered_seq"):
-            raise ValueError(f"unknown cursor column: {column}")
-        stmt = sql_text(
-            f"UPDATE chatroom_members SET {column} = :seq"
-            " WHERE room_id = :room_id AND instance_id = :instance_id"
-            f" AND {column} < :seq"
-        ).bindparams(seq=int(seq), room_id=room_id, instance_id=instance_id)
+        """Advance one cursor in its OWN transaction (monotonic).
+
+        Delegates to :func:`_advance_cursor_in_session` so this path and
+        the append's in-transaction advance share ONE statement (they
+        cannot drift).
+        """
         with Session(self._engine) as session:
-            result = session.execute(stmt)
+            advanced = _advance_cursor_in_session(
+                session,
+                room_id=room_id,
+                instance_id=instance_id,
+                column=column,
+                seq=seq,
+            )
             session.commit()
-            return bool(result.rowcount and result.rowcount > 0)
+            return advanced
 
     # ── purge (f) — R2: event + deletes in ONE transaction ─────────────
 
@@ -2642,8 +2835,10 @@ class RoomRepository:
             # "role" is RESERVED — carried for shape parity with the
             # membership payload; NOT consumed by the nudge arms (a)/(a2).
             "role",
-            "unread":   COUNT(seq > last_read_seq),
-            "max_seq":  MAX(seq) over the room (0 when empty),
+            "unread":   COUNT(seq > last_read_seq AND other-authored),
+            "max_seq":  MAX(seq) over the OTHER-authored rows (0 when
+                         there are none),
+            "unread_authors": [author names, seq order, <= 3],
             "pending_tags": [
               {"seq", "message_id", "tagged_members", "author_instance_id",
                "author_name", "text"} — TAGGED rows for THIS member
@@ -2657,7 +2852,33 @@ class RoomRepository:
         ``derive_undelivered_tagged`` filters TAGGED in Python). A row
         counts for this member when its member_name OR instance_id
         appears in ``tagged_members`` (the same exact-match + UUID
-        fallback shape the P3 tag resolution uses).
+        fallback shape the P3 tag resolution uses). The
+        ``pending_tags`` filter keeps its CURRENT shape (above BOTH
+        cursors) — the tag semantics are untouched by this correction.
+
+        **THE DEFAULT CHANNEL IS EXCLUDED (defect A / D-ARR-12):** the
+        scan skips it through the ONE SQL-side spelling of "is NOT the
+        default channel"
+        (:func:`~daemon.repositories.room.models.default_channel_sql_exclusion`
+        — derived from the same constants as
+        :func:`~daemon.repositories.room.models.is_global_system_room`,
+        so the two cannot drift). Consequence: neither nudge arm can
+        fire for it — the todo carrier (a) never mentions it and the
+        turn-end completion gate (a2) never ends a turn by "checking"
+        it. The default channel is read ONLY on an explicit manual
+        read.
+
+        **THE MEMBER'S OWN POSTS NEVER COUNT (defect A / D-ARR-1):**
+        ``unread`` counts only rows whose ``author_instance_id`` is NOT
+        the member's own, and ``max_seq`` is the max seq over those
+        OTHER-authored rows — the watermark's meaning ("new messages
+        since the last nudge") is about OTHER seats' messages. A room
+        with no other-authored rows reports ``max_seq = 0``. (Before
+        this correction an instance that posted into a room counted its
+        OWN row as unread, so the nudge fired on its own post and
+        burned a turn.) ``unread_authors`` names WHO: the distinct
+        author names of the unread other-authored rows, in seq order,
+        bounded to 3.
 
         Cost: ONE query over the instance's memberships joined to that
         room's messages (bounded by room GC, RK-5). Instances with no
@@ -2665,6 +2886,11 @@ class RoomRepository:
         indexed membership probe.
         """
         member_active = RoomMemberState.ACTIVE.value
+        # THE DEFAULT-CHANNEL EXCLUSION (defect A / D-ARR-12): the ONE
+        # SQL-side spelling of "is NOT the default channel", derived
+        # from the same constants as is_global_system_room — no second
+        # hand-written copy of the predicate.
+        exclusion_sql, exclusion_params = default_channel_sql_exclusion("r")
         stmt = sql_text(
             "SELECT"
             " m.room_id AS room_id,"
@@ -2686,11 +2912,13 @@ class RoomRepository:
             " WHERE m.instance_id = :iid"
             "  AND m.state = :member_active"
             "  AND r.state = :state_active"
+            f"  AND {exclusion_sql}"
             " ORDER BY m.room_id, msg.seq"
         ).bindparams(
             iid=instance_id,
             member_active=member_active,
             state_active=RoomState.ACTIVE.value,
+            **exclusion_params,
         )
         rooms: dict[str, dict[str, Any]] = {}
         with Session(self._engine) as session:
@@ -2707,6 +2935,7 @@ class RoomRepository:
                         "role": row.role,
                         "unread": 0,
                         "max_seq": 0,
+                        "unread_authors": [],
                         "pending_tags": [],
                     }
                     rooms[row.room_id] = bucket
@@ -2714,10 +2943,27 @@ class RoomRepository:
                     # No messages in this room (LEFT JOIN miss).
                     continue
                 seq = int(row.seq)
-                if seq > bucket["max_seq"]:
-                    bucket["max_seq"] = seq
-                if seq > int(row.last_read_seq):
-                    bucket["unread"] += 1
+                # THE MEMBER'S OWN POSTS NEVER COUNT (defect A /
+                # D-ARR-1): the unread count and the watermark are about
+                # OTHER seats' messages. A member that posts into a room
+                # must not see its own post as "unread" — that self-echo
+                # burned a turn per post and trained seats to ignore the
+                # nudge.
+                if row.author_iid != instance_id:
+                    if seq > bucket["max_seq"]:
+                        bucket["max_seq"] = seq
+                    if seq > int(row.last_read_seq):
+                        bucket["unread"] += 1
+                        # WHO — the distinct author names of the unread
+                        # other-authored rows, in seq order, bounded to 3.
+                        author_name = row.author_name
+                        if (
+                            author_name
+                            and author_name not in bucket["unread_authors"]
+                            and len(bucket["unread_authors"])
+                            < _NUDGE_UNREAD_AUTHORS_MAX
+                        ):
+                            bucket["unread_authors"].append(author_name)
                 # Tag-target filter in Python (driver-neutral).
                 if (
                     seq > int(row.last_read_seq)
@@ -2749,3 +2995,160 @@ class RoomRepository:
                             }
                         )
         return list(rooms.values())
+
+    # ── the seat inventory (defect B-iii) ──────────────────────────────
+
+    def ari_seat_inventory(self) -> dict[str, Any]:
+        """THE seat-inventory census — RAW facts, no policy.
+
+        Defect B-iii: "a missing row is invisible from every seat except
+        the one that lacks it". This read is the operator's census of the
+        default channel: EVERY membership row (ACTIVE and LEFT) plus
+        EVERY Ari instance in the database — so the seats that exist and
+        the live Aris that hold NO seat are visible side by side.
+
+        Returns::
+
+            {
+              "room": <the default channel's payload or None>,
+              "seats": [
+                {"instance_id", "member_name", "role", "state",
+                 "joined_at", "last_read_seq", "status", "age_seconds"},
+                ...   # EVERY membership row (ACTIVE AND LEFT)
+              ],
+              "ari_instances": [
+                {"instance_id", "status", "last_activity_at", "age_seconds"},
+                ...   # EVERY instances row whose agent_id is an Ari agent id
+              ],
+            }
+
+        RAW FACTS ONLY: the repository does NOT classify liveness (that
+        is the policy layer's job — the delivery lane's ONE classifier),
+        does NOT decide who is "live", and does NOT filter the census by
+        roster membership. The Ari census is by CENSUS LIVENESS (the
+        instance rows), never by roster membership — that is the whole
+        point: an Ari with NO seat is exactly the row that would
+        otherwise be invisible.
+
+        The default channel is found through the ONE predicate
+        (:func:`~daemon.repositories.room.models.is_global_system_room`),
+        so a LEGACY per-tree ``ari_room`` row is never mistaken for it.
+
+        ``age_seconds`` is the seconds since the instance's last activity
+        — the same ``last_activity_at`` the liveness read uses, parsed
+        the same way (``None`` when the instance never ran a turn, and
+        clamped at 0 for a clock-skewed future stamp).
+
+        Failure modes: fail-closed, never-raise. A read that fails
+        degrades to an empty list (and a warning is logged) — the census
+        is an operator surface, not a turn-critical path.
+        """
+        now = datetime.now(timezone.utc)
+        room = self._default_channel_payload()
+        seats: list[dict[str, Any]] = []
+        if room is not None:
+            room_id = room.get("room_id")
+            try:
+                with Session(self._engine) as session:
+                    rows = session.exec(
+                        select(ChatRoomMember)
+                        .where(ChatRoomMember.room_id == room_id)
+                        .order_by(
+                            ChatRoomMember.joined_at,
+                            ChatRoomMember.instance_id,
+                        )
+                    ).all()
+                liveness = self.list_instance_liveness(
+                    [row.instance_id for row in rows]
+                )
+                for row in rows:
+                    live = liveness.get(row.instance_id) or {}
+                    seats.append(
+                        {
+                            "instance_id": row.instance_id,
+                            "member_name": row.member_name,
+                            "role": row.role,
+                            "state": row.state,
+                            "joined_at": row.joined_at,
+                            "last_read_seq": int(row.last_read_seq),
+                            "status": live.get("status"),
+                            "age_seconds": live.get("age_seconds"),
+                        }
+                    )
+            except Exception as exc:  # noqa: BLE001 — never raise out of a read
+                logger.warning(
+                    "[RoomRepo] seat inventory read failed: %s: %s — no seats",
+                    type(exc).__name__, exc,
+                )
+                seats = []
+        return {
+            "room": room,
+            "seats": seats,
+            "ari_instances": self._ari_instance_census(now),
+        }
+
+    def _default_channel_payload(self) -> dict[str, Any] | None:
+        """The default channel's payload, or ``None`` when it has no row.
+
+        Found through the ONE predicate
+        (:func:`~daemon.repositories.room.models.is_global_system_room`)
+        over the system rooms of the Ari kind — the ACTIVE one first
+        (``list_system_rooms_by_kind`` orders state desc, so ``active``
+        precedes ``closed``). A legacy per-tree ``ari_room`` row never
+        matches the predicate, so it can never be reported as the
+        default channel.
+        """
+        try:
+            candidates = self.list_system_rooms_by_kind(SYSTEM_ROOM_KIND_ARI)
+        except Exception as exc:  # noqa: BLE001 — never raise out of a read
+            logger.warning(
+                "[RoomRepo] default-channel lookup failed: %s: %s — no room",
+                type(exc).__name__, exc,
+            )
+            return None
+        for candidate in candidates:
+            if is_global_system_room(candidate):
+                return candidate
+        return None
+
+    def _ari_instance_census(self, now: datetime) -> list[dict[str, Any]]:
+        """Every Ari instance row (the census the sweep also uses).
+
+        By CENSUS LIVENESS, never by roster membership: the rows come
+        from ``instances`` and are keyed by the instance's ``agent_id``,
+        so an Ari that holds NO seat is IN the census — which is the
+        defect state this surface exists to expose.
+        """
+        try:
+            with Session(self._engine) as session:
+                rows = session.exec(
+                    select(Instance).where(
+                        Instance.agent_id.in_(
+                            sorted(ARI_ROOM_JOIN_AGENT_IDS)
+                        )
+                    )
+                ).all()
+        except Exception as exc:  # noqa: BLE001 — never raise out of a read
+            logger.warning(
+                "[RoomRepo] ari instance census failed: %s: %s — no rows",
+                type(exc).__name__, exc,
+            )
+            return []
+        census: list[dict[str, Any]] = []
+        for row in rows:
+            parsed = _liveness_timestamp(row.last_activity_at)
+            census.append(
+                {
+                    "instance_id": str(row.instance_id),
+                    "status": None if row.status is None else str(row.status),
+                    "last_activity_at": (
+                        None if parsed is None else parsed.isoformat()
+                    ),
+                    "age_seconds": (
+                        None
+                        if parsed is None
+                        else int(max(0, (now - parsed).total_seconds()))
+                    ),
+                }
+            )
+        return census

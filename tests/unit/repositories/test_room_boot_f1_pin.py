@@ -119,10 +119,19 @@ def _seed_room_with_content(repo: RoomRepository, tree_root: str, owner: str) ->
         owner_instance_id=owner,
         owner_member_name="lead",
     )["room"]["room_id"]
+    # ADAPTED (ari-room rebuild, defect A): the row is authored by a
+    # SYSTEM PRODUCER (a non-member), NOT by the room's owner. The
+    # substrate now advances the AUTHOR's own read cursor on a
+    # self-post ("you have read what you wrote") — so a member-author
+    # would have READ its own row and the members would no longer be
+    # ABOVE the cursor, which would make the boot-regeneration counts
+    # below VACUOUS (0 pending rows proves nothing). The producer is
+    # the house's documented non-member author id; the row still TAGS
+    # the owner ("lead"), so the derivation still sees the members.
     repo.append_message(
         room_id=rid,
-        author_instance_id=owner,
-        author_name="lead",
+        author_instance_id="00000000-0000-0000-0000-futurersweep0",
+        author_name="system-producer",
         text_body="room content that MUST survive the queue wipe",
         tagged_members=["lead"],
     )
