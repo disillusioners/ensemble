@@ -53,10 +53,11 @@ done
 
 LOG="$(mktemp -t empress_love.XXXXXX)"
 set +e
+# Inner timeout 280 under the house outer cap 300 (PACKS.md rows: "inner timeout 280 on the pytest leg"); -p no:cacheprovider keeps .pytest_cache out of the worktree (run_tests_scrubbed.sh forwards args verbatim).
 env -u Empress_Love -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT \
-  timeout 590s ./scripts/run_tests_scrubbed.sh \
+  timeout 280s ./scripts/run_tests_scrubbed.sh \
   $TARGETS \
-  -q --tb=short -rs >"$LOG" 2>&1
+  -q --tb=short -rs -p no:cacheprovider >"$LOG" 2>&1
 RC="$?"
 set -e
 
