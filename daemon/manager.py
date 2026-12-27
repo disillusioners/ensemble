@@ -4997,6 +4997,8 @@ class InstanceManager:
         NEVER raises: a boot pass must not wedge the daemon (the caller
         wraps this call in its own fail-soft try/except as well).
         """
+        acted: tuple[bool, str] | None = None
+        failed = False
         try:
             from daemon.services import empress_love
             from daemon.services.system_schedules import registry as _sysreg
@@ -5005,6 +5007,7 @@ class InstanceManager:
             definition = _sysreg.EMPRESS_LOVE_SWEEP
             state = await empress_love.is_empress_love_enabled()
             want = bool(state.enabled)
+            acted = (want, state.source)
 
             repo = getattr(self, "_source_repository", None)
             if repo is None:
@@ -5071,9 +5074,75 @@ class InstanceManager:
             else:
                 await self._ensure_empress_love_adapter_stopped(source_id)
         except Exception as exc:  # noqa: BLE001 — never raises out of here
+            failed = True
             logger.warning(
                 "[empress-love-schedule] reconcile FAILED (%s) — the boot "
                 "continues",
+                type(exc).__name__,
+            )
+
+        finally:
+            if acted is not None and not failed:
+                try:
+                    from daemon.services import empress_love as _el
+
+                    observed_state = _el.cached_flag_state()
+                    observed = (
+                        bool(observed_state.enabled),
+                        observed_state.source,
+                    )
+                    if observed != acted:
+                        hook = getattr(
+                            self, "_schedule_empress_love_reconcile_followup", None
+                        )
+                        if callable(hook):
+                            hook()
+                        else:
+                            InstanceManager._schedule_empress_love_reconcile_followup(
+                                self
+                            )
+                except Exception:  # noqa: BLE001 — never raises out of here
+                    pass
+
+    def _schedule_empress_love_reconcile_followup(self) -> None:
+        """Schedule ONE follow-up reconcile, single-flight aware.
+
+        Used by the bounded re-check at the end of a reconcile: when the
+        flag changed between the act and the finish, exactly one follow-up
+        is scheduled (which applies the same rule). Prunes done tasks and
+        skips if a reconcile is already pending — never raises.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            logger.warning(
+                "[empress-love-schedule] follow-up skipped: no running loop"
+            )
+            return
+        try:
+            tasks = getattr(self, "_empress_love_reconcile_tasks", None)
+            if tasks is None:
+                tasks = set()
+                self._empress_love_reconcile_tasks = tasks
+            for finished in [task for task in list(tasks) if task.done()]:
+                tasks.discard(finished)
+            current = asyncio.current_task()
+            if current is not None:
+                tasks.discard(current)
+            if any(not task.done() for task in tasks):
+                logger.info(
+                    "[empress-love-schedule] reconcile already in flight — "
+                    "state change coalesced (source=%s)",
+                    "followup",
+                )
+                return
+            task = loop.create_task(self._reconcile_empress_love_schedule())
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+        except Exception as exc:  # noqa: BLE001 — never raises out of here
+            logger.warning(
+                "[empress-love-schedule] follow-up scheduling FAILED (%s) — "
+                "skipped",
                 type(exc).__name__,
             )
 

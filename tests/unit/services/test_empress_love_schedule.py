@@ -388,7 +388,9 @@ class _FakeManager:
         InstanceManager._ensure_empress_love_adapter_stopped
     )
     _on_empress_love_state_change = InstanceManager._on_empress_love_state_change
-
+    _schedule_empress_love_reconcile_followup = (
+        InstanceManager._schedule_empress_love_reconcile_followup
+    )
     def __init__(self, repo, registry=None):
         self._source_repository = repo
         self.source_registry = registry if registry is not None else _FakeRegistry()

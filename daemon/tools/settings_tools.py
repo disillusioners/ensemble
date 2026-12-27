@@ -766,29 +766,40 @@ Use tool_help("settings_env_set") for details."""
                     f"{outcome.env_path or 'unresolved'}) — nothing was "
                     "written.",
                 )
-            return json.dumps(
-                {
-                    "ok": True,
-                    "key": outcome.key,
-                    "before": outcome.before,
-                    "after": outcome.after,
-                    "env_path": outcome.env_path,
-                    "restart_required": True,
-                    "applies_at": APPLIES_AT,
-                    "live": False,
-                    "actor": actor,
-                    "target_env": target_env,
-                    "note": (
-                        "The env file was rewritten atomically at mode 0600 "
-                        "(every other line preserved byte-for-byte). The key "
-                        "is read from the process environment at use time, so "
-                        "it takes effect at the next daemon restart — the "
-                        "restart is a SEPARATE, separately bounded verb "
-                        "(system_restart with authorize_by=\"empress_love\" "
-                        "under the same flag)."
-                    ),
-                }
-            )
+            payload = {
+                "ok": True,
+                "status": outcome.status,
+                "detail": outcome.detail,
+                "key": outcome.key,
+                "before": outcome.before,
+                "after": outcome.after,
+                "env_path": outcome.env_path,
+                "restart_required": outcome.restart_required,
+                "applies_at": APPLIES_AT,
+                "live": False,
+                "actor": actor,
+                "target_env": target_env,
+                "note": (
+                    "The env file was rewritten atomically at mode 0600 "
+                    "(every other line preserved byte-for-byte). The key "
+                    "is read from the process environment at use time, so "
+                    "it takes effect at the next daemon restart — the "
+                    "restart is a SEPARATE, separately bounded verb "
+                    "(system_restart with authorize_by=\"empress_love\" "
+                    "under the same flag)."
+                ),
+            }
+            # A write that LANDED but whose post-write cleanup failed is
+            # still ok=True — but it is NOT a plain success. Surface the
+            # status/detail as a visible marker line so the caller cannot
+            # mistake it for a clean write (the durable truth is the
+            # ``[EnvWrite] post-write cleanup FAILED`` log line + journal).
+            rendered = json.dumps(payload)
+            if outcome.status != "ok":
+                rendered = (
+                    f"NOTE: {outcome.status} — {outcome.detail}\n{rendered}"
+                )
+            return rendered
         except Exception as exc:  # noqa: BLE001 — the tool boundary swallows all
             return _format_error_envelope(exc)
 
