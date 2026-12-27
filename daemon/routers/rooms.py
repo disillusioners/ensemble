@@ -44,6 +44,30 @@ it in parallel):
   instance_not_found``). A ``state`` field names the lifecycle state
   (``active`` / ``closed``); a purged room has no rows at all.
 
+A FOURTH ROUTE — THE OPERATOR'S SEAT CENSUS (ari-room rebuild, defect
+B-iii / D-ARR-4):
+
+* ``GET /api/rooms/ari-seat-inventory`` →
+  ``{"room": {...|null}, "seats": [{"instance_id", "member_name",
+  "role", "state", "joined_at", "last_read_seq", "status",
+  "liveness"}], "live_ari_without_seat": [{"instance_id", "status",
+  "last_activity_at", "age_seconds"}], "counts": {"seats",
+  "active_seats", "left_seats", "live_ari", "live_ari_without_seat"}}``
+  — the default channel's census: EVERY membership row (active AND
+  left) with its liveness, plus the live Ari instances that hold NO
+  active seat ("a missing row is invisible from every seat except the
+  one that lacks it"). The data is the substrate's RAW census
+  (``RoomChatService.ari_seat_inventory``); THIS route applies the
+  liveness classification through the delivery lane's ONE classifier
+  (``daemon.services.room_revive.classify_member`` — ``live`` /
+  ``sleeping`` / ``gone``), so the inventory and the delivery can never
+  disagree about a seat. "live Ari" = liveness is NOT ``gone``.
+  The route is an OPERATOR READ surface: it is NOT gated on the room
+  feature switch — with the feature off the census still answers (an
+  operator who turned the feature off still needs to see the seats).
+  It adds NO error code: the room-service-absent / faulted-census cases
+  answer the family's ``503 room_service_unavailable``.
+
 KNOB DEFAULT — OPERATOR-TIGHTENABLE WITHOUT A RELEASE (A3)
 -----------------------------------------------------------
 The knob's DEFAULT is resolved ONCE, at import, from the environment
@@ -129,6 +153,7 @@ from daemon.repositories.room.repository import (
     ROOM_LIST_MAX_LIMIT,
     RoomNotFoundError,
 )
+from daemon.services.room_revive import LIVENESS_GONE, classify_member
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +171,13 @@ _ERR_INSTANCE_NOT_FOUND = "instance_not_found"
 _ERR_ROOM_NOT_FOUND = "room_not_found"
 _ERR_ROOM_SERVICE_UNAVAILABLE = "room_service_unavailable"
 _ERR_BAD_REQUEST = "bad_request"
+
+#: The seat-inventory census (D-ARR-4): the fixed path segment sits
+#: BESIDE ``/rooms/{room_id}/messages`` (that route needs the trailing
+#: ``/messages``, so the two never overlap) and is declared BEFORE it.
+#: The substrate's async census accessor this route reads through.
+_ARI_SEAT_INVENTORY_PATH = "/rooms/ari-seat-inventory"
+_ARI_SEAT_INVENTORY_CENSUS = "ari_seat_inventory"
 
 #: The room-list route's DEFAULT page size — advisory, the server clamps
 #: every request into ``[1, ROOM_LIST_MAX_LIMIT]``.
@@ -452,6 +484,166 @@ def _shape_rows(rows: list[dict[str, Any]], truncated: bool) -> dict[str, Any]:
         ],
         "truncated": bool(truncated),
     }
+
+
+def _coerce_age_seconds(raw: Any) -> int | None:
+    """``age_seconds`` as an int, or ``None`` for anything unusable.
+
+    The substrate's census carries ``int | None``; the coercion is the
+    route's fail-closed posture against a malformed row (a ``None`` age
+    is the classifier's UNKNOWN-age input — GONE for a terminal seat).
+    A bool is refused explicitly (``isinstance(True, int)`` is True in
+    Python).
+    """
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    return int(raw)
+
+
+def _liveness_of(row: dict[str, Any]) -> str:
+    """One seat's / one Ari's liveness — the delivery lane's ONE classifier.
+
+    Both the seat's ``status`` and its ``age_seconds`` come from the
+    substrate's census row; the classification is NEVER re-derived here
+    (the inventory and the delivery must agree about a seat).
+    """
+    status = row.get("status")
+    return classify_member(
+        status=None if status is None else str(status),
+        age_seconds=_coerce_age_seconds(row.get("age_seconds")),
+    )
+
+
+def _shape_seat_inventory(raw: Any) -> dict[str, Any]:
+    """Fold the substrate's RAW census into the operator's inventory.
+
+    Pure — no I/O. The census shape is documented on
+    ``RoomRepository.ari_seat_inventory``: ``room`` (the default
+    channel's payload or ``None``), ``seats`` (EVERY membership row,
+    active AND left) and ``ari_instances`` (EVERY Ari instance row —
+    by census liveness, never by roster membership). This function
+    classifies each row through :func:`_liveness_of`, derives
+    ``live_ari_without_seat`` (liveness != ``gone`` AND no ACTIVE
+    membership row in the default channel — a LEFT row is NOT a seat)
+    and the counts. A malformed census (a non-dict, a non-list) degrades
+    to an EMPTY inventory rather than raising — the census is an
+    operator read, never a turn-critical path.
+    """
+    census: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    raw_seats = census.get("seats")
+    raw_aris = census.get("ari_instances")
+
+    seats: list[dict[str, Any]] = []
+    active_ids: set[str] = set()
+    active_seats = 0
+    left_seats = 0
+    for seat in raw_seats if isinstance(raw_seats, list) else []:
+        if not isinstance(seat, dict):
+            continue
+        instance_id = seat.get("instance_id")
+        state = str(seat.get("state") or "")
+        if state == "active":
+            active_seats += 1
+            active_ids.add(str(instance_id or ""))
+        elif state == "left":
+            left_seats += 1
+        seats.append(
+            {
+                "instance_id": instance_id,
+                "member_name": seat.get("member_name"),
+                "role": seat.get("role"),
+                "state": seat.get("state"),
+                "joined_at": seat.get("joined_at"),
+                "last_read_seq": seat.get("last_read_seq"),
+                "status": seat.get("status"),
+                "liveness": _liveness_of(seat),
+            }
+        )
+
+    live_ari = 0
+    without_seat: list[dict[str, Any]] = []
+    for row in raw_aris if isinstance(raw_aris, list) else []:
+        if not isinstance(row, dict):
+            continue
+        if _liveness_of(row) == LIVENESS_GONE:
+            continue
+        live_ari += 1
+        if str(row.get("instance_id") or "") in active_ids:
+            continue
+        without_seat.append(
+            {
+                "instance_id": row.get("instance_id"),
+                "status": row.get("status"),
+                "last_activity_at": row.get("last_activity_at"),
+                "age_seconds": row.get("age_seconds"),
+            }
+        )
+
+    room = census.get("room")
+    return {
+        "room": room if isinstance(room, dict) else None,
+        "seats": seats,
+        "live_ari_without_seat": without_seat,
+        "counts": {
+            "seats": len(seats),
+            "active_seats": active_seats,
+            "left_seats": left_seats,
+            "live_ari": live_ari,
+            "live_ari_without_seat": len(without_seat),
+        },
+    }
+
+
+@router.get(
+    _ARI_SEAT_INVENTORY_PATH,
+    dependencies=[scope_required(_SCOPE_READ)],
+)
+async def ari_seat_inventory(request: Request) -> dict[str, Any]:
+    """The default channel's seat census — the operator surface (D-ARR-4).
+
+    Every seat with its liveness (the delivery lane's ONE classifier),
+    the live Ari instances that hold NO active seat, and the counts.
+    An OPERATOR READ: the route is deliberately NOT gated on the room
+    feature switch — the census must keep answering with the feature
+    off (an operator who disabled the rooms still needs to see the
+    seats). The room service is read duck-typed (the census accessor is
+    looked up by name) so an older service answers the family's typed
+    503 instead of a raw ``AttributeError`` escape.
+    """
+    manager = _get_manager(request)
+    room_service = _room_service(manager)
+    if room_service is None:
+        raise _err(
+            503,
+            _ERR_ROOM_SERVICE_UNAVAILABLE,
+            "the chat-room service is not available in this daemon",
+        )
+    census = getattr(room_service, _ARI_SEAT_INVENTORY_CENSUS, None)
+    if not callable(census):
+        raise _err(
+            503,
+            _ERR_ROOM_SERVICE_UNAVAILABLE,
+            "the chat-room service does not carry the seat census",
+        )
+
+    # INFRA-FAULT WRAP (A-P6-25, M3 — the family's posture): a faulted
+    # census read is answered in the typed envelope — never a raw escape
+    # to the global 500 handler (wrong body shape + fault text to the
+    # client). The service is PRESENT but faulted ⇒ 503 (retryable),
+    # message generic, detail server-side only.
+    try:
+        raw = await census()
+    except Exception as exc:  # noqa: BLE001 — infra faults stay typed
+        logger.warning(
+            "seat inventory: the default channel census failed (%r)",
+            exc,
+        )
+        raise _err(
+            503,
+            _ERR_ROOM_SERVICE_UNAVAILABLE,
+            "the seat inventory could not be read right now",
+        ) from exc
+    return _shape_seat_inventory(raw)
 
 
 @router.get(

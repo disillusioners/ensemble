@@ -365,3 +365,162 @@ async def test_fallback_uses_get_last_assistant_message(tmp_path, monkeypatch):
 
     await run_tick(mgr)
     assert "inst-xyz" in called["ids"]
+
+
+# ── the WAKE wiring (ari-room rebuild, D-ARR-9) ──────────────────────
+#
+# The sweep consumer is the hard constraint: the manager owns the room
+# chat service and the delivery service, and ``run_tick`` must thread
+# BOTH into the delivery leg so the tagged live Ari is woken through the
+# delivery lane's seam. These two tests pin the wiring at the sweep
+# level (M12) and the strictly-additive degradation (a bare manager).
+
+from daemon.services.futurer_sweep.delivery import DeliveryOutcome
+
+
+class _BareManager:
+    """A manager carrying ONLY the seams the sweep reads — no room
+    service and no delivery service (a bare engine / an older daemon)."""
+
+    def __init__(self, eng, board_service):
+        self._engine = eng
+        self.engine = eng
+        self.board_service = board_service
+        self._board_service = board_service
+        self.job_queue_service = None
+        self._job_queue_service = None
+        self.project_id = dc.SYSTEM_DEFAULT_PROJECT_ID
+
+
+def _arm_and_fire(monkeypatch):
+    from daemon.services.empress_love import FlagState, SOURCE_ENV
+    monkeypatch.setattr(
+        "daemon.services.futurer_sweep.sweep.cached_flag_state",
+        lambda: FlagState(True, SOURCE_ENV, "on"),
+    )
+    from daemon.services.schedule_condition import ConditionDecision
+
+    def _eval(cond):
+        return ConditionDecision(
+            decision="fire", observed=1.0, reason="comparison_true", age_s=1.0, detail={}
+        )
+
+    monkeypatch.setattr("daemon.services.futurer_sweep.sweep.evaluate", _eval)
+
+
+def _seed_done_consult(eng, *, job_id: str, batch_id: str, subject_id: str):
+    """One DONE consult batch carrying a parseable advice block."""
+    from daemon.services.futurer_sweep.writer import Advice, serialize_advice
+    from daemon.repositories.job_queue.models import JobItem, AdmissionState
+    from sqlmodel import Session
+
+    block = serialize_advice(
+        kind="board-item",
+        subject_id=subject_id,
+        digest="a" * 64,
+        timestamp="2026-01-01T00:00:00+00:00",
+        batch_id=batch_id,
+        advice=Advice(near_future="nf", far_future="ff", quick_win="qw", urgent="ur",
+                      can_delay="cd", advantages_and_tradeoffs="at", pick="act",
+                      confidence="0.7"),
+    )
+    with Session(eng) as session:
+        session.add(
+            JobItem(
+                job_id=job_id,
+                agent_id="futurer",
+                agent_dir="agents/futurer[consult]",
+                message="m",
+                project_id=dc.SYSTEM_DEFAULT_PROJECT_ID,
+                admission_state=AdmissionState.DONE.value,
+                job_metadata={
+                    "trigger": "futurer-sweep-consult",
+                    "batch_id": batch_id,
+                    "subjects": ["board-item|" + subject_id + "|" + "a" * 64],
+                    "result_summary": block,
+                },
+                instance_id=None,
+            )
+        )
+        session.commit()
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_threads_the_managers_room_and_delivery_services(tmp_path, monkeypatch):
+    """M12 (the wiring level): ``run_tick`` passes the manager's
+    ``_room_chat_service`` and ``_room_delivery_service`` into
+    ``deliver_to_room`` — the delivery leg can reach the seam — and the
+    board note is STILL the home of record."""
+    mgr, eng = _manager(tmp_path)
+    _arm_and_fire(monkeypatch)
+    created = mgr.board_service.create_item(
+        title="t", body_md="b", project_id=dc.SYSTEM_DEFAULT_PROJECT_ID, tags=[],
+        created_by_instance="x",
+    )
+    subject_id = str(created.get("id"))
+    _seed_done_consult(eng, job_id="job-wire", batch_id="batch-wire", subject_id=subject_id)
+
+    room_service = object()
+    delivery_service = object()
+    mgr._room_chat_service = room_service
+    mgr._room_delivery_service = delivery_service
+
+    captured: list[dict] = []
+
+    async def _deliver(**kwargs):
+        captured.append(kwargs)
+        return DeliveryOutcome(delivered=True, status=DELIVERED, routed=True)
+
+    monkeypatch.setattr("daemon.services.futurer_sweep.sweep.deliver_to_room", _deliver)
+
+    status = await run_tick(mgr)
+
+    assert status.status == "DISPATCH_SCHEDULED"
+    assert status.delivery == DELIVERED
+    assert captured, "the delivery leg must have run for the finished consult"
+    for kwargs in captured:
+        assert kwargs["engine"] is eng
+        assert kwargs["room_service"] is room_service
+        assert kwargs["delivery_service"] is delivery_service
+        assert kwargs["message"], "the room post carries the board note text"
+
+    # The board note stays the HOME OF RECORD (D-ARR-10).
+    from daemon.services.futurer_sweep.writer import ADVICE_FENCE
+    items = (mgr.board_service.list_items(limit=200, with_notes=True) or {}).get("items") or []
+    assert any(
+        ADVICE_FENCE in (note.get("text") or "")
+        for item in items
+        for note in (item.get("notes") or [])
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_bare_manager_degrades_to_the_append_only_delivery(tmp_path, monkeypatch):
+    """A manager with NO room service and NO delivery service (a bare
+    engine, an older daemon) threads ``None`` for both — the delivery
+    leg keeps today's append-only behaviour; the tick still completes."""
+    eng = _engine(tmp_path)
+    from daemon.services.board_service import BoardService
+    mgr = _BareManager(eng, BoardService(eng))
+    _arm_and_fire(monkeypatch)
+    created = mgr.board_service.create_item(
+        title="t", body_md="b", project_id=dc.SYSTEM_DEFAULT_PROJECT_ID, tags=[],
+        created_by_instance="x",
+    )
+    subject_id = str(created.get("id"))
+    _seed_done_consult(eng, job_id="job-bare", batch_id="batch-bare", subject_id=subject_id)
+
+    captured: list[dict] = []
+
+    async def _deliver(**kwargs):
+        captured.append(kwargs)
+        return DeliveryOutcome(delivered=True, status=DELIVERED)
+
+    monkeypatch.setattr("daemon.services.futurer_sweep.sweep.deliver_to_room", _deliver)
+
+    status = await run_tick(mgr)
+    assert status.status == "DISPATCH_SCHEDULED"
+    assert captured
+    for kwargs in captured:
+        assert kwargs["room_service"] is None
+        assert kwargs["delivery_service"] is None
