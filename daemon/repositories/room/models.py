@@ -57,6 +57,7 @@ it as INTEGER — the affinity is dynamic).
 from __future__ import annotations
 
 import enum
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -90,6 +91,9 @@ __all__ = [
     "SYSTEM_ROOM_TREE_SCOPE_ID",
     "SYSTEM_ROOM_KIND_ARI",
     "is_global_system_room",
+    "default_channel_sql_exclusion",
+    "DEFAULT_CHANNEL_NAME",
+    "ARI_ROOM_JOIN_AGENT_IDS",
     "ChatRoom",
     "ChatRoomMember",
     "RoomMessage",
@@ -218,6 +222,86 @@ def is_global_system_room(room: Any) -> bool:
         and _get("tree_root_id") == SYSTEM_ROOM_TREE_SCOPE_ID
         and _get("owner_instance_id") == SYSTEM_ROOM_TREE_SCOPE_ID
     )
+
+
+#: The default channel's NAME — the one global system room's human
+#: name (``ari-room``). MOVED here from
+#: ``daemon/services/joined_room_context.py`` (``ARI_ROOM_NAME``): the
+#: default channel's IDENTITY belongs to the substrate that owns the
+#: identity PREDICATE (:func:`is_global_system_room`), so the name and
+#: the predicate can never drift apart. The service layer re-exports it
+#: (``daemon.services.room_feature.DEFAULT_CHANNEL_NAME``) so the old
+#: public spelling survives unchanged.
+DEFAULT_CHANNEL_NAME = "ari-room"
+
+#: The agent ids that may hold a seat in the default channel — the
+#: nest-wide channel is an ARI channel by construction. MOVED here for
+#: the same reason as :data:`DEFAULT_CHANNEL_NAME`: the repository
+#: layer (the GRANT primitive's agent guard) must be able to read it
+#: WITHOUT importing the service layer (the one-direction rule), so the
+#: definition lives in the substrate and the service layer re-exports
+#: it. ONE definition, ONE value — the frozenset is immutable, so the
+#: re-export cannot diverge.
+ARI_ROOM_JOIN_AGENT_IDS: frozenset[str] = frozenset({"ari"})
+
+#: A SQL alias must be a bare identifier — the exclusion fragment is
+#: built by string interpolation (a WHERE clause cannot call a Python
+#: helper), so the ONE untrusted input is refused loudly rather than
+#: quoted into the statement.
+_SQL_ALIAS_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def default_channel_sql_exclusion(alias: str) -> tuple[str, dict[str, Any]]:
+    """The SQL-side spelling of "is NOT the default channel" + its binds.
+
+    The scope-keyed LOOKUP (and every WHERE clause that must SKIP the
+    default channel) is SQL and therefore cannot call
+    :func:`is_global_system_room` — the W4 lesson: two call sites had
+    silently dropped the owner conjunct, so a second HAND-WRITTEN copy
+    of the predicate is exactly what must not happen. This helper is
+    that ONE SQL-side spelling, derived from the SAME constants the
+    Python predicate reads, so the two agree by construction.
+
+    The fragment is the LOGICAL NEGATION of :func:`is_global_system_room`:
+    ``NOT (kind == 'ari_room' AND tree scope == sentinel AND owner
+    scope == sentinel)``.
+
+    NULL-SAFE BY CONSTRUCTION: ``COALESCE(system_kind, '')`` — an
+    ordinary room carries ``system_kind IS NULL``, and a bare
+    ``system_kind = 'ari_room'`` would evaluate to NULL for it, which
+    in SQL three-valued logic makes the whole ``NOT (...)`` NULL and
+    SILENTLY DROPS EVERY ORDINARY ROOM from the scan. The COALESCE
+    keeps the comparison total (FALSE for NULL) so the negation is
+    exactly "not the default channel" and nothing else.
+
+    Args:
+        alias: the table alias the fragment is written against (e.g.
+            ``"r"`` for the ``chatrooms`` alias in a join). An empty
+            string writes the bare column names.
+
+    Returns:
+        ``(sql_fragment, bind_params)`` — the fragment to AND into a
+        WHERE clause, plus the bind parameters it references
+        (``dc_kind`` / ``dc_scope``). The caller binds them onto the
+        statement (``text(...).bindparams(**params)``).
+
+    Failure modes:
+        Raises :class:`ValueError` for an alias that is not a bare
+        identifier (a programming error, never a runtime data path).
+    """
+    if alias and not _SQL_ALIAS_RE.match(alias):
+        raise ValueError(f"invalid SQL alias: {alias!r}")
+    prefix = f"{alias}." if alias else ""
+    fragment = (
+        f"NOT (COALESCE({prefix}system_kind, '') = :dc_kind"
+        f" AND {prefix}tree_root_id = :dc_scope"
+        f" AND {prefix}owner_instance_id = :dc_scope)"
+    )
+    params: dict[str, Any] = {
+        "dc_kind": SYSTEM_ROOM_KIND_ARI,
+        "dc_scope": SYSTEM_ROOM_TREE_SCOPE_ID,
+    }
+    return fragment, params
 
 
 # Derived STRUCTURALLY from the enum: non-terminal ≡ enum − terminal,

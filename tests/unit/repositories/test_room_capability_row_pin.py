@@ -67,10 +67,19 @@ def _closed_room(engine: Engine, svc: RoomChatService) -> str:
     room_id = make_room(
         svc._repo, tree_root="owner-1", owner="owner-1", name="cap-room"
     )
+    # ADAPTED (ari-room rebuild, defect A): the row is authored by a
+    # SYSTEM PRODUCER (a non-member), NOT by the room's owner. The
+    # substrate now advances the AUTHOR's own read cursor on a
+    # self-post ("you have read what you wrote") — a member-author
+    # would have READ its own row, so the "a closed room still
+    # computes unread" pin below would read 0 and prove NOTHING. The
+    # producer is the house's documented non-member author id; the row
+    # still TAGS the owner ("lead"), so the re-derivation still sees
+    # the member.
     svc._repo.append_message(
         room_id=room_id,
-        author_instance_id="owner-1",
-        author_name="lead",
+        author_instance_id="00000000-0000-0000-0000-futurersweep0",
+        author_name="system-producer",
         text_body="tagged milestone",
         tagged_members=["lead"],
     )

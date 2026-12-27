@@ -596,11 +596,27 @@ def test_closed_room_still_reads(repo, room_id, tree):
 
 def test_rederivation_predicate_and_owner_inclusion(repo, room_id, tree):
     """seq > max(last_read, last_delivered); TAGGED rows only; the
-    OWNER participates (D2)."""
-    s1 = _append(repo, room_id, tree, "tagged for all", tagged=["lead"])["seq"]
-    _append(repo, room_id, tree, "untagged")
+    OWNER participates (D2).
+
+    ADAPTED by the ari-room rebuild (defect A — the AUTHOR's own read
+    cursor advances on a self-post): the rows are authored by a
+    NON-MEMBER ("x"), so neither member's cursor moves and the cursor
+    predicate under test stays non-vacuous. The first two assertions
+    are UNCHANGED; the last one is the truth the rebuild ADDS (a
+    member's own rows are read — its cursor advanced — so they are not
+    pending for it).
+    """
+    s1 = _append(
+        repo, room_id, tree, "tagged for all", author="x", tagged=["lead"]
+    )["seq"]
+    _append(repo, room_id, tree, "untagged", author="x")
     s3 = _append(
-        repo, room_id, tree, "tagged for worker", tagged=["worker-a"]
+        repo,
+        room_id,
+        tree,
+        "tagged for worker",
+        author="x",
+        tagged=["worker-a"],
     )["seq"]
 
     # Owner read up to s1 → the substrate candidate set is
@@ -613,12 +629,31 @@ def test_rederivation_predicate_and_owner_inclusion(repo, room_id, tree):
     owner_pending = [p for p in pending if p["instance_id"] == tree["owner"]]
     assert sorted(p["seq"] for p in owner_pending) == [s3]
 
-    # child-1 authored both — no cursor advance → s1 (tagged) pending,
-    # s2 (UNTAGGED) excluded by the tag filter, s3 tagged pending.
+    # child-1 did NOT author (the author is the non-member "x") → no
+    # cursor advance → s1 (tagged) pending, s2 (UNTAGGED) excluded by
+    # the tag filter, s3 tagged pending.
     child_pending = [
         p for p in pending if p["instance_id"] == tree["child1"]
     ]
     assert sorted(p["seq"] for p in child_pending) == [s1, s3]
+
+    # THE REBUILD'S TRUTH (defect A): a MEMBER's own rows are READ —
+    # its cursor advanced on the self-post — so they are not pending
+    # for it. Pinned here so the author-cursor advance can never
+    # silently stop being the substrate's contract.
+    _append(
+        repo,
+        room_id,
+        tree,
+        "tagged by the child itself",
+        author="child1",
+        tagged=["lead"],
+    )
+    pending = repo.derive_undelivered_tagged()
+    child_pending = [
+        p for p in pending if p["instance_id"] == tree["child1"]
+    ]
+    assert child_pending == []
 
 
 def test_rederivation_delivered_cursor_gates(repo, room_id, tree):
@@ -641,7 +676,17 @@ def test_rederivation_covers_closed_not_purged(repo, room_id, tree, engine):
         owner_member_name="lead2",
     )["room"]["room_id"]
     _append(
-        repo, rid2, tree, "tagged in closed", author="lead2", tagged=["lead2"]
+        repo,
+        rid2,
+        tree,
+        "tagged in closed",
+        # ADAPTED (ari-room rebuild, defect A): a NON-MEMBER author —
+        # the substrate advances the AUTHOR's own read cursor on a
+        # self-post, so a member-author would have read its own row
+        # and the "a closed room is still re-derived" pin below would
+        # be vacuous.
+        author="x",
+        tagged=["lead2"],
     )
     _close_room(repo, rid2)
     _append(repo, room_id, tree, "tagged in active", tagged=["worker-a"])

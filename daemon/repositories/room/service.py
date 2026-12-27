@@ -72,6 +72,7 @@ from daemon.repositories.room.repository import (
     MemberNotFoundError,
     RoomClosedError,
     RoomError,
+    RoomGrantNotEligibleError,
     RoomJoinError,
     RoomJoinCrossTreeError,
     RoomJoinMemberCapError,
@@ -104,6 +105,7 @@ __all__ = [
     "RoomJoinCrossTreeError",
     "RoomJoinMemberCapError",
     "RoomJoinRoomCapError",
+    "RoomGrantNotEligibleError",
     "RoomLeaveOwnerError",
 ]
 
@@ -498,6 +500,71 @@ class RoomChatService:
                 },
             )
         return result
+
+    async def grant_room_seat(
+        self,
+        *,
+        room_id: str,
+        instance_id: str,
+        joiner_tree_root: str | None,
+        agent_id: str | None = None,
+        base_name: str | None = None,
+    ) -> dict[str, Any]:
+        """GRANT a seat under the per-room lock (off-loop).
+
+        The GRANT primitive (defect B-i / D-ARR-2) — see
+        :meth:`RoomRepository.grant_room_seat` for the three states and
+        the fail-closed guards. Distinct from :meth:`rejoin_room`,
+        which restores an EXISTING seat and refuses a caller that holds
+        no membership row.
+
+        LIFECYCLE BROADCAST: fired ONLY when the seat actually changed
+        (a grant that INSERTED the row, or one that restored a LEFT
+        row) — an idempotent grant does NOT re-broadcast
+        ``room_joined`` (the SSE channel would otherwise repeat a join
+        the room already knows). Best-effort, content-free (ids + role
+        only), after the durable commit.
+
+        LOCK ORDER (load-bearing): ``SYSTEM_ROOM_LOCK_KEY`` (the
+        tree/global-room reconcile lock), IF THE CALLER HOLDS IT, is
+        taken BEFORE this per-room lock — never the reverse (the same
+        rule :meth:`rejoin_room` documents). Do NOT re-acquire the
+        per-room lock around a call to this method: it is a plain
+        ``asyncio.Lock`` (non-reentrant).
+        """
+        lock = await self.get_room_lock(room_id)
+        async with lock:
+            result = await asyncio.to_thread(
+                self._repo.grant_room_seat,
+                room_id=room_id,
+                instance_id=instance_id,
+                joiner_tree_root=joiner_tree_root,
+                agent_id=agent_id,
+                base_name=base_name,
+            )
+        if result.get("granted") is True or result.get("rejoined") is True:
+            # F-3 lifecycle broadcast — content-free, the SAME payload
+            # shape join_room / notify_spawn_join emit.
+            await self._notify_lifecycle(
+                room_id=room_id,
+                kind="room_joined",
+                data={
+                    "room_id": room_id,
+                    "instance_id": instance_id,
+                    "role": result.get("role") or ROLE_CHILD,
+                },
+            )
+        return result
+
+    async def ari_seat_inventory(self) -> dict[str, Any]:
+        """THE seat-inventory census (off-loop) — RAW facts.
+
+        See :meth:`RoomRepository.ari_seat_inventory`: the default
+        channel's payload, every membership row (ACTIVE and LEFT) and
+        every Ari instance row. No classification happens here — the
+        policy layer decides what "live" means.
+        """
+        return await asyncio.to_thread(self._repo.ari_seat_inventory)
 
     async def list_reclaimable_member_instance_ids(
         self, *, room_id: str

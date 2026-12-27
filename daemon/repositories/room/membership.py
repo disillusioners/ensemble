@@ -86,6 +86,7 @@ __all__ = [
     "RoomJoinMemberCapError",
     "RoomJoinRoomCapError",
     "RoomJoinNotAMemberError",
+    "RoomGrantNotEligibleError",
     "RoomLeaveOwnerError",
     "RoomJoinSpec",
     "sanitize_member_name",
@@ -93,6 +94,7 @@ __all__ = [
     "validate_room_join",
     "join_room_in_session",
     "rejoin_room_member_in_session",
+    "grant_room_seat_in_session",
     "select_stalest_idle_seat_id",
     "list_reclaimable_member_instance_ids",
     "restore_eligibility",
@@ -203,6 +205,28 @@ class RoomJoinNotAMemberError(RoomJoinError):
     """
 
 
+class RoomGrantNotEligibleError(RoomJoinError):
+    """The GRANT's target is not eligible for a seat.
+
+    The GRANT primitive (:func:`grant_room_seat_in_session`) mints the
+    membership row a live instance never had — the defect state the
+    Ari-room rebuild exists to repair. It is fail-closed on the
+    TARGET:
+
+    * the instance row is ABSENT (nothing can be seated for an
+      instance that does not exist — the seat would outlive its
+      holder), or
+    * the instance row's ``agent_id`` is not an Ari agent id
+      (:data:`~daemon.repositories.room.models.ARI_ROOM_JOIN_AGENT_IDS`)
+      — the agent id comes from the ROW, never from a caller's claim.
+
+    A subclass of :class:`RoomJoinError` on purpose: every existing
+    catch site (``except RoomJoinError``) already handles the whole
+    admission family, so the new refusal cannot escape a handler that
+    the five pinned refusals are caught by.
+    """
+
+
 class RoomLeaveOwnerError(Exception):
     """Leave refused for the OWNER row — the owner membership is
     retired only WITH the room (D2; the purge is the only remover).
@@ -283,12 +307,27 @@ def validate_room_join(
        conjunct, and ``agent_id=None`` admits nothing.
     4. ``COUNT(members WHERE state=active) < ROOM_MAX_MEMBERS`` — the
        owner's seeded row COUNTS, LEFT rows are FREE
-       (→ :class:`RoomJoinMemberCapError`)
+       (→ :class:`RoomJoinMemberCapError`). **THE DEFAULT CHANNEL IS
+       EXEMPT** (see below); every other conjunct is unchanged.
     5. the tree's active-room budget — ACTIVE rooms sharing the
        room's ``tree_root_id``, EXCLUDING the target room, must be
        ``< ROOM_MAX_ACTIVE_ROOMS_PER_TREE``
        (→ :class:`RoomJoinRoomCapError`; counting base recorded in
        decisions appendix A-P2-1)
+
+    THE MEMBER-CAP EXEMPTION (defect C; the nest-room plan's R-1
+    ruling, adopted by the decision ledger D-ARR-5): the cap conjunct
+    is SKIPPED for the default channel (:func:`is_global_system_room`
+    — the ONE predicate). WHY: the default channel is the NEST-WIDE
+    channel every live Ari is REQUIRED to hold a seat in; the
+    16-seat economy is inherited from the per-TREE room model and
+    does not apply to the one channel that is not tree-scoped. The
+    measured failure this fixes: a legitimate live seat was refused
+    because 16 ACTIVE seats were held by instances that would never
+    use them (the eviction chain had nothing evictable left), so the
+    channel's own required-membership rule was defeated by a budget
+    rule from a different scope. A TOPIC room keeps the cap, the same
+    typed :class:`RoomJoinMemberCapError` and the same message text.
 
     Returns the detached room payload on success.
     """
@@ -332,20 +371,27 @@ def validate_room_join(
                 f"{room.tree_root_id!r} for room={room_id} (rooms are "
                 f"tree-scoped; cross-tree joins fail closed)"
             )
-        active_members = len(
-            session.exec(
-                select(ChatRoomMember).where(
-                    ChatRoomMember.room_id == room_id,
-                    ChatRoomMember.state == RoomMemberState.ACTIVE.value,
-                )
-            ).all()
-        )
-        if active_members >= ROOM_MAX_MEMBERS:
-            raise RoomJoinMemberCapError(
-                f"room join refused: room={room_id} already has "
-                f"{active_members} active members (ROOM_MAX_MEMBERS="
-                f"{ROOM_MAX_MEMBERS}; owner counts, LEFT rows are free)"
+        # CONJUNCT 4 — the member cap. THE DEFAULT CHANNEL IS EXEMPT
+        # (defect C / D-ARR-5): the cap is a per-TREE room economy and
+        # the default channel is the NEST-WIDE channel every live Ari
+        # must hold a seat in — a legitimate seat must never be refused
+        # because of seats that will never be used. A TOPIC room keeps
+        # the cap, the same typed error and the same message text.
+        if not is_global_system_room(room):
+            active_members = len(
+                session.exec(
+                    select(ChatRoomMember).where(
+                        ChatRoomMember.room_id == room_id,
+                        ChatRoomMember.state == RoomMemberState.ACTIVE.value,
+                    )
+                ).all()
             )
+            if active_members >= ROOM_MAX_MEMBERS:
+                raise RoomJoinMemberCapError(
+                    f"room join refused: room={room_id} already has "
+                    f"{active_members} active members (ROOM_MAX_MEMBERS="
+                    f"{ROOM_MAX_MEMBERS}; owner counts, LEFT rows are free)"
+                )
         sibling_rooms = len(
             session.exec(
                 select(ChatRoom).where(
@@ -378,6 +424,7 @@ def join_room_in_session(
     base_name: str,
     role: str = RoomMemberRole.CHILD.value,
     agent_id: str | None = None,
+    event_extra: dict[str, Any] | None = None,
 ) -> ChatRoomMember:
     """Build the membership row INSIDE the caller's transaction.
 
@@ -394,6 +441,14 @@ def join_room_in_session(
     ``UNIQUE`` constraint remains the DB-level backstop and surfaces
     as :class:`MemberNameCollisionError` via the repository's typed
     integrity classifier.
+
+    ``event_extra`` is the AUDIT seam: extra keys merged into the
+    durable ``room_join`` Event's JSON data (the GRANT primitive passes
+    ``{"granted": True}`` so an operator can tell a GRANT from a
+    RESTORE). It exists so the grant and the join cannot drift: both
+    write the SAME event through the SAME code path. The default
+    (``None``) keeps the join's event data byte-identical to what it
+    always was.
     """
     # The room row is read FIRST — before any pending add — so no
     # query-invoked autoflush fires after the membership row is
@@ -444,6 +499,7 @@ def join_room_in_session(
                     "room_id": room_id,
                     "instance_id": instance_id,
                     "member_name": final_name,
+                    **(event_extra or {}),
                 }
             ),
             created_at=datetime.now(timezone.utc),
@@ -795,6 +851,170 @@ def rejoin_room_member_in_session(
         base_name=resolved_base,
         role=role,
         agent_id=agent_id,
+    )
+    return row, True
+
+
+# ── The GRANT primitive (defect B-i) ───────────────────────────────────────
+#
+# A GRANT is NOT a rejoin. The rejoin restores a seat the participant
+# HAD (``allow_insert=False`` for the agent-facing verb; the internal
+# ``allow_insert=True`` is the turn-start re-assert's missing-row
+# backstop). The GRANT is the EXPLICIT, AUDITED primitive that mints the
+# row an instance never had — the defect state the Ari-room rebuild
+# exists to repair ("a live instance holding NO membership row").
+#
+# WHY IT IS DISTINCT (D-ARR-2): the rejoin's own refusal text ("an
+# explicit rejoin restores an existing seat, never grants one") stays
+# TRUE for the rejoin; the grant is a different, deliberately-named
+# write with its own audit marker (``granted: true`` on the durable
+# ``room_join`` Event) so an operator can tell a grant from a restore.
+
+
+def _resolve_insert_base_name(
+    session: Session,
+    *,
+    room_id: str,
+    instance_id: str,
+    base_name: str | None,
+) -> str:
+    """The base name an INSERTED membership row would take.
+
+    ONE implementation, shared by the rejoin's insert branch and the
+    grant's insert branch (the two cannot drift): the caller's
+    ``base_name`` when given, else the tier-4 short-id registry
+    (8 → 12 → 16 hex chars of ``instance_id``, first free prefix).
+    The per-room SUFFIX is applied later, inside
+    :func:`join_room_in_session` (the registry itself).
+    """
+    if base_name is not None:
+        return base_name
+    registered: set[str] = set(
+        session.exec(
+            select(ChatRoomMember.member_name).where(
+                ChatRoomMember.room_id == room_id
+            )
+        ).all()
+    )
+    return _short_id_member_name(instance_id, registered)
+
+
+def grant_room_seat_in_session(
+    session: Session,
+    *,
+    room_id: str,
+    instance_id: str,
+    base_name: str | None = None,
+    role: str = RoomMemberRole.CHILD.value,
+    agent_id: str | None = None,
+) -> tuple[ChatRoomMember, bool]:
+    """GRANT a seat INSIDE the caller's transaction — three states.
+
+    The GRANT primitive (defect B-i / D-ARR-2). Distinct from
+    :func:`rejoin_room_member_in_session`'s restore semantics:
+
+    * **row ``state=active``** — a NO-OP: the same row is returned with
+      ``False``; NO write, NO event. An idempotent grant must not
+      re-broadcast a seat the room already knows about.
+    * **row ``state=left``** — REACTIVATED in place: ``state=active``,
+      the ``member_name`` is KEPT (the per-room name is the
+      participant's durable identity), both cursors are KEPT, the
+      ``role`` is KEPT, ``agent_id`` is filled only when the row had
+      none, and ``joined_at`` is refreshed. This is EXACTLY the
+      rejoin's semantics — the grant subsumes the restore and says so.
+    * **no row** — INSERTED through the tier-4 naming registry, by
+      DELEGATING to :func:`join_room_in_session` (the same mechanics as
+      a join — one implementation, so a grant-insert and a join cannot
+      drift). The durable ``room_join`` Event of that insert carries
+      ``"granted": true`` in its JSON data: the AUDIT distinction (a
+      GRANT is not a RESTORE).
+
+    Room resolution is fail-closed and typed: absent/purged room →
+    :class:`RoomJoinUnknownRoomError`; ``state != active`` →
+    :class:`RoomJoinRoomStateError`. This function NEVER creates a
+    room — a grant without a room is a refusal, not a birth.
+
+    The ELIGIBILITY guard (the instance row must exist and must be an
+    Ari) lives in the CALLER
+    (:meth:`~daemon.repositories.room.repository.RoomRepository.grant_room_seat`
+    — it owns the instance lookup); this primitive is the mechanics
+    only.
+
+    Returns:
+        ``(member_row, changed)`` — ``changed`` is ``True`` exactly when
+        a row was inserted or a LEFT row was reactivated.
+    """
+    from daemon.repositories.event.models import Event, EventKind
+
+    room = session.get(ChatRoom, room_id)
+    if room is None:
+        raise RoomJoinUnknownRoomError(
+            f"room grant refused: room={room_id} not found (absent or "
+            f"purged — R2: purged rooms are nonexistent)"
+        )
+    if room.state != RoomState.ACTIVE.value:
+        raise RoomJoinRoomStateError(
+            f"room grant refused: room={room_id} state={room.state!r} "
+            f"(only active rooms admit members)"
+        )
+
+    member = session.get(ChatRoomMember, (room_id, instance_id))
+    if member is not None and member.state == RoomMemberState.ACTIVE.value:
+        # Idempotent: already seated. NO write, NO event.
+        return member, False
+
+    if member is not None:
+        # LEFT → ACTIVE, in place. Name + cursors + role kept;
+        # joined_at refreshed; agent_id only filled when absent. The
+        # restore's own event shape (a restore is NOT a grant — the
+        # audit marker belongs to the INSERT branch only).
+        now = datetime.now(timezone.utc)
+        member.state = RoomMemberState.ACTIVE.value
+        member.joined_at = now.isoformat()
+        if member.agent_id is None and agent_id is not None:
+            member.agent_id = agent_id
+        session.add(member)
+        session.add(
+            Event(
+                instance_id=room.owner_instance_id,
+                kind=EventKind.ROOM_JOIN.value,
+                data=json.dumps(
+                    {
+                        "room_id": room_id,
+                        "instance_id": instance_id,
+                        "member_name": member.member_name,
+                    }
+                ),
+                created_at=now,
+            )
+        )
+        _event_registry_record(
+            "event_bus:room_join",
+            instance_id=instance_id,
+            room_id=room_id,
+        )
+        return member, True
+
+    # No row at all — this is the GRANT (the seat the instance never
+    # had). Delegation ON PURPOSE: the insertion (suffix registry + row
+    # + the room_join event/observation, in THIS session) is exactly the
+    # join mechanics — one implementation, so a grant-insert and a
+    # join cannot drift. The extra ``granted`` key is the audit
+    # marker that tells a grant from a restore.
+    resolved_base = _resolve_insert_base_name(
+        session,
+        room_id=room_id,
+        instance_id=instance_id,
+        base_name=base_name,
+    )
+    row = join_room_in_session(
+        session,
+        room_id=room_id,
+        instance_id=instance_id,
+        base_name=resolved_base,
+        role=role,
+        agent_id=agent_id,
+        event_extra={"granted": True},
     )
     return row, True
 
