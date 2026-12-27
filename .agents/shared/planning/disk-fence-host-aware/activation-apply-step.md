@@ -71,3 +71,70 @@ That sentence's worktree-qualification claim is hereby marked **VOID**: a regist
 
 ## 5. Seeder comparison anchor
 `daemon/services/skill_seed_service.py:216` defines `_version_lt` (numeric semver tuple comparison); the call site guarding the refresh is at `:436` (`elif _version_lt(existing.template_version, entry.version)`).
+
+## 6. WHICH SURFACE IS THE GATE (prose fence vs hard deletion gate)
+
+`NEVER_RECLAIMABLE` (daemon/services/disk_watchdog/fences.py:397) is a PROSE
+fence. It is consumed ONLY to build the FENCE_TEXT line (`fences.py:407`,
+`"; ".join(NEVER_RECLAIMABLE)`), which the lane skill carries as instructions.
+It is NOT a deletion gate and it is NOT the protected set.
+
+The HARD deletion gate is the shell fence
+(`scripts/maintenance/disk_sweep_fence.sh`): it alone decides whether a
+candidate may be deleted. The daemon-side resolver
+(`fences.py::_parse_host_facts`) mirrors it for the DISPATCH pins, and when
+the two ever disagree the sh fence wins.
+
+CONSEQUENCE FOR PARITY WORK — a divergence between the two parsers is
+triaged against the RIGHT surface:
+  * the sh fence's parse is the CONTRACT; the daemon-side parser must be
+    brought INTO LINE with it. The daemon side may never NARROW the
+    protected set on its own (the Unicode-whitespace divergence of the
+    polish round was exactly that: the daemon read "/tmp/a b" where the
+    fence read "/tmp/a<NBSP>b", and both answered "ok");
+  * a sh-side defect is a DELETION-SAFETY defect and is fixed in the sh
+    fence;
+  * a daemon-side defect is a DISPATCH-PIN defect and is fixed in
+    fences.py;
+  * never "fix" a sh-side parse by relaxing the daemon-side parser's rules
+    (that would move the divergence instead of closing it).
+
+## 7. ACTIVATION PREREQUISITES (the operator confirms before the next release)
+
+1. The facts file ships with the release:
+   * `ensemble.spec:41` carries `('scripts/maintenance/disk_sweep_host_facts',
+     'scripts/maintenance')` in the datas (frozen-binary payload);
+   * the upgrade-journal manifest carries the same path
+     (`daemon/tools/upgrade_journal.py:6225`);
+   * the executor family lists it (`scripts/upgrade/executor_family.sh:127`).
+   A FROZEN binary resolves it next to the executable (`sys.frozen` fallback,
+   `fences.py:170-172`); a source tree resolves it repo-root-relative
+   (`fences.py:177`).
+2. The prod `.env` MUST set the host key (documented at
+   `.env.prod.example:219-220`):
+   * `DISK_SWEEP_FENCE_HOST` — the host key for the protected set (it
+     overrides `hostname -s`);
+   * `DISK_SWEEP_FENCE_HOST_FACTS` — ONLY when the facts file is not at the
+     default location.
+   WITHOUT a resolvable host key the fence resolves the host as UNRESOLVED
+   and refuses EVERY candidate (fail-closed) — it never falls through to an
+   empty protected set.
+3. The facts file's host records (the `nea` key and the Mac protected list)
+   are PROPOSED and need the operator's confirmation — the checklist in
+   section 3 above. The activation is NOT complete until that confirmation
+   is recorded.
+
+## 8. VERIFYING THE APPLY-STEP
+
+    bash .agents/shared/planning/disk-fence-host-aware/verify-apply-step.sh
+
+Checks that all 4 OLD hunks are present in the `v0.32.57` body and all 4 NEW
+hunks in the current body (rc 0 on success, rc 1 otherwise). Its self-test is
+ENV-GATED:
+
+    VERIFY_APPLY_STEP_SELFTEST=1 bash .agents/shared/planning/disk-fence-host-aware/verify-apply-step.sh
+
+The self-test feeds a doc with a BOGUS NEW block and MUST exit 1
+("SELFTEST: correctly failed on bogus NEW block"). It is a negative control
+for the VERIFIER (it proves the verifier can fail), not a check of the
+apply-step itself.
