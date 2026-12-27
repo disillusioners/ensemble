@@ -166,6 +166,7 @@ fence. A network-level guard is out of this lane's scope.
 - §9.2: the fidelity acknowledgement (§8 above).
 - §9.3: the auth-off DB-ARM refusal (the Emperor may relax it; if not given, the
   refusal stands as shipped).
+- **Arming hold (front door, 2026-12-27):** until the Ari Room rebuild ships (v0.33.1), an ARMED flag makes the hourly sweep post into TODAY's room — member cap + a failing seat re-assert, `@` to a completed seat bounces — so arming before v0.33.1 is NOT recommended; the sweep's board note remains the home of record either way.
 
 ## 11. Room-side dependencies (inputs to the room-improvement lane)
 
@@ -176,5 +177,3 @@ lane owns:
 - member cap + seat re-assert failing;
 - a live Ari root that lost its seat (wi-e7a904a6);
 - nudge unread-count including the author's own posts.
-EOF
-echo "written"; wc -l docs/runbooks/empress-love.md

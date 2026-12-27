@@ -158,8 +158,14 @@ brief-m1.md … brief-m5.md}` + this handoff.
   fails the append and leaves a granted seat with no post — harmless (a live Ari is entitled to the seat; the grant is idempotent).
 - **ROUND 2 — the caught-up guard's accepted consequence**: in the GAP case the author's own post stays above its cursor ⇒ the
   self-inclusive `unread_count` (no production caller found; the nudge/digest/FOR-YOU all exclude self) counts it, and the boot tag
-  re-derivation carries the (member, own tagged row) pair as an over-inclusive candidate — the boot regen is PURE (counts only, never
-  routes or wakes). The alternative (dropping the advance) would make that true for EVERY author; the guard confines it to gapped ones.
+  re-derivation carries the (member, own tagged row) pair as an over-inclusive candidate. **That pair is harmless ONLY because the F-1
+  target filter drops non-targets**: `run_room_boot_regen` (daemon/repositories/room/boot.py:41-66) is PURE (it counts and never
+  routes), BUT the wired `boot_deliver` (daemon/services/room_delivery.py:2034, wired at daemon/manager.py:6014) DOES route the same
+  `derive_undelivered_tagged` candidates — the F-1 gate (room_delivery.py:2039-2049, the non-target skip at :2125-2138) drops an
+  untagged member / addressed-only addressee, so the own-row pair never reaches a lane. (The reason the advance is kept is NOT an
+  agent-facing unread echo — there is none: `room_read` carries no unread/count and `unread_count` has zero production callers; it
+  is the two SELF-INCLUSIVE cursor readers.) The alternative (dropping the advance) would make that true for EVERY author; the
+  guard confines it to gapped ones.
 - **ROUND 2 — the AM-12 blind spot**: the room-list knob's AST pin ("consulted in EXACTLY ONE branch") cannot see the census's gate (a
   helper call is not a Name load); the census's obedience is pinned BEHAVIOURLY (knob-OFF ⇒ 404) instead. A future third anchor-less
   consumer must add a behavioural pin of its own — the AST pin alone no longer proves "one anchor-less path".
@@ -195,14 +201,16 @@ brief-m1.md … brief-m5.md}` + this handoff.
 ## How to verify (on the MERGED tree)
 
 ```bash
-WT=/home/nea/ensemble-src-wt-ari-room-rebuild   # tip 07528267a
+WT=/home/nea/ensemble-src-wt-ari-room-rebuild   # the LANDING merge commit (the commit carrying this file:
+                                                 #   git log --merges -1 --format=%H) - it merges origin/latest
+                                                 #   7f6cc0b25 into feature/ari-room-rebuild; the round-2 code tip is 1b692482f
 cd "$WT"
 # 1. the three registered packs (each prints RESULT: PASS|FAIL|TIMEOUT; exit 0/1/124)
-timeout 300 bash test/packs/ari_room_rebuild_a_substrate_context_unit_test.sh   # 139 nodes, measured 179 s
+timeout 300 bash test/packs/ari_room_rebuild_a_substrate_context_unit_test.sh   # 142 nodes, measured 195 s
 timeout 300 bash test/packs/ari_room_rebuild_b_delivery_tools_unit_test.sh      # 168 nodes (+1 deselected base red), 166 s
-timeout 300 bash test/packs/ari_room_rebuild_c_consumer_integration_unit_test.sh # 243 nodes, 219 s
+timeout 300 bash test/packs/ari_room_rebuild_c_consumer_integration_unit_test.sh # 244 nodes, 218 s
 # 2. the room family (71 files; the lane's runner + its red set live in /home/nea/ensemble-scratch/pytest-ari-room-rebuild/)
-bash /home/nea/ensemble-scratch/pytest-ari-room-rebuild/run_family.sh verify    # expect: 5 failed / 1312 passed / 2 skipped
+bash /home/nea/ensemble-scratch/pytest-ari-room-rebuild/run_family.sh verify    # expect: 5 failed / 1315 passed / 2 skipped
 # 3. the red set-diff (the five reds must be test-id-identical to base.reds)
 diff <(sed 's/ - .*//' /home/nea/ensemble-scratch/pytest-ari-room-rebuild/base.reds | sort -u) \
      <(sed 's/ - .*//' /home/nea/ensemble-scratch/pytest-ari-room-rebuild/verify.reds | sort -u)   # empty = net-new reds 0
@@ -210,7 +218,8 @@ diff <(sed 's/ - .*//' /home/nea/ensemble-scratch/pytest-ari-room-rebuild/base.r
 PYTHONPATH=$PWD ENSEMBLE_SELF_ENV=dev ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ENSEMBLE_RAM_GUARD=0 PYTHONDONTWRITEBYTECODE=1 \
   ./.venv/bin/python -m pytest -p no:cacheprovider -q tests/unit/services/test_ari_room_rebuild_integration.py
 ```
-**Measured at the round-2 code tip `1b692482f`:** packs **A PASS 142 (195.11 s) · B PASS 168 + 1 deselected base red (160.87 s) · C PASS
+**Measured at the round-2 code tip `1b692482f`; the LANDING merge commit (this file's carrier) adds only the upstream
+`origin/latest` `7f6cc0b25` content + these docs — the lane's own numbers are unchanged by it.** Packs **A PASS 142 (195.11 s) · B PASS 168 + 1 deselected base red (160.87 s) · C PASS
 244 (217.85 s)** — all under the ~240 s house bound (C is closest). Room family (71 files): **5 failed / 1315 passed / 2 skipped** (323.58 s)
 — the five reds **test-id-identical to `base.reds`** (`diff` empty ⇒ net-new 0). The acceptance item: **10 passed** (15.79 s). F2's knob
 test: 1 passed. F1's guard mutant (remove `AND last_read_seq >= :seq - 1`): the gapped test AND the re-pointed re-derivation pin go **RED**;
@@ -227,14 +236,21 @@ bash /home/nea/ensemble-scratch/pytest-ari-room-rebuild/fullsuite-tip/run_full_s
 #         misc=the other tests/unit/*/ dirs · tl1..tl5 = the 763 toplevel files in /home/nea/ensemble-scratch/fullsuite/toplist_a{a..e}
 ```
 Per shard at `1b692482f`: services 84F+5E · repos 50F · tools 45F · misc 21F+9E · tl1 104F+21E · tl2 46F · tl3 32F · tl4 28F · tl5 0 ⇒
-**445 red ids** (after cleaning the xdist-glued `message_processing_errors` log noise out of the `-rfE` lines). **BASE ATTRIBUTION** (the
-front door's recipe — the base tree has no `.venv`; a `git archive cccfeb009 | tar -x` export + the integration tree's venv python with
-`PYTHONPATH=$EXPORT`, batched per shard, never one process per id): **416 red at base · 29 green-at-base that PASS on a verbatim tip
-re-run (xdist/order flakes in files this lane never touched) · 0 unattributed · NET-NEW = 0**. Per-id verdicts with the base/tip columns:
-`/home/nea/ensemble-scratch/pytest-ari-room-rebuild/fullsuite-attributed.reds`. The one lane-caught red of round 1
-(`test_tool_usage_digest_registration::test_committed_bundle_equals_generator_output` — green at base, red at the round-1 tip) is **GREEN
-at this tip** (F5). Expected full-suite shape for the re-verify tester: ≈445 ± a few composition-dependent reds, every one either
-red-at-base or a verbatim-re-run passer.
+**445 red ids in the developer's run** (after cleaning the xdist-glued `message_processing_errors` log noise out of the `-rfE`
+lines); tester-B2's independent 9-shard run measured **438** — the union of the two runs is **451 ids** (432 common · 13
+only-developer · 6 only-B2). **BASE ATTRIBUTION, CORRECTED per tester-B2 (TEST: PASS)** — the front door's recipe (the base tree has no
+`.venv`; a `git archive cccfeb009 | tar -x` export + the integration tree's venv python with `PYTHONPATH=$EXPORT`, batched per shard,
+never one process per id): **402 red-at-base · 9 flaky (green at base AND green on an alone/verbatim re-run) · 40 pre-existing-shape
+(pass INSIDE the full shard at base, fail in the small-batch shape at BOTH trees — order-dependent) · 0 unattributed · NET-NEW = 0**.
+Label corrections applied: **21 of the developer's 29 "flaky" were RED-AT-BASE** (an identical 21-id red set at tip and base in the
+same shape ⇒ relabelled), the **6 B2-only tip reds were added as red-at-base** (all red at base in the identical shape), and the
+**40 shape ids were relabelled `pre-existing-shape`**. Note on B2's 13 only-developer ids: 6 red at both trees, 7 green at both in the
+13-id shape — but 6 of those 7 are ALSO in B2's 21 (red at both trees in the 29-id shape): they are ORDER-SENSITIVE (red in one
+small-batch shape, green in another, identically at base and tip) and are NOT lane-caused by any reading. Per-id verdicts with the
+base/tip columns: `/home/nea/ensemble-scratch/pytest-ari-room-rebuild/fullsuite-attributed.reds` (451 rows). The one lane-caught red of
+round 1 (`test_tool_usage_digest_registration::test_committed_bundle_equals_generator_output` — green at base, red at the round-1 tip) is
+**GREEN at this tip** (F5). Expected full-suite shape for the re-verify tester: ≈438–451 reds depending on the shard composition,
+every one either red-at-base, pre-existing-shape or an alone/verbatim passer.
 
 **The named mutants and the test that kills each** (every leg measured RED on the named seam revert):
 | Mutant | Killed by |

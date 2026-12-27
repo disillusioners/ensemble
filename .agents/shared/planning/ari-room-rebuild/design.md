@@ -225,10 +225,18 @@ Both lines also state, in one sentence, that the default channel is SILENT (noth
   nudge's own-post filter, the digest's excluding-self count, the FOR-YOU author conjunct) are what keep an author's
   OWN post out of "unread" — the advance was never what made that true. Dropping the advance entirely was the other
   admissible choice; the guarded advance was kept because it still gives a CAUGHT-UP author the truthful "you have read
-  what you wrote" cursor (the `room_read` unread echo is not self-excluding) while REFUSING to swallow another seat's
-  message for a GAPPED author. The accepted consequence: in the gap case the author's own post stays above their
-  cursor ⇒ the self-inclusive `unread_count` counts it and the boot re-derivation surfaces the (member, own tagged row)
-  pair as an over-inclusive candidate (the boot regen is PURE — it counts, it never routes or wakes).
+  what you wrote" cursor while REFUSING to swallow another seat's message for a GAPPED author. **The reason the advance is
+  kept is NOT an agent-facing unread echo — there is none: `room_read`'s body carries no unread/count, and `unread_count`
+  has ZERO production callers.** The reason is the two SELF-INCLUSIVE readers of the cursor: the boot tag re-derivation's
+  candidate set (`derive_undelivered_tagged`) and the self-inclusive `unread_count` — for a CAUGHT-UP author the advance keeps
+  their own row from sitting above their cursor there (for a gapped author it must not move, so another seat's row stays
+  visible). The accepted consequence: in the gap case the author's own post stays above their cursor ⇒ the self-inclusive
+  `unread_count` counts it and the boot re-derivation surfaces the (member, own tagged row) pair as an over-inclusive
+  candidate. **That pair is harmless ONLY because the F-1 target filter drops non-targets**: `run_room_boot_regen`
+  (daemon/repositories/room/boot.py:41-66) is PURE (it counts and never routes), BUT the wired `boot_deliver`
+  (daemon/services/room_delivery.py:2034, wired at daemon/manager.py:6014) DOES route the same
+  `derive_undelivered_tagged` candidates — it is the F-1 gate (room_delivery.py:2039-2049, the non-target skip at
+  :2125-2138) that drops an untagged member / addressed-only addressee, so the own-row pair never reaches a lane.
 * The nudge text says WHO: "📬 Nudge: 1 unread message(s) in 'topic' — 1 from c08f1e77 — consider checking your team chat."
   and the (a2) reminder: "You have 1 unread message(s) in 'topic' — 1 from c08f1e77." (the default channel never
   appears in either — it is excluded from the scan).

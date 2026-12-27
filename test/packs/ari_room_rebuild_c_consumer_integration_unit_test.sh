@@ -17,7 +17,7 @@
 #   tests/unit/routers/test_room_seat_inventory_api.py               (all)
 #   tests/unit/services/test_ari_room_rebuild_integration.py          (all)
 #   tests/unit/repositories/test_room_created_broadcast.py            (all)
-#   Total: 243 nodes.
+#   Total: 244 nodes.
 # =============================================================================
 set -u
 

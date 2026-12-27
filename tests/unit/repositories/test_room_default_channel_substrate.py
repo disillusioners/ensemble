@@ -568,7 +568,9 @@ def test_the_append_advances_only_the_authors_own_read_cursor(
 
     "You have read what you wrote" — the author's own post is never
     "unread" for them (in the nudge, in the digest, in room_read's
-    unread echo). ANOTHER member's cursor must NOT move.
+    the two SELF-INCLUSIVE cursor readers - the boot tag re-derivation's candidate set and the
+    self-inclusive unread_count (which has NO production caller; `room_read` carries no unread echo).
+    ANOTHER member's cursor must NOT move.
     """
     topic = make_room(
         repo,
