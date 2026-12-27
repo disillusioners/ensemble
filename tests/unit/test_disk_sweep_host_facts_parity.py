@@ -180,7 +180,7 @@ def test_dual_parse_parity(tmp_path, monkeypatch, interp, name, body):
     facts.write_bytes(body.encode())
     # normalize CRLF written as bytes already
     for host in ("nea", "mac", "unknownhost"):
-        sh_status, sh_prot, sh_roots, sh_r = _run_sh(facts, host, interp)
+        sh_status, sh_prot, _, sh_r = _run_sh(facts, host, interp)
         py_status, py_prot, _ = _run_py(facts, host, monkeypatch)
         assert sh_status == py_status, (name, host, sh_status, py_status)
         assert sh_prot == py_prot, (name, host, sh_prot, py_prot)

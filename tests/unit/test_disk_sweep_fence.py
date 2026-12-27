@@ -602,7 +602,7 @@ def test_mixed_run_exits_4(fx):
 # ─── B1 named fixtures (CASE-1/2/3/1R) ───────────────────────────────────────
 def test_b1_case1_false_positive_guard(fx):
     tmp, home, root = fx
-    repo = make_repo(root, "foo")
+    make_repo(root, "foo")
     foobar = root / "foobar"
     foobar.mkdir()
     cands = root / "cands.txt"
@@ -617,7 +617,7 @@ def test_b1_case1_false_positive_guard(fx):
 
 def test_b1_case2_trailing_slash_refused(fx):
     tmp, home, root = fx
-    repo = make_repo(root, "foo")
+    make_repo(root, "foo")
     cands = root / "cands.txt"
     cands.write_text(str(root / "foo") + "/\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
@@ -630,7 +630,7 @@ def test_b1_case2_trailing_slash_refused(fx):
 
 def test_b1_case3_descendant_refused(fx):
     tmp, home, root = fx
-    repo = make_repo(root, "foo")
+    make_repo(root, "foo")
     (root / "foo" / "bar").mkdir()
     cands = root / "cands.txt"
     cands.write_text(str(root / "foo" / "bar") + "\n")
@@ -660,7 +660,7 @@ def test_b1_case1r_prefix_of_registered(fx):
     shape is pinned by test_m1_ancestor_of_registered_worktree_is_refused.)
     """
     tmp, home, root = fx
-    repo = make_repo(root, "foo")
+    make_repo(root, "foo")
     cands = root / "cands.txt"
     cands.write_text(str(root / "fo") + "\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)

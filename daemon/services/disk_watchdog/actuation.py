@@ -434,11 +434,6 @@ class Actuator:
         skill_repo = None
         bank_repo = None
         project_repo = None
-        used_explicit_provider = (
-            self._skill_repo_provider is not None
-            or self._skill_bank_repo_provider is not None
-            or self._project_repo_provider is not None
-        )
         try:
             if self._skill_repo_provider is not None:
                 skill_repo = self._skill_repo_provider()
