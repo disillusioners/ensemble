@@ -107,6 +107,17 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
     if job_queue_service is None:
         job_queue_service = getattr(manager, "_job_queue_service", None)
 
+    # D-ARR-9 (the sweep consumer): the manager owns the room chat
+    # service and the delivery service (manager.py builds both). Both
+    # are threaded into the delivery leg so the tagged live Ari is
+    # WOKEN through the delivery lane's system-producer seam — the
+    # measured defect was that the service-level append only WRITES the
+    # row. ``None`` (a bare engine, a stub manager) keeps today's
+    # append-only behaviour; the room post stays best-effort and the
+    # board note stays the home of record (D-ARR-10).
+    room_service = getattr(manager, "_room_chat_service", None)
+    delivery_service = getattr(manager, "_room_delivery_service", None)
+
     import daemon.constants as dc
 
     project_id = getattr(manager, "project_id", None) or dc.SYSTEM_DEFAULT_PROJECT_ID
@@ -228,6 +239,8 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
                     try:
                         await deliver_to_room(
                             engine=engine,
+                            room_service=room_service,
+                            delivery_service=delivery_service,
                             message=getattr(receipt, "board_note_ref", {}).get("text", "")
                             if isinstance(getattr(receipt, "board_note_ref", None), dict)
                             else "",
@@ -258,6 +271,8 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
                 try:
                     outcome = await deliver_to_room(
                         engine=engine,
+                        room_service=room_service,
+                        delivery_service=delivery_service,
                         message=getattr(receipt, "board_note_ref", {}).get("text", "")
                         if isinstance(getattr(receipt, "board_note_ref", None), dict)
                         else "",
