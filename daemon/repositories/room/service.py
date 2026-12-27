@@ -224,13 +224,27 @@ class RoomChatService:
         )
         # F-3 lifecycle broadcast — content-free (ids only; the room
         # NAME is deliberately NOT carried onto the SSE channel).
+        #
+        # THE NESTED PAYLOAD (anomaly cfc83459, pre-existing since
+        # 2026-11-16): the repository returns the PAIR
+        # ``{"room": {...}, "owner_member": {...}}``
+        # (``RoomRepository.create_room``), so the three ids must be
+        # read off the NESTED ``room`` payload — reading them off the
+        # OUTER pair yielded ``""`` for every one of them and the
+        # ``room_created`` broadcast has carried EMPTY ids since it
+        # landed. With ``room_join`` creating channels (the create is
+        # audited), an empty-id broadcast is an audit hole on a live
+        # path. The room NAME is still NOT carried (ids only).
+        created_room = (room or {}).get("room") or {}
         await self._notify_lifecycle(
-            room_id=str(room.get("room_id") or ""),
+            room_id=str(created_room.get("room_id") or ""),
             kind="room_created",
             data={
-                "room_id": str(room.get("room_id") or ""),
-                "tree_root_id": str(room.get("tree_root_id") or ""),
-                "owner_instance_id": str(room.get("owner_instance_id") or ""),
+                "room_id": str(created_room.get("room_id") or ""),
+                "tree_root_id": str(created_room.get("tree_root_id") or ""),
+                "owner_instance_id": str(
+                    created_room.get("owner_instance_id") or ""
+                ),
             },
         )
         return room

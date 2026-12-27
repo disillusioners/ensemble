@@ -759,11 +759,22 @@ async def test_reconcile_retired_legacy_room_is_filtered_from_the_live_view(engi
     assert legacy in {m["room_id"] for m in listed_all}, listed_all
 
     # the block builder skips it too (the render-site belt).
+    #
+    # RE-POINTED (M5, 2026-12-27): after the rebuild the DEFAULT CHANNEL
+    # is SILENT by design, so an instance whose ONLY live membership is
+    # the default channel gets NO block at all — the reconcile carried
+    # this member into the global room, which used to be the only
+    # renderable membership. The render-site belt is therefore "the
+    # legacy room NEVER appears" — vacuously true when no block renders
+    # at all. The earlier assertions are UNCHANGED (the membership stays
+    # ACTIVE, the room is CLOSED, the live view filters it, the
+    # explicit include still lists it).
     block = await build_joined_room_context_message(
         instance_id="ari-1", manager=manager
     )
-    assert block is not None
-    assert legacy not in block.content, block.content
+    assert block is None or legacy not in block.content, (
+        block.content if block is not None else None
+    )
 
 
 async def test_reconcile_view_filter_leaves_normal_closed_rooms_alone(engine):
