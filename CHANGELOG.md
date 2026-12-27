@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [Unreleased]
+
+### Added
+- **Empress_Love** feature: a managed key `empress_love.enabled` (DB tier > env tier > default OFF; strict bool coercion — `Empress_Love=true` exactly; `requires_restart=False`) arming a bounded, audited exception inside the promote/restart/env-write paths. Operator-only ARM (`PUT /api/settings/daemon/empress_love.enabled`, refused with `EMPRESS_LOVE_AUTH_OFF_REFUSED` when auth is OFF; DISARM/DELETE allowed); agent tools `settings_set`/`settings_clear` refuse the key (`EMPRESS_LOVE_OPERATOR_ONLY`); additive read-only `empress_love: {enabled, source}` on `GET /api/settings/ari-managing-empyrea`. A daemon-injected `[SYSTEM CONTEXT: Empress_Love]` block for Ari only, with a one-line OFF supersede. Promote arm via `system_upgrade(authorize_by="empress_love")` → `--operator-attested` + `ENSEMBLE_UPGRADE_LIVE=1` (never `--f2-verified-closed`), bounds ≤1/6 h and ≤2/24 h, newest staged-not-current only, both `PendingOp` sites truthful (`confirmed_by_human=False`, `nonce=None`). Restart under the flag via `system_restart(authorize_by="empress_love")` (live-only; default path byte-identical). Env write via `settings_env_set` (privileged `settings` category, allow-list `ENSEMBLE_STAGE_TREE_REPO`, 0600 atomic rewrite). System schedule member #2 `empress_love_sweep_v1` (hourly, `ensemble_workers_busy < 3`, `on_no_data="closed"`) plus the futurer consult profile and the `futurer_sweep_tick` tool for Ari. Vocabulary 14, `tool-categories.json` 71 (`futurer-history`, `futurer-sweep`), `PRIVILEGED_TOOL_CATEGORIES == 25`.
+
+### Notes
+- Pre-existing reds attribution: the vocabulary pins (`test_pok_grant_pins.py`, `test_metrics_vocabulary_amendment.py`, `test_metrics_family_adjudication.py`) were red at base as vocabulary drift (11/66 vs live 13/69) and are re-pinned to 14/71; `test_supersession_census.py` (live 13/69) stays green at 14/71. `futurer` resolves 35 readers (`EXPECTED_RESOLVED_READERS`); no stale reader-count claim remains.
+- No version bump, tag, stage, or promote in this fragment — the v0.33.x cut is a separate lane.
+
 ## [v0.32.148] — 2026-12-26 — the adaptive team, the promote/rollback accounting (operator-attested live promote + direction-aware rollback vehicle + cap 12/24h), the disk-watchdog Urgent #6 and its repair, and the install-snapshot Step 1 scope change (stage-only, NO promote)
 
 - **Release vehicle — the Emperor's "One cut" (card wi-f1f75455, front door 2293e729).** EVERY commit landed on `origin/latest` since v0.32.147 rides in this cut — 138 commits, 26 first-parent merges, 243 files — plus this release bump. Version bumped 0.32.147 → 0.32.148 at the four version sites (`daemon/__init__.py`, `pyproject.toml`, `uv.lock`, `tests/test_api.py` — all four agree). Stage-only, NO promote. Numbered urgent items are the Emperor's labels as carried by the cut commission; this entry names each lane by its own merge subjects.
