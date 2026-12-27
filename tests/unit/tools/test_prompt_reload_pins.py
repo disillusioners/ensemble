@@ -237,7 +237,9 @@ class TestTheAriOnlyAllowList:
         assert allow[i + 7] == "dynamic-skill"
         assert allow[i + 8] == "supersession-census"
         assert allow[i + 9] == "disk-watchdog"
-        assert len(allow) == 45
+        # 45 -> 46 (2026-12-27, Empress_Love wave 3 Part 4): the ari-only
+        # futurer_sweep_tick literal inserted BEFORE "pok".
+        assert len(allow) == 46
 
     def test_no_other_agent_carries_the_category(self) -> None:
         offenders: list[str] = []

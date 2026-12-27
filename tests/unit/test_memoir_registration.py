@@ -401,7 +401,10 @@ class TestTheAriOnlyAllowList:
         # "pok" re-point 2026-11-08 (POK B4 sweep 16b4e70b2): the board
         # pin's ari literal gained "pok" between "notify-user" and
         # "nest-report" — the adjacency this pin matches moved with it.
-        assert '"notify-user", "pok", "nest-report", "memoir"' in source
+        # "futurer_sweep_tick" (2026-12-27, Empress_Love wave 3 Part 4) —
+        # the ari-only sweep tick literal inserted BEFORE "pok" (the
+        # insert-before rule; the memoir tail preserved).
+        assert '"notify-user", "futurer_sweep_tick", "pok", "nest-report", "memoir"' in source
 
 
 class TestTheCeremonySelfVerification:
