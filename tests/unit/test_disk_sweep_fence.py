@@ -2374,6 +2374,32 @@ def test_r6_fail_closed_missing_facts_file(fx):
     assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_HOST_UNRESOLVED"
 
 
+def test_r6_fail_closed_host_facts_directory(fx, tmp_path):
+    """`--host-facts <directory>` is MALFORMED - never a crash, never a clear.
+
+    A directory was READ as if it were a file: the read failed, the read
+    variable stayed UNBOUND, the script aborted mid-parse (rc 1, NO receipt)
+    and the `set -f` / IFS / positional-argument restores never ran. The
+    fence must fail CLOSED instead: every candidate refused, exit 3, and a
+    receipt emitted (the operator must be able to see WHY it refused).
+    """
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    scratch = root / "scratch"
+    scratch.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    facts_dir = tmp_path / "facts-dir"
+    facts_dir.mkdir()
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
+                   "--host", "nea", "--host-facts", str(facts_dir)], home)
+    assert r.returncode == 3, r.stderr
+    assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_HOST_UNRESOLVED"
+    # the RECEIPT is emitted (the old unbound-variable crash produced none)
+    assert "# fence_ok=0" in r.stdout, r.stdout
+    assert "# refused=1" in r.stdout, r.stdout
+
+
 def test_r6_host_resolution_chain_host_beats_env(fx):
     tmp, home, root = fx
     make_repo(root, "repo")
