@@ -30,6 +30,7 @@ every test.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import hashlib
 import inspect
@@ -822,6 +823,108 @@ class TestStateCallback:
 
 
 # ── (f) the metric gate (the REAL evaluator) ─────────────────────────────
+
+
+class TestSingleFlightReconcile:
+    """The reconcile is SINGLE-FLIGHT — no self-sustaining chain.
+
+    The reconcile's FIRST act is another flag consult, and an unreadable
+    consult notifies the subscribers again. An UN-COALESCED notify would
+    make the reconcile feed itself: reconcile -> consult -> unreadable
+    -> notify -> reconcile -> ... (a DB connection attempt and a
+    ``[empress-love-schedule] reconcile ...`` log row per iteration, for
+    as long as the flag stays unreadable).
+
+    So a state change that arrives while a reconcile is IN FLIGHT is
+    COALESCED: one info line, no new task.
+
+    COUNTER-MUTATION (documented, never committed): removing the
+    in-flight coalescing from
+    ``InstanceManager._on_empress_love_state_change`` (the
+    ``if any(not task.done() ...)`` guard) turns
+    ``test_fifty_state_changes_schedule_one_reconcile`` RED — the task
+    set holds 50 tasks instead of 1 (OBSERVED: 50 tasks, 1 expected).
+    """
+
+    @pytest.mark.asyncio
+    async def test_fifty_state_changes_schedule_one_reconcile(
+        self, engine, monkeypatch, caplog
+    ) -> None:
+        """50 state changes while a reconcile is in flight ⇒ ONE task."""
+        repo = _Repo(engine)
+        manager = _FakeManager(repo)
+        release = asyncio.Event()
+
+        async def _blocking() -> None:
+            await release.wait()
+
+        monkeypatch.setattr(
+            manager, "_reconcile_empress_love_schedule", _blocking
+        )
+        with caplog.at_level("INFO", logger="daemon.manager"):
+            for _ in range(50):
+                manager._on_empress_love_state_change(
+                    empress_love.FlagState(True, "db", "resolved")
+                )
+        assert len(manager._empress_love_reconcile_tasks) == 1
+        coalesced = [
+            r.getMessage()
+            for r in caplog.records
+            if "already in flight" in r.getMessage()
+        ]
+        # The first change scheduled the task; the other 49 were coalesced.
+        assert len(coalesced) == 49, coalesced
+        assert all(
+            "state change coalesced" in message for message in coalesced
+        ), coalesced
+
+        # The in-flight task finishes ⇒ the set is empty again.
+        release.set()
+        assert await _settle(
+            lambda: len(manager._empress_love_reconcile_tasks) == 0
+        ), "the finished task was never discarded"
+
+        # A NEW state change schedules a NEW task (the coalescing is not
+        # a permanent lock-out).
+        manager._on_empress_love_state_change(
+            empress_love.FlagState(True, "db", "resolved")
+        )
+        assert len(manager._empress_love_reconcile_tasks) == 1
+        release.set()
+        assert await _settle(
+            lambda: len(manager._empress_love_reconcile_tasks) == 0
+        )
+
+    @pytest.mark.asyncio
+    async def test_fifty_unreadable_consults_schedule_at_most_one_reconcile(
+        self, engine, monkeypatch
+    ) -> None:
+        """The END-TO-END leg: the reconcile must not feed itself.
+
+        The flag service is UNBOUND ⇒ every consult is UNREADABLE ⇒ the
+        real callback fires. The reconcile's OWN consult must not
+        schedule another reconcile.
+        """
+        repo = _Repo(engine)
+        manager = _FakeManager(repo)
+        calls: list[int] = []
+        real_reconcile = manager._reconcile_empress_love_schedule
+
+        async def _counting() -> None:
+            calls.append(1)
+            await real_reconcile()
+
+        monkeypatch.setattr(
+            manager, "_reconcile_empress_love_schedule", _counting
+        )
+        for _ in range(50):
+            await empress_love.is_empress_love_enabled()
+        assert await _settle(lambda: len(calls) >= 1), (
+            "the unreadable consult never scheduled a reconcile"
+        )
+        # Let any (self-sustaining) successor run.
+        await _sleep(0.05)
+        assert len(calls) == 1, calls
 
 
 class TestMetricGate:

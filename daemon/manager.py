@@ -5087,6 +5087,16 @@ class InstanceManager:
         running loop — never awaited inline (a subscriber must not block
         the reader).
 
+        SINGLE-FLIGHT. The reconcile's FIRST act is another flag
+        consult, and an unreadable consult notifies the subscribers
+        again — an UN-COALESCED notify would make the reconcile feed
+        itself: reconcile -> consult -> unreadable -> notify -> reconcile
+        -> ... (a DB connection attempt and a
+        ``[empress-love-schedule] reconcile ...`` log row per iteration,
+        for as long as the flag stays unreadable). So a state change
+        that arrives while a reconcile is IN FLIGHT is COALESCED: one
+        info line, no new task.
+
         Outside a running loop there is nothing to schedule onto: the
         reconcile is SKIPPED (and said so) — it never raises.
         """
@@ -5098,9 +5108,34 @@ class InstanceManager:
                 "loop — reconcile skipped"
             )
             return
-        task = loop.create_task(self._reconcile_empress_love_schedule())
-        self._empress_love_reconcile_tasks.add(task)
-        task.add_done_callback(self._empress_love_reconcile_tasks.discard)
+        try:
+            tasks = getattr(self, "_empress_love_reconcile_tasks", None)
+            if tasks is None:
+                # Defensive: a manager whose ``__init__`` never ran (a
+                # partial fake) still gets a working set.
+                tasks = set()
+                self._empress_love_reconcile_tasks = tasks
+            # Prune the FINISHED tasks FIRST: a task that is done but
+            # not yet discarded (its done-callback runs on a later loop
+            # tick) must NOT coalesce a NEW state.
+            for finished in [task for task in list(tasks) if task.done()]:
+                tasks.discard(finished)
+            if any(not task.done() for task in tasks):
+                logger.info(
+                    "[empress-love-schedule] reconcile already in flight — "
+                    "state change coalesced (source=%s)",
+                    getattr(state, "source", "unknown"),
+                )
+                return
+            task = loop.create_task(self._reconcile_empress_love_schedule())
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+        except Exception as exc:  # noqa: BLE001 — never raises out of here
+            logger.warning(
+                "[empress-love-schedule] state callback FAILED (%s) — the "
+                "reconcile is skipped",
+                type(exc).__name__,
+            )
 
     async def initialize(self) -> None:
         """Initialize the checkpointer adapter.

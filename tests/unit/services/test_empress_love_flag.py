@@ -490,6 +490,186 @@ class TestStateCallbacks:
 # ── the policy constants + the policy text ───────────────────────────────
 
 
+class TestTransitionNotify:
+    """The notify fires ONLY on an OBSERVED TRANSITION.
+
+    A transition is the observed ``(enabled, source)`` PAIR changing vs
+    the last observed state — the ``detail`` is NOT part of the test
+    (an exception-type flap is not a transition). The FIRST observation
+    in the process fires once, as before.
+
+    WHY IT MATTERS: the notify is what drives the schedule reconcile,
+    and the reconcile's FIRST act is another consult. A notify per
+    consult would make the reconcile feed itself for as long as the
+    flag stays unreadable (a DB connection attempt + a log row per
+    iteration).
+
+    THE COUNTING CONVENTION (the legs below): the FIRST observation in
+    a process is itself a transition, so a leg that STARTS with a
+    baseline carries that baseline's notify. Each leg therefore states
+    the DELTA the transition adds ("one notify" per the contract) AND
+    the absolute count, so both readings are visible.
+
+    COUNTER-MUTATION (documented, never committed): dropping the
+    transition test from ``_record_observation`` — i.e. notifying on
+    EVERY consult again — turns
+    ``test_fifty_unreadable_consults_notify_once`` RED: 50 notifies
+    instead of 1 (OBSERVED: 50 notifies, 1 expected).
+    """
+
+    @staticmethod
+    def _install_toggle(monkeypatch: pytest.MonkeyPatch) -> dict:
+        """A resolver that raises while the toggle is BROKEN.
+
+        The unbroken resolve returns the DEFAULT tier (OFF) — the
+        "resolved OFF" leg of the contract.
+        """
+        toggle = {"broken": True}
+
+        def _resolve(*args: Any, **kwargs: Any) -> Any:
+            if toggle["broken"]:
+                raise RuntimeError("boom")
+            return {"value": False, "source": "default"}
+
+        monkeypatch.setattr(settings_service, "resolve", _resolve)
+        return toggle
+
+    @pytest.mark.asyncio
+    async def test_fifty_unreadable_consults_notify_once(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """N=50 unreadable consults ⇒ EXACTLY ONE notify, ONE log row."""
+        seen: list[FlagState] = []
+        empress_love.register_state_callback(seen.append)
+        with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+            for _ in range(50):
+                state = await empress_love.is_empress_love_enabled()
+                assert state.source == "unreadable"
+                assert state.enabled is False
+        assert len(seen) == 1, [s.source for s in seen]
+        # The episode's line: ONE content-free row (the log latch holds).
+        assert len(_records(caplog, "switch_unreadable")) == 1
+        # An UNREADABLE observation is NOT an arm/disarm.
+        assert _records(caplog, "[Empress_Love] ARMED") == []
+        assert _records(caplog, "[Empress_Love] DISARMED") == []
+
+    @pytest.mark.asyncio
+    async def test_fifty_unreadable_consults_with_a_raising_reader_notify_once(
+        self,
+        svc: SettingsService,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """The same leg with the OTHER unreadable shape (a raising reader)."""
+        seen: list[FlagState] = []
+        empress_love.register_state_callback(seen.append)
+
+        def _boom(*args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(svc, "get_overrides", _boom)
+        empress_love.bind_settings_service(svc)
+        with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+            for _ in range(50):
+                state = await empress_love.is_empress_love_enabled()
+                assert state.source == "unreadable"
+        assert len(seen) == 1, [s.source for s in seen]
+        assert len(_records(caplog, "switch_unreadable")) == 1
+
+    @pytest.mark.asyncio
+    async def test_unreadable_then_off_notifies_once(
+        self, svc: SettingsService, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """unreadable -> OFF (resolved): the transition adds ONE notify."""
+        seen: list[FlagState] = []
+        empress_love.register_state_callback(seen.append)
+        toggle = self._install_toggle(monkeypatch)
+        empress_love.bind_settings_service(svc)
+
+        first = await empress_love.is_empress_love_enabled()
+        assert first.source == "unreadable"
+        assert len(seen) == 1, "the baseline observation fires once"
+
+        toggle["broken"] = False
+        second = await empress_love.is_empress_love_enabled()
+        assert second.source == "default"
+        assert second.enabled is False
+        # The DELTA the transition adds is exactly ONE notify:
+        assert len(seen) == 2, [s.source for s in seen]
+        # The enabled bit never flipped ⇒ no ARMED/DISARMED line.
+
+    @pytest.mark.asyncio
+    async def test_off_then_unreadable_notifies_once(
+        self, svc: SettingsService, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """OFF (resolved) -> unreadable: the transition adds ONE notify."""
+        seen: list[FlagState] = []
+        empress_love.register_state_callback(seen.append)
+        toggle = self._install_toggle(monkeypatch)
+        toggle["broken"] = False  # the baseline is a RESOLVED OFF
+        empress_love.bind_settings_service(svc)
+
+        first = await empress_love.is_empress_love_enabled()
+        assert first.source == "default"
+        assert len(seen) == 1, "the baseline observation fires once"
+
+        toggle["broken"] = True
+        # The write path invalidates the cache — the next consult
+        # RE-RESOLVES (a warm cache is served as-is).
+        empress_love.invalidate_cache()
+        second = await empress_love.is_empress_love_enabled()
+        assert second.source == "unreadable"
+        # The DELTA the transition adds is exactly ONE notify:
+        assert len(seen) == 2, [s.source for s in seen]
+
+    @pytest.mark.asyncio
+    async def test_the_flap_notifies_once_per_transition(
+        self, svc: SettingsService, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """unreadable -> OFF -> unreadable: 3 transitions ⇒ 3 notifies."""
+        seen: list[FlagState] = []
+        empress_love.register_state_callback(seen.append)
+        toggle = self._install_toggle(monkeypatch)
+        empress_love.bind_settings_service(svc)
+
+        await empress_love.is_empress_love_enabled()  # unreadable (1)
+        toggle["broken"] = False
+        await empress_love.is_empress_love_enabled()  # OFF (2)
+        toggle["broken"] = True
+        empress_love.invalidate_cache()
+        await empress_love.is_empress_love_enabled()  # unreadable (3)
+        assert len(seen) == 3, [s.source for s in seen]
+
+    @pytest.mark.asyncio
+    async def test_an_unreadable_boot_notifies_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The boot's unreadable branch RECORDS the observation.
+
+        The boot notifies EXPLICITLY; the FIRST CONSULT after an
+        unreadable boot must not be a SECOND notify — the observation
+        the boot recorded is the baseline the consult compares against.
+        (The two states carry DIFFERENT ``detail`` values: the
+        transition test ignores the detail.)
+        """
+        seen: list[FlagState] = []
+        empress_love.register_state_callback(seen.append)
+
+        def _boom(*args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(
+            settings_service, "get_last_applied_resolution", _boom
+        )
+        boot = await empress_love.reverify_at_boot()
+        assert boot.source == "unreadable"
+        assert len(seen) == 1, "the boot notifies explicitly"
+
+        again = await empress_love.is_empress_love_enabled()
+        assert again.source == "unreadable"
+        assert len(seen) == 1, [s.source for s in seen]
+
+
 class TestPolicy:
     def test_the_policy_constants_are_pinned(self) -> None:
         assert empress_love.PROMOTE_MAX_PER_6H == 1

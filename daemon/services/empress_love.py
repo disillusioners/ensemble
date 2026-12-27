@@ -36,6 +36,16 @@ commit — i.e. on the WRITER's thread):
 and ONE content-free ``switch_unreadable`` row is emitted per failure
 episode (never the message, never the value).
 
+**THE NOTIFY IS TRANSITION-SHAPED.** The state callbacks fire ONLY when
+an observation TRANSITIONS the switch — the observed ``(enabled,
+source)`` PAIR changed vs the last observed state (the ``detail`` is
+NOT part of the test: an exception-type flap is not a transition). The
+first observation in the process fires once, as before. An UNREADABLE
+observation is recorded too (it is a real observation of the switch)
+but emits no ARMED/DISARMED line — its line is the latched
+``switch_unreadable`` row. The notify is what drives the schedule
+reconcile; a notify per consult would make the reconcile feed itself.
+
 BOOT. ``reverify_at_boot()`` bypasses the cache and sources the boot
 state from the resolution record the boot-apply already published
 (``settings_service.get_last_applied_resolution()``) — at the boot call
@@ -247,32 +257,59 @@ def _record_observation(
     *,
     subject: str | None = None,
     arm_at_boot: bool = False,
-) -> None:
-    """Record the observed state and emit the WARN transition line.
+) -> bool:
+    """Record the observed state; return whether it was a TRANSITION.
 
-    A TRANSITION is the enabled bit flipping vs the last OBSERVED state.
-    The FIRST observation is the baseline (no line). The boot pass
-    additionally emits the ARMED line for an armed boot state — the
-    operator must SEE the arming in the boot log.
+    A TRANSITION is the observed ``(enabled, source)`` PAIR changing vs
+    the last OBSERVED state (the ``detail`` is NOT part of the test) —
+    or the FIRST observation in the process (the baseline fires once,
+    as before). The caller notifies the state callbacks IFF this
+    returns ``True``: a read that observes the SAME switch is not a
+    state change, and a state change that nobody observes is not a
+    change at all.
+
+    The WARN transition line stays keyed on the ENABLED BIT alone (an
+    arm/disarm is an operator act); an UNREADABLE observation emits NO
+    ARMED/DISARMED line — its line is the latched, content-free
+    ``switch_unreadable`` row (:func:`_log_unreadable`).
     """
     global _last_observed, _pending_subject
     previous = _last_observed
+    # EVERY observation is recorded — INCLUDING an UNREADABLE one: the
+    # unreadable state is a real observation of the switch, so the NEXT
+    # consult compares against it (a readable consult after an unreadable
+    # one is a SOURCE change ⇒ a transition).
     _last_observed = state
+    # A TRANSITION is the observed ``(enabled, source)`` PAIR changing —
+    # the ``detail`` is NEVER part of the test (an exception-type flap is
+    # not a transition). The FIRST observation in the process is a
+    # transition (previous is None): it fires exactly once, as before.
+    was_transition = previous is None or (
+        previous.enabled != state.enabled or previous.source != state.source
+    )
+    if state.source == SOURCE_UNREADABLE:
+        # An UNREADABLE observation is NOT an arm/disarm — the switch is
+        # UNKNOWN, not disarmed: no ARMED/DISARMED line is emitted (the
+        # episode's line is the latched, content-free ``switch_unreadable``
+        # row). The pending subject (the last override write) is KEPT for
+        # the next READABLE observation — the one that can carry the line.
+        return was_transition
     who = subject or _pending_subject or "override-write"
     _pending_subject = None
     if previous is None:
         if arm_at_boot and state.enabled:
             logger.warning("[Empress_Love] ARMED source=%s subject=%s", state.source, who)
-        return
+        return was_transition
     if previous.enabled == state.enabled:
-        # A no-op re-read is NOT a transition.
-        return
+        # A no-op re-read is NOT an arm/disarm.
+        return was_transition
     logger.warning(
         "[Empress_Love] %s source=%s subject=%s",
         "ARMED" if state.enabled else "DISARMED",
         state.source,
         who,
     )
+    return was_transition
 
 
 def _notify_state_callbacks(state: FlagState) -> None:
@@ -296,6 +333,13 @@ async def is_empress_love_enabled() -> FlagState:
     A warm cache is served as-is; a cold (or invalidated) cache is
     populated by ONE off-loop resolve. Never raises: an unreadable state
     resolves OFF (``source="unreadable"``).
+
+    The state callbacks fire ONLY on an OBSERVED TRANSITION — the
+    ``(enabled, source)`` pair changed vs the last observed state (the
+    FIRST observation in the process fires once, as before). A run of
+    unreadable consults therefore notifies ONCE, never once per consult:
+    the notify is what drives the schedule reconcile, and a notify per
+    consult would make the reconcile feed itself.
     """
     global _cache, _unreadable_latched
     if not _cache_disabled:
@@ -309,12 +353,17 @@ async def is_empress_love_enabled() -> FlagState:
         # for the life of the process). The LOG latch still suppresses
         # the repeated row.
         _log_unreadable(state.detail)
-        _notify_state_callbacks(state)
+        # The unreadable state IS an observation (recorded on every
+        # path) and it DRIVES the transition test — but it notifies the
+        # callbacks ONLY on a transition, so a run of failing consults
+        # notifies ONCE (never a self-sustaining reconcile chain).
+        if _record_observation(state):
+            _notify_state_callbacks(state)
         return state
     _unreadable_latched = False
     _cache = state
-    _record_observation(state)
-    _notify_state_callbacks(state)
+    if _record_observation(state):
+        _notify_state_callbacks(state)
     return state
 
 
@@ -482,6 +531,10 @@ async def reverify_at_boot() -> FlagState:
     except Exception as exc:  # noqa: BLE001 — the boot continues
         state = FlagState(False, SOURCE_UNREADABLE, type(exc).__name__)
         _log_unreadable(state.detail)
+        # The unreadable boot state IS an observation: recording it here
+        # keeps the FIRST CONSULT after an unreadable boot from firing a
+        # SECOND notify (the boot already notified explicitly).
+        _record_observation(state)
         _notify_state_callbacks(state)
         return state
     state = FlagState(enabled, source, detail)
