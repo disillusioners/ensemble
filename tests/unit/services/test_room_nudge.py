@@ -253,7 +253,9 @@ class TestTodoBoundaryArm:
         assert rows[0]["unread"] == 1
         assert rows[0]["max_seq"] == 1
         owner_rows = _snapshot_rows(stack, "owner-1")
-        assert owner_rows[0]["unread"] == 1  # owner has a seeded row too
+        # RE-POINTED (M2): the owner's OWN post does not count (M1's
+        # own-post filter) — unread 0 for the owner, 1 for the member.
+        assert owner_rows[0]["unread"] == 0  # owner's own post never counts
 
 
 class TestCarrierCoverage:

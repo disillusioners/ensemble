@@ -62,6 +62,7 @@ import logging
 from typing import Any
 
 from daemon.repositories.room.models import RoomState
+from daemon.services.room_feature import resolve_room_feature_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -106,12 +107,59 @@ _MAX_TAG_ROWS_NAMED = 3
 #: tag rows) — this cap is deliberately NOT applied there (the (a2)
 #: reminder text is pin-asserted).
 _MAX_NOTE_CHARS = 300
+#: Cap on the AUTHORS the WHO clause names — the substrate's own bound
+#: (≤3 distinct unread authors per room) applies per room; this caps the
+#: clause as a whole so a multi-room scan cannot grow the note.
+_MAX_AUTHORS_NAMED = 3
 
 
 def _short_room_list(names: list[str]) -> str:
     shown = names[:_MAX_ROOMS_NAMED]
     tail = len(names) - len(shown)
     out = ", ".join(repr(n) for n in shown)
+    if tail > 0:
+        out += f" (+{tail} more)"
+    return out
+
+
+def _who_clause(armed: list[tuple[dict[str, Any], dict[str, Any]]]) -> str:
+    """THE WHO CLAUSE — who wrote the unread rows (defect A's other half).
+
+    The snapshot M1 changed carries ``unread_authors`` per room: the
+    distinct author NAMES of the unread OTHER-authored rows, in seq
+    order, bounded to 3. The nudge text must NAME them — a nudge that
+    says only "N unread" leaves the seat guessing who to answer.
+
+    THE SHAPE: one clause per armed room — ``{room}: {n} from {authors}``
+    — so the count belongs to the room it names (the count is that
+    room's unread rows; the authors are that room's distinct unread
+    authors). A single-author room therefore renders the exact
+    per-author count ("1 from c08f1e77"); a multi-author room names
+    every author without pretending the count is per author.
+
+    The default channel NEVER appears here: the substrate EXCLUDES it
+    from the scan (D-ARR-12), so this clause can never name it.
+
+    Returns:
+        The clause text ("" when no room carries an author name).
+    """
+    bits: list[str] = []
+    for room, _entry in armed:
+        authors = [
+            str(a)
+            for a in (room.get("unread_authors") or [])
+            if str(a or "").strip()
+        ]
+        if not authors:
+            continue
+        name = str(room.get("room_name") or room.get("room_id") or "")
+        unread = int(room.get("unread") or 0)
+        bits.append(f"{name}: {unread} from {', '.join(authors)}")
+    if not bits:
+        return ""
+    shown = bits[:_MAX_AUTHORS_NAMED]
+    tail = len(bits) - len(shown)
+    out = " · ".join(shown)
     if tail > 0:
         out += f" (+{tail} more)"
     return out
@@ -190,7 +238,18 @@ class RoomNudgeCoordinator:
     # ── scan ──────────────────────────────────────────────────────────
 
     async def _snapshot(self, instance_id: str) -> list[dict[str, Any]]:
-        """Off-loop per-room pending scan (read-only substrate read)."""
+        """Off-loop per-room pending scan (read-only substrate read).
+
+        THE ROOM FEATURE SWITCH (defect D / D-ARR-6): with
+        ``ENSEMBLE_ROOM_FEATURE_ENABLED`` OFF the scan is EMPTY ⇒ BOTH
+        arms are inert (the (a) carrier note is "" and the (a2) gate
+        never fires). ONE check, HERE — the single place both arms read
+        from — so the two can never disagree about whether the room
+        feature is on. Read at CALL TIME (an in-process value applies on
+        the very next call).
+        """
+        if not resolve_room_feature_enabled():
+            return []
         service = getattr(self._manager, "_room_chat_service", None)
         if service is None:
             return []
@@ -258,11 +317,18 @@ class RoomNudgeCoordinator:
             names = [
                 str(r.get("room_name") or r["room_id"]) for r, _ in armed
             ]
+            # THE WHO CLAUSE — the note names WHO wrote the unread rows
+            # (the snapshot's ``unread_authors``), so the seat knows
+            # whom to answer. The default channel never appears here
+            # (the substrate excludes it from the scan).
+            who = _who_clause(armed)
             note = (
                 f"\n\n📬 Nudge: {total_unread} unread message(s) in your "
-                f"team chatroom(s) {_short_room_list(names)} — consider "
-                f"checking your team chat."
+                f"team chatroom(s) {_short_room_list(names)}"
             )
+            if who:
+                note += f" — {who}"
+            note += " — consider checking your team chat."
             if len(note) > _MAX_NOTE_CHARS:
                 note = note[: _MAX_NOTE_CHARS - 3] + "..."
             self._remember_interest(instance_id, True)
@@ -338,10 +404,19 @@ class RoomNudgeCoordinator:
                     str(r.get("room_name") or r["room_id"])
                     for r, _ in reminder_rooms
                 ]
-                lines.append(
+                # THE COUNTS LINE NAMES WHO (defect A's other half): the
+                # reminder says who wrote the unread rows, so the seat
+                # knows whom to answer before it reads. The default
+                # channel never appears here (the substrate excludes it
+                # from the scan).
+                who = _who_clause(reminder_rooms)
+                counts_line = (
                     f"You have {total_unread} unread message(s) in your "
-                    f"team chatroom(s) {_short_room_list(names)}."
+                    f"team chatroom(s) {_short_room_list(names)}"
                 )
+                if who:
+                    counts_line += f" — {who}"
+                lines.append(counts_line + ".")
             elif pending_tags:
                 # Reminder watermark spent but the strong form stands:
                 # the escalation still warrants the last-chance check.
