@@ -37,6 +37,27 @@ fe_index legs also run inside the tree.
 hands over; the ceremony lane closes (ownership: the creation receipt, or the tree's claim
 row — §S2). Standing footprint between releases is still 0.
 
+### THE ONE AUTHORITY PER TREE (2026-12-27) — CREATOR, CLOSER, CREATOR-GONE
+
+**ONE tree, ONE authority, and it is WRITTEN DOWN HERE.** Before this section this
+runbook carried two statements that disagreed: §5 said "the release lane that built the
+tree never closes it", while a close by another lane HAD happened. The reconciliation is
+ONE rule with ONE narrow exception — and the exception is named, bounded and gate-bound.
+
+| Role | Who | When |
+|---|---|---|
+| **THE CREATOR** | the release lane that stages `<v>` | it creates the tree WITH the house helper `scripts/maintenance/create_stage_tree.sh` and WRITES the tree's `wt.claim.<slug>` row AT CREATION — BEFORE `stage.sh` runs. The claim row is part of the CREATION, never a later courtesy. |
+| **THE CLOSER (normal)** | the CEREMONY LANE — the lane that runs the promote ceremony (`ari`; §5 is this runbook's ONLY definition of that term) | on the turn AFTER the promote for `<v>` completes, under the SAME S1-S6 gate and the SAME receipt vocabulary. |
+| **THE CLOSER (creator-gone)** | the housekeeping / retire lane, under **S2-O3** and ONLY under S2-O3 | when the creator instance is confirmed TERMINAL the creator can never close its own tree, so the close authority passes. S2-O3's four legs are named in §S2-O3. |
+| **THE NON-CLOSER** | the `worktree-reclaim` skill | it holds its own authority and its own guard set, and it never runs this gate. |
+
+**"THE RELEASE LANE THAT BUILT THE TREE NEVER CLOSES IT" IS TRUE ONLY WHILE THE CREATOR
+IS ALIVE.** It is the normal-case statement, not a permanent prohibition: when the creator
+is gone, S2-O3 carries the close and the close receipt says which leg carried it.
+**OWNERSHIP IS NEVER ATTRIBUTED BY TREE NAME** — the creator is proven by the claim row
+it wrote at creation (§S2-O2), by the journal-derived creation receipt (§S2-O1), or by the
+creator-gone leg (§S2-O3).
+
 ---
 
 ## 1. RULE
@@ -45,6 +66,14 @@ A release stage worktree is the builder's scratch, not a residue.
 
 It is created by the release lane, read by staged verification, read once more by the
 ceremony's S1 pre-flight, then CLOSED by the ceremony lane after a successful promote.
+
+**IT IS CREATED WITH THE HOUSE HELPER, AND THE CLAIM ROW IS PART OF THE CREATION.**
+The release lane creates the tree with `scripts/maintenance/create_stage_tree.sh`, which
+creates the worktree, captures its `head_sha`, and PRINTS the exact `wt.claim.<slug>` row
+payload; the lane writes that row with its OWN `shared_meta_kv` call BEFORE `stage.sh`
+runs (the KV store is partitioned by the caller's `context_key`, so only the lane's own
+call lands in the lane's partition). The row MUST carry the WRITTEN fields
+`release_version` / `stage_tag` / `head_sha` / `owner_instance` (§S2-O2).
 
 The staged payload in `releases/<v>/` is the deliverable. The tree is not.
 
@@ -175,18 +204,20 @@ current release == `<v>`, or `release_info` shows `<v>` live.
 S2 has two halves — OWNERSHIP (may this lane close the tree?) and ATTRIBUTION (which release
 is it?). BOTH must hold.
 
-**OWNERSHIP — either leg stands alone:**
+**OWNERSHIP — exactly ONE of THREE legs must carry it, and the legs are NOT
+interchangeable:**
 
-- **S2-O1 CREATION RECEIPT** — this lane created the tree. The creation receipt stands on
-  its own: no claim row is needed, and a tree whose creation receipt establishes ownership
-  STAYS VERIFIABLE. (Measured: the standing glob trees carry NO `wt.claim.*` row and
-  are attributed through this leg plus the construction proof — they must not become
-  unverifiable.)
-- **S2-O2 CLAIM ROW (ownership transfer)** — the tree's `wt.claim.<slug>` row names this
+- **S2-O2 CLAIM ROW (ownership transfer) — THE PRIMARY LEG, AND THE ONE THE HOUSE
+  HELPER MAKES INEVITABLE.** The tree's `wt.claim.<slug>` row names this
   lane's release `<v>`. The claim row MUST carry the WRITTEN FIELDS `release_version=<v>`
   and `stage_tag=<tag>` (in addition to `path`, `slug`, `branch`, `state`) — S2-O2 reads
   exactly those two fields. The release lane writes/refreshes that claim row when it
-  CREATES the stage tree, BEFORE `stage.sh` runs.
+  CREATES the stage tree, BEFORE `stage.sh` runs — the house helper
+  `scripts/maintenance/create_stage_tree.sh` creates the tree AND PRINTS the exact
+  `wt.claim.<slug>` row payload, and the LANE writes it with its OWN `shared_meta_kv`
+  tool call (the KV store is PARTITIONED by the caller's `context_key`, so only the
+  lane's own call lands in the lane's partition — no other process can write it for
+  the lane).
   **A version mentioned in `purpose` is NOT ownership evidence; equality is by field.**
   `purpose` is free text and may name a version, a tag or both — a substring match on it
   is NEVER ownership. Ownership is established ONLY by `release_version` / `stage_tag`
@@ -200,7 +231,56 @@ is it?). BOTH must hold.
   release, and still fails on a stale head. A stale row is a fact about the tree's state,
   not a clerical error to paper over.
 
-If NEITHER leg establishes ownership, fail CLOSED — and the reason says WHICH claim-row
+- **S2-O1 CREATION RECEIPT — MACHINE-CHECKABLE (SUPERSEDES THE SPEC-ONLY TEXT), AND A
+  FALLBACK — NEVER THE PRIMARY LEG.** **THE CREATION RECEIPT IS THE SYSTEMD USER
+  JOURNAL'S `ensemble-exec-*` ARGV LINE** — the journal line that records the
+  `git worktree add --detach <path> <tag>` invocation. **THE DAEMON LOG RECORDS NEITHER
+  THE ADD NOR THE REMOVE**, so the journal is the ONLY carrier: a "creation receipt"
+  read out of the daemon log is NOT a receipt.
+  The check is a JOURNAL READ, never a tree-name match:
+
+  ```bash
+  journalctl --user --no-pager -o cat \
+    | grep -F -- "ensemble-exec-" \
+    | grep -F -- "worktree add" \
+    | grep -F -- "<path>"
+  ```
+
+  A non-empty match IS the receipt; its evidence token is
+  `creation-receipt=journal(unit=<ensemble-exec-*>,path=<path>)` and it is recorded in
+  the close receipt beside the other legs.
+  **WHY IT IS A FALLBACK:** a tree created by `scripts/maintenance/create_stage_tree.sh`
+  runs in the lane's own shell and therefore leaves NO `ensemble-exec-*` journal line —
+  such a tree is carried by S2-O2, whose claim row is written AT CREATION. S2-O1 exists
+  for trees created BEFORE the helper existed (2026-12-27 and earlier) and for trees
+  created outside a lane's tool call (an operator terminal).
+  **A TREE WITH NO JOURNAL RECEIPT AND NO CLAIM ROW IS `reason=no-claim-row`** — it is
+  refused, never attributed by name.
+
+- **S2-O3 CREATOR-GONE CLOSE — THE LEG THAT REPLACES A GONE CREATOR.** The creator lane
+  cannot close a tree it will never touch again: once its instance is TERMINAL, the close
+  authority passes to the housekeeping / retire lane, which runs the SAME gate (S1-S6)
+  and emits the SAME receipt vocabulary. **ALL FOUR LEGS must hold** — S2-O3 replaces the
+  OWNERSHIP leg ONLY; every other leg of the gate is unchanged:
+  1. **REGISTRY ATTRIBUTION** — the tree is a REGISTERED worktree of the repo
+     (`git worktree list --porcelain` names its EXACT path) AND the tree's claim row
+     names that EXACT path. The attribution is by the registry's exact path, NEVER by
+     the tree's name.
+  2. **CREATOR INSTANCE TERMINAL** — the claim row's recorded owner instance
+     (`owner_instance`) is confirmed TERMINAL (completed / terminated / error / failed)
+     by a READ-ONLY `instances` read. An UNRESOLVED or unreadable owner is NOT
+     terminal: the tree stays OWNERSHIP_UNKNOWN and is REFUSED.
+  3. **S1 DONE-PURPOSE** — the purpose the creator created the tree for is COMPLETE:
+     `<v>` is the version whose promote COMPLETED and whose tag the tree carries (§S1).
+  4. **S4 UNOCCUPIED** — the tree is unoccupied under the §S4b occupancy census (both
+     legs, strictly merged, COMPLETE and holder-free at the moment of removal).
+  **A TREE WITH NO CLAIM ROW CAN NEVER BE CLOSED BY S2-O3** — there is no owner to prove
+  TERMINAL. The cure is the claim row, written AT CREATION by the house helper; a tree
+  with no row is `reason=no-claim-row` and is refused.
+  **S2-O3 NEVER RELAXES S1, S3, S4, S5 OR S6.** The close receipt names the leg that
+  carried it: `ownership-leg=S2-O3(owner=<instance[:8]>,registry=<path>)`.
+
+If NO leg establishes ownership, fail CLOSED — and the reason says WHICH claim-row
 fact failed. The two reasons are DISTINCT and are never conflated:
 
 ```text
@@ -268,6 +348,16 @@ no live stage tree currently carries a `wt.claim.*` row — the KV read is PARTI
 so a row written in another partition is not visible to this lane's read — and no live row
 schema carries a `release_version`/`stage_tag` field at all. Hence the field contract
 above.
+
+**AMENDED 2026-12-27 — THE FIELD CONTRACT IS NOW WRITTEN AT CREATION.** The 2026-12-04
+measurement above is a DATED SNAPSHOT, not the current state: since 2026-12-27 the house
+helper `scripts/maintenance/create_stage_tree.sh` CREATES the stage tree AND PRINTS the
+`wt.claim.<slug>` row payload, and the lane writes that row AT CREATION (before
+`stage.sh` runs) with its own `shared_meta_kv` call — so a NEW stage tree carries a
+claim row with the WRITTEN fields `release_version` / `stage_tag` / `head_sha` /
+`owner_instance` by construction. The measured gap ("no live row carries those fields")
+is exactly the gap the helper closes; it is NOT rewritten out of this runbook, because
+the trees measured on 2026-12-04 still carry no row.
 
 **ATTRIBUTION — the tree is attributed to a release `<v>` by ONE of:**
 
@@ -931,9 +1021,13 @@ destruction (§10, PROVENANCE REGISTER).
 **WHO CREATES, WHO CLOSES.** The RELEASE lane CREATES the stage tree and hands it over;
 the CEREMONY LANE CLOSES it. **CEREMONY LANE = the lane that runs the promote ceremony
 (`ari`).** That is this runbook's ONLY definition of the term — every other section uses
-it and none redefines it. The release lane that built the tree never closes it, and the
-`worktree-reclaim` skill is a **NON-CLOSER** of stage trees: it holds its own authority and
-its own guard set, and it does not run this gate.
+it and none redefines it. The release lane that built the tree never closes it — **WHILE
+IT IS ALIVE** — and the `worktree-reclaim` skill is a **NON-CLOSER** of stage trees: it
+holds its own authority and its own guard set, and it does not run this gate.
+**THE ONE AUTHORITY PER TREE IS STATED AT THE TOP OF THIS RUNBOOK** ("THE ONE AUTHORITY
+PER TREE"): the CREATOR is the release lane, the CLOSER is the ceremony lane, and the ONE
+exception is **S2-O3 CREATOR-GONE CLOSE** (§S2-O3), which passes the close to the
+housekeeping / retire lane when the creator instance is confirmed TERMINAL.
 
 **THE TRIGGER.** The close fires on the turn AFTER a promote for `<v>` completes — the
 promote pipeline runs after that lane's turn and may restart the daemon it runs on. On that
@@ -953,12 +1047,51 @@ Only when S1-S6 pass, in this order:
 
 1. `git worktree remove <path>` WITHOUT `--force` (if git itself refuses, that is a
    refusal — report it);
-2. delete the stage tree's `wt.claim.<slug>` row (if it has one) and this lane's
-   `wt.active.<branch>.<task-id>` row (one key per call, read-back `{}`);
+2. close this lane's KV rows in the shape the CLOSING lane owns — **THE TWO RETIRE
+   SHAPES** below: the closing lane's OWN rows are DELETED with
+   `shared_meta_kv(delete_keys=["wt.claim.<slug>"])` (one key per call, read-back
+   `{}`); a row the closing lane does NOT own is RETIRED IN PLACE with
+   `jsonb_set(meta_value,'{state}','"retired"')` and is KEPT for audit;
 3. re-read `git worktree list --porcelain`.
 
 Prohibited everywhere in this lane: `--force` on any git verb, `rm -rf` of the tree,
 `git clean`.
+
+### THE TWO RETIRE SHAPES — AND WHERE EACH ONE APPLIES (2026-12-27)
+
+There are exactly TWO shapes for closing a `wt.claim.<slug>` row and they are NOT
+interchangeable. **Pick the shape by WHO OWNS THE ROW, never by convenience.**
+**NEVER BULK-DELETE CLAIM ROWS** — a stale row is closed PER-ROW, with a receipt.
+
+**SHAPE A — GIT-LANE WORKTREE MODE (DELETE; the lane's OWN rows).** The git lane's
+Worktree Mode deletes ITS OWN KV rows after the worktree removal, with its own
+`shared_meta_kv` tool call: **one key per call, read-back `{}`** — the chained cleanup
+after the merge is `delete_keys wt.claim.<slug> + wt.active.<branch>.<task-id>` (one key
+per call, read-back `{}`; a detached tree has no branch-scoped row)
+(`agents/giter/workflow.md`, Worktree Mode). **THIS SHAPE APPLIES TO THE ROW THE CLOSING
+LANE ITSELF WROTE IN ITS OWN PARTITION** — the claim row it wrote at creation, and its
+own `wt.active.<branch>.<task-id>` row.
+
+**SHAPE B — RETIRE EXECUTOR (RETIRE IN PLACE; rows the closer does NOT own).** A row that
+belongs to ANOTHER lane's partition cannot be deleted by the closer: the retire EXECUTOR
+is DB-free and has NO KV-purge step. Such a row is closed PER-ROW, IN PLACE, with the row
+**KEPT for audit**:
+
+```sql
+UPDATE shared_context_metadata
+   SET meta_value = jsonb_set(meta_value,'{state}','"retired"')
+ WHERE id = <row id> AND meta_key = 'wt.claim.<slug>';
+```
+
+**`state` IS A KEY INSIDE `meta_value` (JSONB) — THERE IS NO `state` COLUMN.** This shape
+NEVER deletes the row: the retired row IS the audit trail. One row per call, and the
+receipt names the row it closed (`meta_key` + `id` + the state the row carried before).
+
+**WHICH SHAPE, WHERE:** the closing lane's OWN rows -> SHAPE A (delete, one key per
+call, read-back `{}`); a FOREIGN row the closer must still settle (a creator-gone tree's
+row, a stale row left by a finished lane) -> SHAPE B (retire in place, row kept, receipt
+per row). **NEVER BULK-DELETE CLAIM ROWS**, never `clear_all` a partition to tidy up a
+claim: **a stale row is closed per-row, with a receipt.**
 
 ---
 
@@ -983,6 +1116,12 @@ leg, not a restatement of the gate:
   never omitted and is never `PROVEN` on the S2b path.
 
 N/M = `git worktree list --porcelain | grep -c '^worktree '`.
+
+**THE OWNERSHIP LEG IS NAMED ON THE RECEIPT** — so a reader can tell WHICH leg carried
+the close: `ownership-leg=S2-O2` (the claim row), `ownership-leg=S2-O1` (the
+journal-derived creation receipt) or
+`ownership-leg=S2-O3(owner=<instance[:8]>,registry=<path>)` (the creator-gone leg).
+A close with no ownership leg named is an incomplete receipt.
 
 A refusal is:
 

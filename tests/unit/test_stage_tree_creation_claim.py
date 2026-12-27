@@ -1,0 +1,484 @@
+"""Stage-tree OWNERSHIP BY CONSTRUCTION — the creation helper + the one authority.
+
+This file pins the 2026-12-27 commission (house-reliability-pack, module
+``hrp-stagecreate``):
+
+1. **THE HELPER** ``scripts/maintenance/create_stage_tree.sh`` creates a
+   release-stage worktree AND prints the exact ``wt.claim.<slug>`` row
+   payload the creating lane writes AT CREATION (before ``stage.sh`` runs).
+   The payload MUST carry every field the Close Gate's S2-O2 leg reads:
+   ``path``, ``slug``, ``branch``, ``state``, ``role``, ``release_version``,
+   ``stage_tag``, ``head_sha`` and the owner instance.  A MISSING field is
+   RED — the gate reads those two fields by EQUALITY, so a payload that
+   drops one of them silently loses the ownership transfer.
+2. **THE HELPER FAILS CLOSED** when the tree cannot be created: a non-zero
+   exit, a named reason, and NO payload on stdout.  A helper that prints a
+   claim row for a tree that does not exist is the worst possible failure:
+   it would make the Close Gate attribute ownership to a phantom tree.
+3. **THE HELPER NEVER WRITES THE KV ROW ITSELF** — the store is partitioned
+   by the caller's ``context_key``, so only the lane's own tool call lands in
+   the lane's partition.  The helper PRINTS the call instead.
+4. **THE DOC PINS** — the sibling runbook carries the ONE AUTHORITY PER
+   TREE statement, the S2-O3 creator-gone leg, the TWO RETIRE SHAPES and the
+   machine-checkable S2-O1 creation receipt; the retire runbook carries the
+   SAME authority statement.
+
+Every fixture is a THROWAWAY git repo under pytest's ``tmp_path`` — the real
+host trees are never touched, and no live-shaped path is ever resolved (no
+``HOME``-derived install dir is used anywhere in this file).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+HELPER = REPO_ROOT / "scripts" / "maintenance" / "create_stage_tree.sh"
+LIFECYCLE_RUNBOOK = REPO_ROOT / "docs" / "runbooks" / "stage-tree-lifecycle.md"
+RETIRE_RUNBOOK = REPO_ROOT / "docs" / "runbooks" / "disk-stage-tree-retire.md"
+
+PAYLOAD_BEGIN = "wt-claim-payload-begin"
+PAYLOAD_END = "wt-claim-payload-end"
+
+#: The fields the Close Gate's S2-O2 leg reads (plus the house row shape).
+#: A payload missing ANY of them is a RED.
+REQUIRED_FIELDS = (
+    "path",
+    "slug",
+    "branch",
+    "state",
+    "role",
+    "release_version",
+    "stage_tag",
+    "head_sha",
+    "owner_instance",
+)
+
+OWNER_INSTANCE = "inst-0f1e2d3c4b5a6978"
+
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
+
+
+def _git(repo: Path, *args: str) -> str:
+    out = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return out.stdout.strip()
+
+
+@pytest.fixture()
+def stage_repo(tmp_path: Path) -> Path:
+    """A throwaway repo carrying one release tag (``v0.33.1``)."""
+    repo = tmp_path / "src"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True)
+    _git(repo, "config", "user.email", "t@example.test")
+    _git(repo, "config", "user.name", "fixture")
+    (repo / "app.txt").write_text("fixture\n", encoding="utf-8")
+    _git(repo, "add", "app.txt")
+    _git(repo, "commit", "-m", "base")
+    _git(repo, "tag", "v0.33.1")
+    return repo
+
+
+def _run_helper(repo: Path, stage_path: Path, *extra: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [
+            "sh",
+            str(HELPER),
+            "--version",
+            "0.33.1",
+            "--owner-instance",
+            OWNER_INSTANCE,
+            "--repo",
+            str(repo),
+            "--stage-path",
+            str(stage_path),
+            *extra,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _payload(stdout: str) -> dict:
+    """Parse the printed claim-row payload (the JSON block between the markers)."""
+    begin = stdout.index(PAYLOAD_BEGIN) + len(PAYLOAD_BEGIN)
+    end = stdout.index(PAYLOAD_END)
+    return json.loads(stdout[begin:end].strip())
+
+
+def _has_payload(stdout: str) -> bool:
+    return PAYLOAD_BEGIN in stdout and PAYLOAD_END in stdout
+
+
+# ---------------------------------------------------------------------------
+# 1 — the helper: the payload carries EVERY required field
+# ---------------------------------------------------------------------------
+
+
+def test_helper_payload_carries_every_required_field(stage_repo: Path, tmp_path: Path) -> None:
+    """A missing field = RED: the gate reads release_version/stage_tag by EQUALITY."""
+    stage_path = tmp_path / "ensemble-src-wt-stage-v0.33.1"
+    proc = _run_helper(stage_repo, stage_path)
+
+    assert proc.returncode == 0, proc.stderr
+    assert _has_payload(proc.stdout), proc.stdout
+    payload = _payload(proc.stdout)
+
+    for field in REQUIRED_FIELDS:
+        assert field in payload, f"the payload must carry the field {field!r}"
+        assert payload[field] not in (None, ""), f"the field {field!r} must not be empty"
+
+    # The values are the tree's, not placeholders.
+    assert payload["path"] == str(stage_path)
+    assert payload["role"] == "release-stage"
+    assert payload["state"] == "staged"
+    assert payload["release_version"] == "0.33.1"
+    assert payload["stage_tag"] == "v0.33.1"
+    assert payload["owner_instance"] == OWNER_INSTANCE
+    assert payload["branch"] == "none"
+    assert re.fullmatch(r"[0-9a-f]{40}", payload["head_sha"]), payload["head_sha"]
+    assert payload["head_sha"] == _git(stage_path, "rev-parse", "HEAD")
+
+
+def test_helper_payload_key_is_the_claim_row_key(stage_repo: Path, tmp_path: Path) -> None:
+    """The printed key is ``wt.claim.<slug>`` and the payload's slug matches it."""
+    stage_path = tmp_path / "ensemble-src-wt-stage-v0.33.1"
+    proc = _run_helper(stage_repo, stage_path)
+
+    assert proc.returncode == 0, proc.stderr
+    payload = _payload(proc.stdout)
+    key_line = next(
+        ln for ln in proc.stdout.splitlines() if ln.startswith("wt-claim-key:")
+    )
+    key = key_line.split(":", 1)[1].strip()
+    assert key == f"wt.claim.{payload['slug']}"
+    assert payload["slug"] == "stage-0.33.1"
+
+
+def test_helper_prints_the_lane_write_call_and_never_writes_it(
+    stage_repo: Path, tmp_path: Path
+) -> None:
+    """The KV row is PRINTED, not written: the store is partition-scoped."""
+    stage_path = tmp_path / "ensemble-src-wt-stage-v0.33.1"
+    proc = _run_helper(stage_repo, stage_path)
+
+    assert proc.returncode == 0, proc.stderr
+    assert "shared_meta_kv(set_kv=" in proc.stdout
+    assert "it MUST land BEFORE stage.sh runs" in proc.stdout
+
+    # The helper itself must never CALL the tool: every mention of it is a
+    # comment or the printed instruction line.
+    script = HELPER.read_text(encoding="utf-8")
+    for line in script.splitlines():
+        if "shared_meta_kv" not in line:
+            continue
+        stripped = line.lstrip()
+        assert stripped.startswith("#") or "printf" in line, (
+            "the helper must not CALL shared_meta_kv, only print the call: "
+            f"{line!r}"
+        )
+
+
+def test_helper_prohibits_the_dangerous_git_verbs() -> None:
+    """Never --force, never rm -rf, never git clean (in the EXECUTABLE body)."""
+    script = HELPER.read_text(encoding="utf-8")
+    body = "\n".join(
+        ln for ln in script.splitlines() if not ln.lstrip().startswith("#")
+    )
+    assert "--force" not in body
+    assert "rm -rf" not in body
+    assert "git clean" not in body
+    # The prohibitions are still WRITTEN DOWN in the header.
+    assert "never `--force` on a git verb" in script
+    assert "never `rm -rf` a tree" in script
+    assert "never" in script and "`git clean`" in script
+
+
+# ---------------------------------------------------------------------------
+# 2 — the helper FAILS CLOSED
+# ---------------------------------------------------------------------------
+
+
+def test_helper_fails_closed_when_the_tag_is_missing(
+    stage_repo: Path, tmp_path: Path
+) -> None:
+    """No tag -> no tree, no payload, a named reason, a non-zero exit."""
+    stage_path = tmp_path / "ensemble-src-wt-stage-v0.33.1"
+    proc = subprocess.run(
+        [
+            "sh",
+            str(HELPER),
+            "--version",
+            "0.33.9",
+            "--owner-instance",
+            OWNER_INSTANCE,
+            "--repo",
+            str(stage_repo),
+            "--stage-path",
+            str(stage_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode != 0, "a tree that cannot be created must NOT exit 0"
+    assert not _has_payload(proc.stdout), proc.stdout
+    assert "wt-stage-create-refuse:" in proc.stderr
+    assert "reason=tag-not-found" in proc.stderr
+    assert not stage_path.exists()
+
+
+def test_helper_fails_closed_when_the_target_path_exists(
+    stage_repo: Path, tmp_path: Path
+) -> None:
+    """An existing path is refused, never removed and never overwritten."""
+    stage_path = tmp_path / "ensemble-src-wt-stage-v0.33.1"
+    stage_path.mkdir()
+    (stage_path / "keep.txt").write_text("keep\n", encoding="utf-8")
+
+    proc = _run_helper(stage_repo, stage_path)
+
+    assert proc.returncode != 0
+    assert not _has_payload(proc.stdout), proc.stdout
+    assert "reason=stage-path-exists" in proc.stderr
+    # The existing path is untouched.
+    assert (stage_path / "keep.txt").read_text(encoding="utf-8") == "keep\n"
+
+
+def test_helper_fails_closed_without_an_owner_instance(
+    stage_repo: Path, tmp_path: Path
+) -> None:
+    """The payload must carry the owner instance — without it, no tree is made."""
+    stage_path = tmp_path / "ensemble-src-wt-stage-v0.33.1"
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    proc = subprocess.run(
+        [
+            "sh",
+            str(HELPER),
+            "--version",
+            "0.33.1",
+            "--repo",
+            str(stage_repo),
+            "--stage-path",
+            str(stage_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+
+    assert proc.returncode != 0
+    assert not _has_payload(proc.stdout), proc.stdout
+    assert "--owner-instance" in proc.stderr
+    assert not stage_path.exists()
+
+
+def test_helper_refuses_a_path_inside_the_live_install(
+    stage_repo: Path, tmp_path: Path
+) -> None:
+    """The helper never writes under the LIVE INSTALL."""
+    proc = subprocess.run(
+        [
+            "sh",
+            str(HELPER),
+            "--version",
+            "0.33.1",
+            "--owner-instance",
+            OWNER_INSTANCE,
+            "--repo",
+            str(stage_repo),
+            "--stage-path",
+            "/home/nea/agents-ensemble/data/never-written",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode != 0
+    assert not _has_payload(proc.stdout), proc.stdout
+    assert "reason=stage-path-inside-live-install" in proc.stderr
+
+
+def test_helper_refuses_a_non_release_shaped_version(
+    stage_repo: Path, tmp_path: Path
+) -> None:
+    """A version that is not dot-numeric is refused (house version shape)."""
+    stage_path = tmp_path / "ensemble-src-wt-stage-v6"
+    proc = subprocess.run(
+        [
+            "sh",
+            str(HELPER),
+            "--version",
+            "v6",
+            "--owner-instance",
+            OWNER_INSTANCE,
+            "--repo",
+            str(stage_repo),
+            "--stage-path",
+            str(stage_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode != 0
+    assert not _has_payload(proc.stdout), proc.stdout
+    assert "reason=version-not-release-shaped" in proc.stderr
+    assert not stage_path.exists()
+
+
+# ---------------------------------------------------------------------------
+# 3 — the doc pins: ONE authority per tree
+# ---------------------------------------------------------------------------
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+@pytest.fixture(scope="module")
+def lifecycle() -> str:
+    return LIFECYCLE_RUNBOOK.read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def retire() -> str:
+    return RETIRE_RUNBOOK.read_text(encoding="utf-8")
+
+
+def _authority_section(lifecycle: str) -> str:
+    """The ONE AUTHORITY PER TREE section — its own written statement."""
+    assert "### THE ONE AUTHORITY PER TREE" in lifecycle, (
+        "the runbook must carry the ONE AUTHORITY PER TREE section"
+    )
+    start = lifecycle.index("### THE ONE AUTHORITY PER TREE")
+    end = lifecycle.index("## 1. RULE", start)
+    return _flat(lifecycle[start:end])
+
+
+def test_runbook_states_the_one_authority_per_tree(lifecycle: str) -> None:
+    """ONE authority per tree: creator, closer, creator-gone closer, non-closer."""
+    section = _authority_section(lifecycle)
+    assert (
+        "### THE ONE AUTHORITY PER TREE (2026-12-27) — CREATOR, CLOSER, CREATOR-GONE"
+        in section
+    )
+    for role in (
+        "THE CREATOR",
+        "THE CLOSER (normal)",
+        "THE CLOSER (creator-gone)",
+        "THE NON-CLOSER",
+    ):
+        assert role in section, f"the authority section must name {role}"
+    # The creator writes the claim row AT CREATION, with the house helper.
+    assert "scripts/maintenance/create_stage_tree.sh" in section
+    assert "AT CREATION" in section
+    # The contradiction is reconciled, not left standing.
+    assert "IS TRUE ONLY WHILE THE CREATOR IS ALIVE" in section
+    # §5 points at the same statement.
+    assert "THE ONE AUTHORITY PER TREE IS STATED AT THE TOP OF THIS RUNBOOK" in lifecycle
+
+
+def test_runbook_qualifies_the_never_closes_it_clause(lifecycle: str) -> None:
+    """§5's 'never closes it' is qualified by the creator-is-alive condition."""
+    section = lifecycle[lifecycle.index("## 5. VERBS") : lifecycle.index("## 6. RECEIPT")]
+    at = section.index("never closes it")
+    window = section[at : at + 260]
+    assert "WHILE" in window and "ALIVE" in window, window
+
+
+def test_runbook_carries_the_s2_o3_creator_gone_leg(lifecycle: str) -> None:
+    """The S2-O3 leg names its four legs and what it does NOT relax."""
+    flat = _flat(lifecycle)
+    assert "S2-O3 CREATOR-GONE CLOSE" in flat
+    assert "REGISTRY ATTRIBUTION" in flat
+    assert "CREATOR INSTANCE TERMINAL" in flat
+    assert "S1 DONE-PURPOSE" in flat
+    assert "S4 UNOCCUPIED" in flat
+    # It replaces the OWNERSHIP leg only.
+    assert "S2-O3 NEVER RELAXES S1, S3, S4, S5 OR S6" in flat
+    # A tree with no claim row can never be closed by it.
+    assert "A TREE WITH NO CLAIM ROW CAN NEVER BE CLOSED BY S2-O3" in flat
+
+
+def test_runbook_makes_s2_o1_machine_checkable(lifecycle: str) -> None:
+    """The creation receipt is the systemd journal line — not a spec, not the log."""
+    flat = _flat(lifecycle)
+    assert "S2-O1 CREATION RECEIPT — MACHINE-CHECKABLE" in flat
+    assert "THE CREATION RECEIPT IS THE SYSTEMD USER JOURNAL" in flat
+    assert "ensemble-exec-" in flat
+    assert "THE DAEMON LOG RECORDS NEITHER THE ADD NOR THE REMOVE" in flat
+    assert "journalctl --user" in flat
+    # It is a fallback, never the primary leg.
+    assert "A FALLBACK — NEVER THE PRIMARY LEG" in flat
+
+
+def test_runbook_states_the_two_retire_shapes(lifecycle: str) -> None:
+    """Two shapes, and which one applies where; never a bulk delete."""
+    flat = _flat(lifecycle)
+    assert "THE TWO RETIRE SHAPES" in flat
+    assert "SHAPE A — GIT-LANE WORKTREE MODE (DELETE; the lane's OWN rows)" in flat
+    assert "SHAPE B — RETIRE EXECUTOR (RETIRE IN PLACE; rows the closer does NOT own)" in flat
+    # Shape A: delete, one key per call, read-back {}.
+    assert 'delete_keys=["wt.claim.<slug>"]' in flat
+    assert "one key per call, read-back `{}`" in flat
+    # Shape B: jsonb_set on meta_value, the row KEPT.
+    assert "jsonb_set(meta_value,'{state}','\"retired\"')" in flat
+    assert "KEPT for audit" in flat
+    # Never a bulk delete.
+    assert "NEVER BULK-DELETE CLAIM ROWS" in flat
+    assert "closed per-row, with a receipt" in flat
+
+
+def test_retire_runbook_carries_the_same_authority_statement(retire: str) -> None:
+    """The retire runbook states the SAME authority, in the same substance."""
+    assert "## THE ONE AUTHORITY PER TREE" in retire, (
+        "the retire runbook must carry the aligned ONE AUTHORITY PER TREE section"
+    )
+    start = retire.index("## THE ONE AUTHORITY PER TREE")
+    end = retire.index("## Rule set (as implemented)", start)
+    section = _flat(retire[start:end])
+    assert "ALIGNED WITH THE SIBLING RUNBOOK" in section
+    assert "S2-O3 CREATOR-GONE CLOSE" in section
+    for role in ("THE CREATOR", "THE CLOSER (normal)", "THE CLOSER (creator-gone)", "THE NON-CLOSER"):
+        assert role in section, f"the aligned section must name {role}"
+    assert "scripts/maintenance/create_stage_tree.sh" in section
+    assert "BY CONSTRUCTION" in section
+
+
+def test_retire_runbook_states_the_two_retire_shapes(retire: str) -> None:
+    """The retire side names BOTH shapes and says which one the executor uses."""
+    flat = _flat(retire)
+    assert "THE TWO RETIRE SHAPES" in flat
+    assert "SHAPE A — GIT-LANE WORKTREE MODE (DELETE; the lane's OWN rows)" in flat
+    assert "SHAPE B — RETIRE EXECUTOR (RETIRE IN PLACE; rows the closer does NOT own)" in flat
+    assert "jsonb_set(meta_value,'{state}','\"retired\"')" in flat
+    assert "one key per call, read-back `{}`" in flat
+    assert "NEVER BULK-DELETE CLAIM ROWS" in flat
+
+
+def test_retire_runbook_records_the_new_creation_site(retire: str) -> None:
+    """The 'no code site creates stage trees' finding is amended, not rewritten."""
+    flat = _flat(retire)
+    assert "AMENDED 2026-12-27" in flat
+    assert "THERE IS NOW A CREATION SITE" in flat
+    assert "scripts/maintenance/create_stage_tree.sh" in flat
