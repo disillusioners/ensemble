@@ -32,6 +32,7 @@ from typing import Iterator
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
 
@@ -1073,3 +1074,221 @@ async def test_room_post_name_and_tag_same_member_no_double(tmp_path):
     rows = repo.list_messages(room_id=room_id, caller_instance_id=owner)
     last = rows[-1]
     assert (last.get("tagged_members") or []).count("worker") == 1
+
+
+# ── ari-room-rebuild M3: the roster bound (D-ARR-5's consequence) and the
+#    silent default channel's addressing truth (D-ARR-13) ─────────────────
+
+
+def _seat_with_joined_at(engine, room_id, iid, name, joined_at):
+    """A membership row with an EXPLICIT joined_at (the bound's sort key)."""
+    from datetime import datetime
+
+    from daemon.repositories.room.models import ChatRoomMember
+
+    with Session(engine) as s:
+        s.add(
+            ChatRoomMember(
+                room_id=room_id,
+                instance_id=iid,
+                member_name=name,
+                agent_id="ari",
+                role="child",
+                joined_at=joined_at,
+                last_read_seq=0,
+                last_delivered_seq=0,
+                state="active",
+            )
+        )
+        s.commit()
+    assert datetime.fromisoformat(joined_at).tzinfo is not None  # sanity
+
+
+def _default_channel_stack(tmp_path, *, seats: int):
+    """The DEFAULT channel (sentinel-owned) + ``seats`` live Ari seats
+    with ascending joined_at stamps (seat-000 the oldest)."""
+    from daemon.repositories.room.models import (
+        SYSTEM_ROOM_KIND_ARI,
+        SYSTEM_ROOM_TREE_SCOPE_ID,
+    )
+
+    engine = make_room_engine(tmp_path, "room_read_bound.db")
+    repo = RoomRepository(engine)
+    svc = RoomChatService(engine)
+    room_id = repo.create_room(
+        name="ari-room",
+        tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+        owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+        owner_member_name="system",
+        owner_agent_id="ari",
+        system_kind=SYSTEM_ROOM_KIND_ARI,
+    )["room"]["room_id"]
+    # The sentinel's seeded OWNER row gets an OLD stamp (the seed is
+    # born "now" by the repository; here it must be the row the bound
+    # drops, so the expectation below is about the seats alone).
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE chatroom_members SET joined_at='2026-01-01T00:00:00+00:00' "
+                "WHERE room_id=:r"
+            ),
+            {"r": room_id},
+        )
+    for n in range(seats):
+        iid = f"seat-{n:03d}"
+        seed_instance(engine, iid, None, "idle")
+        # strictly ascending stamps (November has 30 days): seat-000 the
+        # oldest, seat-{seats-1} the newest.
+        _seat_with_joined_at(
+            engine, room_id, iid, f"seat-{n:03d}",
+            f"2026-11-{1 + n:02d}T08:00:00+00:00",
+        )
+    return engine, repo, svc, room_id
+
+
+def test_room_read_roster_is_bounded_to_the_most_recent_rows(tmp_path):
+    """Kills **M14**: the default channel's roster is UNBOUNDED, so the
+    render carries at most 25 rows — the MOST RECENT by ``joined_at``
+    (newest first) — plus ``roster_truncated`` / ``roster_total`` so
+    the truncation is OBSERVABLE, never a silent loss. The read-ack,
+    the cursor echo and the member shape are unchanged."""
+    from daemon.tools.room import ROOM_READ_ROSTER_MAX_ROWS
+
+    engine, repo, svc, room_id = _default_channel_stack(tmp_path, seats=30)
+    manager = _manager(engine, svc)
+    tools = _tools(manager, "seat-029")
+    _call(tools["room_post"].ainvoke({"room_id": room_id, "text": "one"}))
+    raw = _call(tools["room_read"].ainvoke({"room_id": room_id}))
+    payload = json.loads(raw)
+    assert ROOM_READ_ROSTER_MAX_ROWS == 25
+    assert payload["roster_truncated"] is True, payload["roster_truncated"]
+    # 30 seats + the sentinel seed
+    assert payload["roster_total"] == 31, payload["roster_total"]
+    assert len(payload["roster"]) == 25, len(payload["roster"])
+    names = [m["member_name"] for m in payload["roster"]]
+    # the 25 NEWEST by joined_at (seat-005 .. seat-029), newest first;
+    # the five oldest seats (seat-000 .. seat-004) and the sentinel
+    # seed are the six rows the bound drops.
+    assert names == [f"seat-{n:03d}" for n in range(29, 4, -1)], names
+    assert "system" not in names
+    # the member shape and the read-ack are unchanged (``working_tags``
+    # rides the shape when the working-tags feature is on — the
+    # pre-existing ``_member_dict`` contract, untouched by the bound).
+    assert set(payload["roster"][0]) == {
+        "member_name", "role", "state", "agent_id", "working_tags",
+    }
+    assert payload["roster_degraded"] is False
+    assert payload["next_after_seq"] == 1
+    assert repo.get_member(room_id, "seat-029")["last_read_seq"] == 1
+    engine.dispose()
+
+
+def test_room_read_roster_bound_is_invisible_in_a_topic_room(stack):
+    """A topic room's ACTIVE roster is capped at 16 — the bound never
+    bites: the roster is returned UNCHANGED (same rows, same order) with
+    ``roster_truncated`` False and the true total."""
+    from daemon.repositories.room.membership import ROOM_MAX_MEMBERS
+
+    engine, repo, svc, room_id, owner = stack
+    assert ROOM_MAX_MEMBERS < 25
+    manager = _manager(engine, svc)
+    tools = _tools(manager, owner)
+    payload = json.loads(_call(tools["room_read"].ainvoke({"room_id": room_id})))
+    assert payload["roster_truncated"] is False
+    assert payload["roster_total"] == 2
+    # the repository's OWN joined_at order, untouched by the bound (the
+    # harness seeds the worker's stamp OLDER than the owner's "now").
+    assert [m["member_name"] for m in payload["roster"]] == ["worker", "lead"]
+
+
+def test_room_read_degraded_roster_reports_no_total(stack):
+    """The degradation path reports NO total (``None``) — a count of 0
+    would be a lie about the room; ``roster_degraded`` carries the
+    truth and the bound is not applied to an empty roster."""
+    engine, repo, svc, room_id, owner = stack
+
+    async def _boom(*args, **kwargs):
+        raise RuntimeError("roster store is down")
+
+    svc.list_members = _boom
+    manager = _manager(engine, svc)
+    tools = _tools(manager, owner)
+    payload = json.loads(_call(tools["room_read"].ainvoke({"room_id": room_id})))
+    assert payload["roster_degraded"] is True
+    assert payload["roster_total"] is None, payload
+    assert payload["roster_truncated"] is False
+
+
+def test_room_post_addressed_in_the_default_channel_is_reported_held(tmp_path):
+    """D-ARR-13: an ``addressed_to`` target in the DEFAULT channel is
+    HELD — the route entry's warning tells the author the truth (held
+    for a manual read; the channel is SILENT; an ``@tag`` is what
+    interrupts). The summary's SHAPE is unchanged (the same keys), and
+    the silence does NOT extend to an explicit @tag in that channel:
+    the same post tagged reaches the seat through the ordinary lane."""
+    from daemon.repositories.room.models import (
+        SYSTEM_ROOM_KIND_ARI,
+        SYSTEM_ROOM_TREE_SCOPE_ID,
+    )
+    from daemon.services.room_feature import is_default_channel
+
+    engine = make_room_engine(tmp_path, "room_silent_channel.db")
+    repo = RoomRepository(engine)
+    svc = RoomChatService(engine)
+    room_id = repo.create_room(
+        name="ari-room",
+        tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+        owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+        owner_member_name="system",
+        owner_agent_id="ari",
+        system_kind=SYSTEM_ROOM_KIND_ARI,
+    )["room"]["room_id"]
+    seed_instance(engine, "author-1", None, "idle")
+    seed_instance(engine, "target-1", None, "idle")
+    join_member(engine, room_id, "author-1", "author")
+    join_member(engine, room_id, "target-1", "target")
+    assert is_default_channel(repo.get_room(room_id)) is True
+    manager = _manager(engine, svc)
+    manager.has_live_graph_task = MagicMock(return_value=False)
+    tools = _tools(manager, "author-1")
+
+    # ── the HELD route ──────────────────────────────────────────────
+    payload = json.loads(_call(tools["room_post"].ainvoke(
+        {"room_id": room_id, "text": "for you", "addressed_to": ["target"]}
+    )))
+    assert payload["addressed_to"] == ["target"], payload
+    assert set(payload["delivery"]) == {"interrupts", "routes", "bounces"}, payload
+    assert payload["delivery"]["interrupts"] == []
+    route = payload["delivery"]["routes"][0]
+    assert set(route) == {
+        "member", "outcome", "liveness", "last_turn_at", "age_seconds", "warning",
+    }, route
+    assert route["member"] == "target" and route["outcome"] == "routed", route
+    assert "HELD" in route["warning"] and "SILENT" in route["warning"], route
+    assert "room_read" in route["warning"] and "@tag" in route["warning"], route
+    # a to: never woke anybody (the lane map's own rule, unchanged)
+    manager.enqueue_message.assert_not_called()
+    manager.set_injection.assert_not_called()
+
+    # ── the @tag lane is the ONE exception (contract §6) ───────────
+    tagged = json.loads(_call(tools["room_post"].ainvoke(
+        {"room_id": room_id, "text": "now please", "tagged": ["target"]}
+    )))
+    assert [i["outcome"] for i in tagged["delivery"]["interrupts"]] == ["enqueued"], tagged
+    assert [c.args[0] for c in manager.enqueue_message.await_args_list] == ["target-1"]
+    engine.dispose()
+
+
+def test_room_post_addressed_in_a_topic_room_keeps_the_plain_warning(stack):
+    """The differential: in a TOPIC room a route to a LIVE seat carries
+    NO warning (nothing to warn about) — the held-in-silence text is
+    the default channel's alone."""
+    engine, repo, svc, room_id, owner = stack
+    manager = _manager(engine, svc)
+    tools = _tools(manager, owner)
+    payload = json.loads(_call(tools["room_post"].ainvoke(
+        {"room_id": room_id, "text": "for you", "addressed_to": ["worker"]}
+    )))
+    route = payload["delivery"]["routes"][0]
+    assert route["outcome"] == "routed", route
+    assert route["warning"] == "", route

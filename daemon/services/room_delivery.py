@@ -51,8 +51,20 @@ its last turn + the supersession flag) — see
 the kill-switch, the classifier) and
 ``RoomChatService.get_instance_liveness`` (the durable read).
 
-This module is the service the P5 room tools will call; it is also the
-boot-delivery entry point.
+This module is the service the P5 room tools call; it is also the
+boot-delivery entry point and — since the Ari-room rebuild (D-ARR-8) —
+the SYSTEM-PRODUCER delivery seam
+(:meth:`RoomDeliveryService.deliver_system_tagged_post`): the ONE way a
+producer that holds no seat (the futurer sweep's sentinel author) gets
+its ``@tag`` to INTERRUPT the tagged live seat through the SAME lane
+machinery a hand-written ``@name`` post uses.
+
+THE ROOM FEATURE SWITCH (D-ARR-6, ``ENSEMBLE_ROOM_FEATURE_ENABLED``):
+with the feature OFF the router WAKES NOBODY — :meth:`route_post`
+answers the standard summary with a ``feature-disabled`` warning, the
+boot pass routes nothing and the completion gate's re-attempt defers.
+The switch is read at CALL TIME (``daemon.services.room_feature``) and
+it never narrows a grant: the room tools stay built, their BODIES refuse.
 
 Why one module this large: the H1/H2 seam split
 (``_terminal_outcome`` / ``_park_paused`` / ``_reroute_after_cas_miss``
@@ -65,17 +77,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Sequence
 
 from sqlalchemy.engine import Engine
 
 from daemon.repositories.event.models import EventKind
 from daemon.repositories.instance.models import InstanceStatus
+from daemon.repositories.room.membership import RoomJoinError
 from daemon.repositories.room.models import (
     NON_TERMINAL_INSTANCE_STATUSES_FOR_ROOMS,
     TERMINAL_INSTANCE_STATUSES_FOR_ROOMS,
     RoomMessageKind,
     is_global_system_room,
+    is_reclaimable_instance_status,
 )
 from daemon.repositories.room.repository import (
     RoomNotFoundError,
@@ -83,6 +97,10 @@ from daemon.repositories.room.repository import (
 )
 from daemon.repositories.room.service import RoomChatService
 from daemon.services.event_registry import record as _event_registry_record
+from daemon.services.room_feature import (
+    is_default_channel,
+    resolve_room_feature_enabled,
+)
 from daemon.services.room_revive import (
     LIVENESS_GONE,
     LIVENESS_LIVE,
@@ -110,10 +128,16 @@ __all__ = [
     "LANE_B_CAS_ALLOWED",
     "REASON_REVIVE_FAILED",
     "RESOLUTION_WARNING_UNRESOLVABLE",
+    "ROUTING_WARNING_AUTHOR_NOT_A_MEMBER",
+    "ROUTING_WARNING_FEATURE_DISABLED",
+    "ROUTING_WARNING_GRANT_REFUSED",
     "ROUTING_WARNING_KIND_POST",
     "ROUTING_WARNING_KIND_ROOM",
     "ROUTING_WARNING_NO_AUTHOR",
     "ROUTING_WARNING_ROOM_NOT_FOUND",
+    "ROUTING_WARNING_ROUTING_FAILED",
+    "ROUTING_WARNING_TARGET_DEAD",
+    "ROUTING_WARNING_TARGET_UNROUTABLE",
     "RoomDeliveryService",
     "TAG_NAME_MAX_CHARS",
     "TAG_NAME_PATTERN",
@@ -170,6 +194,34 @@ ROUTING_WARNING_KIND_POST = "post"
 #: The ROUTER-warning REASON vocabulary (closed).
 ROUTING_WARNING_ROOM_NOT_FOUND = "room-not-found"
 ROUTING_WARNING_NO_AUTHOR = "no-author"
+#: The room FEATURE is switched off (``ENSEMBLE_ROOM_FEATURE_ENABLED``,
+#: D-ARR-6): the router woke nobody and the row stays durable above
+#: the cursors. Minted by :meth:`RoomDeliveryService.route_post`, the
+#: boot pass and the system-producer seam alike.
+ROUTING_WARNING_FEATURE_DISABLED = "feature-disabled"
+#: The post's AUTHOR holds no seat in the room — a SYSTEM PRODUCER (the
+#: sweep's sentinel author id; D-ARR-8). The route degraded to the
+#: machinery-only roster read, so the TARGETS still resolve; the
+#: warning tells the caller the author's own membership was not the
+#: access predicate's witness.
+ROUTING_WARNING_AUTHOR_NOT_A_MEMBER = "author-not-a-member"
+#: A system-producer target that holds NO seat could not be GRANTED one
+#: (the grant's fail-closed guard refused it — a dead instance, a
+#: non-Ari row, a room that admits no seat). The target is reported as
+#: unroutable; the post continues.
+ROUTING_WARNING_GRANT_REFUSED = "seat-grant-refused"
+#: A system-producer target whose instance is DEAD by the house's ONE
+#: death predicate (``is_reclaimable_instance_status``: the row is
+#: absent or its status is terminated/error/failed) — no seat is
+#: granted to a dead instance (the reclaim sweep would retire it), so
+#: the target is reported here AND as unroutable.
+ROUTING_WARNING_TARGET_DEAD = "target-dead"
+#: A system-producer target that resolves to no routable seat at all
+#: (no seat, no grant, or the feature switch is off).
+ROUTING_WARNING_TARGET_UNROUTABLE = "target-unroutable"
+#: The system-producer seam's routing call FAILED after the durable
+#: append — the row is in the log, nobody was woken by this call.
+ROUTING_WARNING_ROUTING_FAILED = "routing-failed"
 
 #: THE BOUNCE OPTIONS — what the author may do with a row that could not
 #: be delivered (the durable ``task_proposal`` row carries the same three
@@ -372,6 +424,17 @@ def _outcome_entry(
     }
 
 
+def _warning_entry(kind: str, name: str, reason: str) -> dict[str, str]:
+    """Build ONE router warning — the published ``{"kind", "name", "reason"}`` shape.
+
+    ONE constructor for every router-minted warning (A-P5-5: a bare
+    string is never a warning). The resolver's own warnings
+    (:func:`resolve_room_targets`) are built to the same keys; the
+    closed ``kind`` / ``reason`` vocabularies live beside this helper.
+    """
+    return {"kind": kind, "name": name, "reason": reason}
+
+
 class RoomDeliveryService:
     """The P3 delivery router."""
 
@@ -436,11 +499,48 @@ class RoomDeliveryService:
         additive fields never rename or replace one of them.
 
         EVERY branch mints the SAME warning shape — the router's own
-        branches (no-author / room-not-found) and the resolver's
+        branches (no-author / room-not-found / feature-disabled /
+        author-not-a-member) and the resolver's
         (unresolvable) alike. A bare string is NEVER a warning: a
         dict-consuming caller would raise on it, and the shape is
         the router's published contract (A-P5-5).
+
+        THE ROOM FEATURE SWITCH (D-ARR-6): with
+        ``ENSEMBLE_ROOM_FEATURE_ENABLED`` off this method is the FIRST
+        branch below — it answers the standard summary with ONE
+        ``feature-disabled`` warning and WAKES NOBODY (no lane runs, no
+        cursor moves, no event is emitted). The row itself stays
+        durable in the log: the switch disables the WAKE, never the
+        record.
+
+        THE ROSTER READ: the AUTHOR's own fail-closed read
+        (``list_members(caller_instance_id=<author>)``) — and, for a
+        NON-MEMBER author (a system producer whose sentinel id holds no
+        seat; D-ARR-8), the machinery-only read via
+        :meth:`_route_roster`, with the ``author-not-a-member`` warning
+        appended so the degradation is never silent. A MEMBER author's
+        route is byte-identical to what it always was.
         """
+        if not resolve_room_feature_enabled():
+            # The feature switch: wake nobody. The SAME summary shape,
+            # ONE closed-vocabulary warning — never an exception (the
+            # caller's post is already durable).
+            self._logger.info(
+                "room route skipped: the room feature is off (room=%s seq=%s)",
+                room_id,
+                post.get("seq"),
+            )
+            return {
+                "tag_outcomes": [],
+                "addressed_outcomes": [],
+                "warnings": [
+                    _warning_entry(
+                        ROUTING_WARNING_KIND_ROOM,
+                        room_id,
+                        ROUTING_WARNING_FEATURE_DISABLED,
+                    )
+                ],
+            }
         sender_instance_id = str(post.get("author_instance_id") or "")
         sender_member_name = str(post.get("author_name") or "")
         if not sender_instance_id:
@@ -450,11 +550,11 @@ class RoomDeliveryService:
                 "tag_outcomes": [],
                 "addressed_outcomes": [],
                 "warnings": [
-                    {
-                        "kind": ROUTING_WARNING_KIND_POST,
-                        "name": "",
-                        "reason": ROUTING_WARNING_NO_AUTHOR,
-                    }
+                    _warning_entry(
+                        ROUTING_WARNING_KIND_POST,
+                        "",
+                        ROUTING_WARNING_NO_AUTHOR,
+                    )
                 ],
             }
         room = await self._room.get_room(room_id)
@@ -465,15 +565,15 @@ class RoomDeliveryService:
                 "tag_outcomes": [],
                 "addressed_outcomes": [],
                 "warnings": [
-                    {
-                        "kind": ROUTING_WARNING_KIND_ROOM,
-                        "name": room_id,
-                        "reason": ROUTING_WARNING_ROOM_NOT_FOUND,
-                    }
+                    _warning_entry(
+                        ROUTING_WARNING_KIND_ROOM,
+                        room_id,
+                        ROUTING_WARNING_ROOM_NOT_FOUND,
+                    )
                 ],
             }
-        members = await self._room.list_members(
-            room_id, caller_instance_id=sender_instance_id, active_only=True
+        members, author_is_member = await self._route_roster(
+            room_id=room_id, author_instance_id=sender_instance_id
         )
 
         tagged_raw = list(post.get("tagged_members") or [])
@@ -484,6 +584,16 @@ class RoomDeliveryService:
             members, tagged_raw, kind="tag"
         )
         warnings: list[dict[str, str]] = list(tag_warnings)
+        if not author_is_member:
+            # The author holds no seat (a system producer): the roster
+            # came from the machinery read — say so, never silently.
+            warnings.append(
+                _warning_entry(
+                    ROUTING_WARNING_KIND_POST,
+                    sender_member_name or sender_instance_id,
+                    ROUTING_WARNING_AUTHOR_NOT_A_MEMBER,
+                )
+            )
 
         # Resolve addressed (unresolvable / non-member / LEFT → warning, skip).
         addressed_resolved, addr_warnings = resolve_room_targets(
@@ -635,7 +745,15 @@ class RoomDeliveryService:
             "enqueued" / "parked_paused" / "proposal" / "revived" /
             "deferred_cursor") — the caller treats any non-delivered
             outcome as leave-durable (the row re-derives next turn).
+
+        With the room feature switched OFF (D-ARR-6) the re-attempt
+        defers (``deferred_cursor``) BEFORE any read: the completion
+        gate is itself disabled by the same switch, so this is the
+        defence-in-depth leg — a re-attempt must never be the one wake
+        path that ignores the switch.
         """
+        if not resolve_room_feature_enabled():
+            return "deferred_cursor"
         room = await self._room.get_room(room_id)
         if room is None:
             # Purged mid-gate (A-P3-25 class): nothing to deliver.
@@ -1931,8 +2049,26 @@ class RoomDeliveryService:
         discipline).
 
         Returns a counts dict (mirrors run_room_boot_regen, plus
-        ``filtered_not_targets``).
+        ``filtered_not_targets``; with the room feature switched OFF —
+        D-ARR-6 — the pass routes NOTHING and the counts carry
+        ``feature_disabled: True`` so the boot log says why).
         """
+        if not resolve_room_feature_enabled():
+            # The feature switch: the boot pass wakes nobody. The rows
+            # stay durable above their cursors and re-derive on the
+            # next boot with the feature on.
+            self._logger.info(
+                "room boot delivery skipped: the room feature is off"
+            )
+            return {
+                "pending_rows": 0,
+                "rooms_with_pending": 0,
+                "members_with_pending": 0,
+                "delivered": 0,
+                "deferred": 0,
+                "filtered_not_targets": 0,
+                "feature_disabled": True,
+            }
         repo = RoomRepository(engine)
         pending = await asyncio.to_thread(repo.derive_undelivered_tagged)
         rooms = sorted({row["room_id"] for row in pending})
@@ -2096,11 +2232,12 @@ class RoomDeliveryService:
         Returns the resolved targets as (member_name set, instance_id
         set). Reads ride the room's fail-closed read predicate with the
         post AUTHOR as caller — the same predicate route_post's roster
-        read uses (sender = author)."""
-        roster = await self._room.list_members(
-            room_id,
-            caller_instance_id=post["author_instance_id"],
-            active_only=True,
+        read uses (sender = author); a NON-MEMBER author (a system
+        producer's durable row, D-ARR-8) degrades to the machinery
+        read through :meth:`_route_roster`, so a producer's tagged row
+        boot-delivers exactly like a member's."""
+        roster, _author_is_member = await self._route_roster(
+            room_id=room_id, author_instance_id=str(post["author_instance_id"])
         )
         resolved, _warnings = resolve_room_targets(
             roster, list(post.get("tagged_members") or []), kind="tag"
@@ -2108,3 +2245,317 @@ class RoomDeliveryService:
         names = {m["member_name"] for m in resolved}
         iids = {m["instance_id"] for m in resolved}
         return names, iids
+
+    # ── the roster read + the system-producer delivery seam ──────────────
+
+    async def _route_roster(
+        self, *, room_id: str, author_instance_id: str
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """The ACTIVE roster a route resolves its targets against.
+
+        CONTRACT: the AUTHOR's own fail-closed read first —
+        ``list_members(caller_instance_id=<author>, active_only=True)``,
+        the roster read the router always used (the author's membership
+        is what the access predicate needs). A NON-MEMBER author (a
+        SYSTEM PRODUCER: the sweep's sentinel author id holds no seat,
+        and ``append_message`` never checks membership — D-ARR-8)
+        cannot read the roster through that predicate, so the read
+        DEGRADES to the machinery-only roster
+        (``RoomRepository.list_active_member_rows`` — ids, names,
+        roles, agent ids, states; no cursor internals, no ACL) instead
+        of raising: a producer's ``@tag`` must still reach its target.
+
+        Returns ``(roster, author_is_member)``. The boolean is what the
+        caller WARNS on (``author-not-a-member``) — the degradation is
+        never silent.
+
+        Failure modes: never raises FOR THE DEGRADATION ITSELF. The
+        author's read is attempted EXACTLY as before — only its typed
+        ``RoomNotFoundError`` (the author is not a member / the room is
+        gone) takes the machinery bridge; any OTHER fault propagates
+        as it always did (the member path is byte-identical). A failed
+        machinery read yields ``([], False)`` — the resolver's
+        unresolvable-warning carries the truth (an empty roster
+        resolves no target; the post still succeeds, architecture §4.4).
+        """
+        try:
+            roster = await self._room.list_members(
+                room_id, caller_instance_id=author_instance_id, active_only=True
+            )
+            return list(roster), True
+        except RoomNotFoundError:
+            # The author is not a member (or the room is gone) — the
+            # machinery read below is the system-producer bridge.
+            pass
+        try:
+            roster = await asyncio.to_thread(
+                self._room._repo.list_active_member_rows, room_id
+            )
+        except Exception as exc:  # noqa: BLE001 — degrade, never raise
+            self._logger.warning(
+                "room route machinery roster read failed (room=%s): %r",
+                room_id,
+                exc,
+            )
+            return [], False
+        return list(roster), False
+
+    def _tree_root_sync(self, instance_id: str) -> str | None:
+        """The instance's tree root — the membership scope anchor.
+
+        Sync call — the seam runs it inside ``asyncio.to_thread``. The
+        instance repository is built over the ROOM engine (the seam has
+        no manager dependency to lean on: a bare engine + a room
+        service is a valid delivery configuration).
+
+        Failure modes: ``None`` for an unknown instance or an
+        unreadable row — the grant's admission then fails CLOSED on
+        root resolution (never a wrong seat).
+        """
+        try:
+            from daemon.repositories.instance.repository import (
+                SQLModelInstanceRepository,
+            )
+
+            repo = SQLModelInstanceRepository(engine=self._room._repo._engine)
+            root = repo.get_tree_root_id(instance_id)
+        except Exception as exc:  # noqa: BLE001 — fail-closed
+            self._logger.warning(
+                "room seam tree-root resolution failed (instance=%s): %r",
+                instance_id,
+                exc,
+            )
+            return None
+        return root if isinstance(root, str) and root else None
+
+    async def deliver_system_tagged_post(
+        self,
+        *,
+        room_id: str,
+        author_instance_id: str,
+        author_name: str,
+        text_body: str,
+        tagged_instance_ids: Sequence[str],
+    ) -> dict[str, Any]:
+        """A SYSTEM PRODUCER's tagged post — append AND route (D-ARR-8).
+
+        THE MEASURED GAP THIS CLOSES (design §0.6): the service-level
+        ``append_message`` writes the row and NOTHING else —
+        :meth:`route_post` was called from exactly one place (the
+        ``room_post`` tool) — so the futurer sweep's ``@tag`` reached
+        nobody until the seat's next turn, and after the rebuild the
+        default channel is in neither the digest nor the nudge. This
+        seam is the producer's ONE way through: it appends the durable
+        row and then routes it through :meth:`route_post` ⇒ the tagged
+        live seat is INTERRUPTED by the SAME lane machinery a
+        hand-written ``@name`` post uses (injection for a running seat,
+        the enqueue family for idle/queued/waiting, the revive window
+        for a sleeping seat, the bounce notice for a gone seat). The
+        tagged lane's semantics are NOT changed — this is a composition
+        entry, not a lane.
+
+        The census→roster gap (the sweep targets the most recent LIVE
+        Ari by CENSUS liveness, never by roster membership): a target
+        with NO ACTIVE seat is GRANTED one through
+        ``RoomChatService.grant_room_seat`` — but ONLY when the room is
+        the default channel (the one channel whose rule is "every live
+        Ari holds a seat"; a topic channel is entered only by the
+        instance's own ``room_join`` act) and only with the feature
+        switch on. Two guards, in order: the house's ONE death
+        predicate (``is_reclaimable_instance_status`` — a dead or absent
+        instance is never seated) and the grant's own fail-closed guard
+        (the agent id read from the INSTANCE ROW, never a claim — a
+        non-Ari row is refused). Either refusal reports the target
+        UNROUTABLE and the post continues.
+
+        With the room feature switched OFF (D-ARR-6) the durable row is
+        still appended (the log is not a UI) and NOTHING is granted or
+        routed: the answer carries the ``feature-disabled`` warning.
+
+        Args:
+            room_id: the target room.
+            author_instance_id: the producer's author id (the sweep's
+                sentinel id — it holds no seat, which is the point).
+            author_name: the producer's display name on the row.
+            text_body: the post body (the append's own caps apply).
+            tagged_instance_ids: the target INSTANCE ids (the census
+                vocabulary — the sweep tags by id, never by name).
+
+        Returns:
+            The routing summary in :meth:`route_post`'s published shape
+            (``tag_outcomes`` / ``addressed_outcomes`` / ``warnings``)
+            plus the additive facts the caller needs to say what
+            happened: ``post`` (the appended row payload, or ``None``
+            when nothing was appended — the room was absent/purged),
+            ``granted_seats`` (the targets this call seated) and
+            ``unroutable_targets`` (the targets that resolved to no
+            seat). ``tagged_members`` on the row are the resolved
+            member NAMES (names resolve exactly; the ids ride the
+            census).
+
+        Failure modes: the APPEND's own typed errors
+        (:class:`~daemon.repositories.room.repository.RoomNotFoundError`
+        / ``RoomClosedError``) PROPAGATE — nothing was written, and the
+        caller owns that policy exactly as it did when it called
+        ``append_message`` itself. Everything else degrades to a
+        warning: the roster read, a refused grant, a routing fault
+        AFTER the durable append (the row is in the log — raising would
+        invite a duplicate re-post), and the feature switch.
+        """
+        warnings: list[dict[str, str]] = []
+        room = await self._room.get_room(room_id)
+        if room is None:
+            return {
+                "tag_outcomes": [],
+                "addressed_outcomes": [],
+                "warnings": [
+                    _warning_entry(
+                        ROUTING_WARNING_KIND_ROOM,
+                        room_id,
+                        ROUTING_WARNING_ROOM_NOT_FOUND,
+                    )
+                ],
+                "post": None,
+                "granted_seats": [],
+                "unroutable_targets": list(tagged_instance_ids),
+            }
+        feature_on = resolve_room_feature_enabled()
+        default_channel = is_default_channel(room)
+        roster, author_is_member = await self._route_roster(
+            room_id=room_id, author_instance_id=author_instance_id
+        )
+        if not author_is_member:
+            # The producer holds no seat — the roster came from the
+            # machinery read. Say so; never silently.
+            warnings.append(
+                _warning_entry(
+                    ROUTING_WARNING_KIND_POST,
+                    author_name or author_instance_id,
+                    ROUTING_WARNING_AUTHOR_NOT_A_MEMBER,
+                )
+            )
+        by_iid = {str(m.get("instance_id") or ""): m for m in roster}
+        resolved: list[dict[str, Any]] = []
+        granted_seats: list[str] = []
+        unroutable: list[str] = []
+        for raw_target in tagged_instance_ids:
+            target_iid = str(raw_target or "")
+            if not target_iid:
+                continue
+            member = by_iid.get(target_iid)
+            if member is None and default_channel and feature_on:
+                # The census→roster bridge: a live Ari with no seat IS
+                # the defect state the rebuild repairs. The house's ONE
+                # death predicate decides first — a seat is granted to
+                # a LIVE instance only (the reclaim sweep would retire a
+                # dead seat anyway; ``completed`` is LIVE for seat
+                # purposes — the between-turns resting state of an Ari).
+                # The grant's own guard (instance row exists + agent_id
+                # is an Ari, read from the ROW) is the authority; a
+                # refusal is a warning, never a lost post. (With the
+                # switch OFF nothing is granted — the loop reports the
+                # target unroutable and the append still lands below.)
+                status = await self._room.get_instance_status(target_iid)
+                if is_reclaimable_instance_status(status):
+                    warnings.append(
+                        _warning_entry(
+                            ROUTING_WARNING_KIND_POST,
+                            target_iid,
+                            ROUTING_WARNING_TARGET_DEAD,
+                        )
+                    )
+                else:
+                    tree_root = await asyncio.to_thread(
+                        self._tree_root_sync, target_iid
+                    )
+                    try:
+                        granted = await self._room.grant_room_seat(
+                            room_id=room_id,
+                            instance_id=target_iid,
+                            joiner_tree_root=tree_root,
+                        )
+                    except RoomJoinError as exc:
+                        self._logger.info(
+                            "room seam seat grant refused (room=%s target=%s): %s",
+                            room_id,
+                            target_iid,
+                            type(exc).__name__,
+                        )
+                        warnings.append(
+                            _warning_entry(
+                                ROUTING_WARNING_KIND_POST,
+                                target_iid,
+                                ROUTING_WARNING_GRANT_REFUSED,
+                            )
+                        )
+                    else:
+                        member = granted
+                        granted_seats.append(target_iid)
+            if member is None:
+                unroutable.append(target_iid)
+                warnings.append(
+                    _warning_entry(
+                        ROUTING_WARNING_KIND_POST,
+                        target_iid,
+                        ROUTING_WARNING_TARGET_UNROUTABLE,
+                    )
+                )
+                continue
+            resolved.append(member)
+        appended = await self._room.append_message(
+            room_id=room_id,
+            author_instance_id=author_instance_id,
+            author_name=author_name,
+            text_body=text_body,
+            tagged_members=[str(m.get("member_name") or "") for m in resolved],
+        )
+        if not feature_on:
+            # The log is not a UI: the row is durable, nobody is woken.
+            warnings.append(
+                _warning_entry(
+                    ROUTING_WARNING_KIND_ROOM,
+                    room_id,
+                    ROUTING_WARNING_FEATURE_DISABLED,
+                )
+            )
+            return {
+                "tag_outcomes": [],
+                "addressed_outcomes": [],
+                "warnings": warnings,
+                "post": appended,
+                "granted_seats": granted_seats,
+                "unroutable_targets": unroutable,
+            }
+        try:
+            routing = await self.route_post(room_id=room_id, post=appended)
+        except Exception as exc:  # noqa: BLE001 — the row is durable; report, never raise
+            self._logger.warning(
+                "room seam routing failed after the durable append "
+                "(room=%s seq=%s): %r",
+                room_id,
+                appended.get("seq"),
+                exc,
+            )
+            routing = {
+                "tag_outcomes": [],
+                "addressed_outcomes": [],
+                "warnings": [
+                    _warning_entry(
+                        ROUTING_WARNING_KIND_POST,
+                        str(appended.get("seq") or ""),
+                        ROUTING_WARNING_ROUTING_FAILED,
+                    )
+                ],
+            }
+        merged: list[dict[str, str]] = list(warnings)
+        for entry in routing.get("warnings") or ():
+            if entry not in merged:
+                merged.append(entry)
+        return {
+            "tag_outcomes": list(routing.get("tag_outcomes") or ()),
+            "addressed_outcomes": list(routing.get("addressed_outcomes") or ()),
+            "warnings": merged,
+            "post": appended,
+            "granted_seats": granted_seats,
+            "unroutable_targets": unroutable,
+        }

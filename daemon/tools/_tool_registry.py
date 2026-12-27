@@ -377,9 +377,9 @@ DYNAMIC_TOOL_NAMES: frozenset[str] = frozenset({
     # agent group chat P5 (2026-11-16): the room tool category — the
     # sibling-collaboration surface (room_create / room_post /
     # room_read / room_task_decision / room_close / room_set_working_tags
-    # / room_rejoin). Created by the
+    # / room_rejoin / room_join). Created by the
     # create_room_tools() factory (daemon/tools/room.py).
-    # Factory-built (not import-time registered), so all seven names
+    # Factory-built (not import-time registered), so all eight names
     # belong in DYNAMIC_TOOL_NAMES and KNOWN_TOOL_NAMES. The category
     # is PRIVILEGED (entry #23) — opt-in only, never default-granted;
     # the runtime MEMBERSHIP gate lives in the tool bodies (fail-closed,
@@ -391,6 +391,10 @@ DYNAMIC_TOOL_NAMES: frozenset[str] = frozenset({
     "room_close",
     "room_set_working_tags",
     "room_rejoin",
+    # room_join (Ari-room rebuild, 2026-12-27): the registration verb —
+    # the default channel's GRANT path + join-or-create for a named
+    # channel. Same factory, same privileged category, same in-body gates.
+    "room_join",
     # chat-bound instance lifecycle D13 (2026-12-13): the ONE census
     # retire act — created by the create_instance_retire_tools() factory
     # (daemon/tools/instance_ops.py). Factory-built (not import-time
@@ -2337,6 +2341,8 @@ KNOWN_TOOL_NAMES: frozenset[str] = frozenset({
     "room_close",
     "room_set_working_tags",
     "room_rejoin",
+    # +1 room_join (Ari-room rebuild, 2026-12-27) — the registration verb.
+    "room_join",
 })
 
 

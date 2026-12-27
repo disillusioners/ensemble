@@ -740,19 +740,34 @@ def test_boot_delivers_only_resolved_tagged_targets_owner_receives_nothing(stack
     0. Mutation-grade: neutralizing the F-1 gate (the filter predicate
     forced False → boot trusts the substrate's over-included pairs, the
     pre-fix shape) reddens the owner over-delivery assertions; the
-    byte-identical restore is green."""
+    byte-identical restore is green.
+
+    RE-POINTED (ari-room-rebuild M3, after M1's author-cursor advance):
+    the AUTHOR is now a NON-MEMBER system producer (the sweep's
+    sentinel shape — D-ARR-8), not the owner. M1 made "you have read
+    what you wrote" TRUE at the substrate (``append_message`` advances
+    the author's own ``last_read_seq``), so a MEMBER author's pair no
+    longer derives — the owner-as-author fixture had gone VACUOUS on
+    its own over-inclusion precondition. With a non-member author the
+    owner is an UNTAGGED MEMBER at cursors 0/0 again: the substrate
+    over-includes its pair for real, and the F-1 gate must filter it.
+    The leg also pins the producer bridge: a non-member author's
+    durable row boot-delivers to its tagged target exactly like a
+    member's (``_route_roster``'s machinery fallback)."""
     engine, repo, svc, room_id, caller = stack
-    # owner (caller, member_name "lead") stays idle at cursors 0/0 —
+    # owner (member_name "lead") stays idle at cursors 0/0 —
     # deliberately NOT cursor-pre-advanced: the over-included (owner,
     # post) pair must be derived and then FILTERED.
     manager = _make_manager(engine, svc, live_graph=False, inject_ok=True)
     delivery = RoomDeliveryService(manager, svc)
 
+    producer = "00000000-0000-0000-0000-futurersweep0"
     post = asyncio.run(svc.append_message(
-        room_id=room_id, author_instance_id=caller, author_name="lead",
+        room_id=room_id, author_instance_id=producer, author_name="futurer-sweep",
         text_body="solo-tag boot ping", tagged_members=["worker"],
         addressed_members=[],
     ))
+    assert repo.get_member(room_id, producer) is None, "the author holds no seat"
 
     # substrate over-inclusion is REAL: the (owner, post) pair derives.
     derived = repo.derive_undelivered_tagged()
@@ -788,6 +803,7 @@ def test_boot_delivers_only_resolved_tagged_targets_owner_receives_nothing(stack
         owner_row = s.get(ChatRoomMember, (room_id, caller))
         assert owner_row is not None
         assert owner_row.last_delivered_seq == 0, "owner cursor UNCHANGED (still 0)"
+        assert owner_row.last_read_seq == 0, "owner READ cursor too (nobody read for them)"
 
 
 def test_boot_terminal_mints_exactly_once_and_never_routes_parent(stack):
@@ -1454,3 +1470,246 @@ def test_cross_tree_tag_wakes_a_foreign_tree_member(engine):
         assert s.get(Instance, "sleeper-b").status == "paused"
     assert "sleeper-b" not in enqueued, enqueued
     assert outcomes.get("sleeper") == "parked_paused", outcomes
+
+
+# ---------------------------------------------------------------------------
+# The SYSTEM-PRODUCER delivery seam (ari-room-rebuild M3, D-ARR-8)
+#
+# The measured gap (design §0.6): the service-level append wrote the row
+# and NOTHING else — route_post had exactly ONE caller (the room_post
+# tool) — so the futurer sweep's @tag reached nobody until the seat's
+# next turn, and after the rebuild the default channel is in neither the
+# digest nor the nudge. `deliver_system_tagged_post` appends AND routes.
+# ---------------------------------------------------------------------------
+
+#: The sweep's sentinel author (``futurer_sweep.delivery.ROOM_AUTHOR_INSTANCE_ID``
+#: — spelled here, not imported: this file must not import M4's module).
+SWEEP_AUTHOR = "00000000-0000-0000-0000-futurersweep0"
+SWEEP_NAME = "futurer-sweep"
+
+
+def _seam_stack(engine):
+    """The DEFAULT channel (sentinel-owned) + the census a sweep tags by:
+    a LIVE running Ari WITH a seat ('live'), a LIVE idle Ari with NO seat
+    ('seatless'), a non-Ari worker with NO seat, and a DEAD Ari
+    (terminated) with NO seat. The author is the sweep's sentinel id — a
+    NON-MEMBER (the point of the seam)."""
+    from daemon.repositories.room.models import (
+        SYSTEM_ROOM_KIND_ARI,
+        SYSTEM_ROOM_TREE_SCOPE_ID,
+    )
+
+    svc = RoomChatService(engine)
+    repo = svc._repo
+    room_id = repo.create_room(
+        name="ari-room",
+        tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+        owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+        owner_member_name="system",
+        owner_agent_id="ari",
+        system_kind=SYSTEM_ROOM_KIND_ARI,
+    )["room"]["room_id"]
+    _seed_instance(engine, "live", None, "running")
+    join_member(engine, room_id, "live", "live")
+    _seed_instance(engine, "seatless", None, "idle")
+    _seed_instance(engine, "dead", None, "terminated")
+    with Session(engine) as s:
+        s.add(Instance(instance_id="worker-x", agent_id="worker",
+                       agent_dir="/agents/worker", parent_id=None, status="idle"))
+        s.commit()
+    assert repo.get_member(room_id, SWEEP_AUTHOR) is None
+    return svc, room_id
+
+
+def _seam(delivery, room_id, targets, text="advice"):
+    return asyncio.run(
+        delivery.deliver_system_tagged_post(
+            room_id=room_id,
+            author_instance_id=SWEEP_AUTHOR,
+            author_name=SWEEP_NAME,
+            text_body=text,
+            tagged_instance_ids=targets,
+        )
+    )
+
+
+def test_seam_routes_a_tagged_live_seat_through_the_lane_machinery(engine):
+    """Kills **M12** at the seam level: a system producer's @tag to a
+    LIVE running seat is ROUTED — the summary carries the lane outcome
+    (``injected``), the manager's injection seam fired for that seat,
+    the delivered cursor advanced (the completion gate never re-derives
+    it), and the author-not-a-member degradation is reported EXACTLY
+    once (the seam's own warning + route_post's are deduplicated)."""
+    svc, room_id = _seam_stack(engine)
+    manager = _make_manager(engine, svc, live_graph=True)
+    delivery = RoomDeliveryService(manager, svc)
+
+    res = _seam(delivery, room_id, ["live"])
+
+    outcomes = {o["instance_id"]: o["outcome"] for o in res["tag_outcomes"]}
+    assert outcomes == {"live": "injected"}, res
+    assert {c.args[0] for c in manager.set_injection.call_args_list} == {"live"}
+    assert res["granted_seats"] == [] and res["unroutable_targets"] == []
+    reasons = [w["reason"] for w in res["warnings"]]
+    assert reasons.count("author-not-a-member") == 1, res["warnings"]
+    # The row carries the RESOLVED NAME (names resolve exactly; the id
+    # rode the census) and the producer's identity.
+    assert res["post"]["tagged_members"] == ["live"], res["post"]
+    assert res["post"]["author_instance_id"] == SWEEP_AUTHOR
+    assert res["post"]["author_name"] == SWEEP_NAME
+    with Session(engine) as s:
+        row = s.get(__import__("daemon.repositories.room.models", fromlist=["ChatRoomMember"]).ChatRoomMember, (room_id, "live"))
+        assert row.last_delivered_seq == res["post"]["seq"]
+
+
+def test_seam_grants_a_seatless_live_ari_then_routes_it(engine):
+    """The census→roster gap bridged: a LIVE Ari with NO seat is GRANTED
+    one (the durable ``granted: true`` audit) and then ROUTED through
+    the ordinary lane map (idle → the enqueue family)."""
+    svc, room_id = _seam_stack(engine)
+    repo = svc._repo
+    manager = _make_manager(engine, svc, live_graph=True)
+    delivery = RoomDeliveryService(manager, svc)
+
+    res = _seam(delivery, room_id, ["seatless"])
+
+    assert res["granted_seats"] == ["seatless"], res
+    assert res["unroutable_targets"] == []
+    seat = repo.get_member(room_id, "seatless")
+    assert seat is not None and seat["state"] == "active", seat
+    assert seat["agent_id"] == "ari", seat
+    outcomes = {o["instance_id"]: o["outcome"] for o in res["tag_outcomes"]}
+    assert outcomes == {"seatless": "enqueued"}, res
+    assert "seatless" in [c.args[0] for c in manager.enqueue_message.await_args_list]
+    with Session(engine) as s:
+        from daemon.repositories.event.models import Event
+        grants = [
+            e for e in s.exec(sqlmodel.select(Event)).all()
+            if e.kind == "room_join" and '"granted": true' in e.data
+            and '"seatless"' in e.data
+        ]
+        assert len(grants) == 1, grants
+
+
+def test_seam_reports_a_non_ari_and_a_dead_target_unroutable_and_continues(engine):
+    """The two grant guards: a non-Ari row is refused by the grant's ROW
+    guard (``seat-grant-refused``) and a DEAD instance is never seated
+    (``target-dead``); both are UNROUTABLE, NOTHING is woken, and the
+    durable row is still appended (the producer's log is not lost)."""
+    svc, room_id = _seam_stack(engine)
+    repo = svc._repo
+    manager = _make_manager(engine, svc, live_graph=True)
+    delivery = RoomDeliveryService(manager, svc)
+
+    res = _seam(delivery, room_id, ["worker-x", "dead"])
+
+    assert res["tag_outcomes"] == [] and res["addressed_outcomes"] == []
+    assert sorted(res["unroutable_targets"]) == ["dead", "worker-x"], res
+    assert res["granted_seats"] == []
+    reasons = {(w["name"], w["reason"]) for w in res["warnings"]}
+    assert ("worker-x", "seat-grant-refused") in reasons, reasons
+    assert ("dead", "target-dead") in reasons, reasons
+    assert ("worker-x", "target-unroutable") in reasons, reasons
+    assert ("dead", "target-unroutable") in reasons, reasons
+    assert repo.get_member(room_id, "worker-x") is None
+    assert repo.get_member(room_id, "dead") is None
+    manager.set_injection.assert_not_called()
+    manager.enqueue_message.assert_not_called()
+    assert res["post"] is not None and res["post"]["tagged_members"] == [], res["post"]
+
+
+def test_seam_in_a_topic_room_never_grants_a_seat(engine, stack):
+    """The grant is the DEFAULT channel's primitive only: in a topic room
+    a seatless target is unroutable (no grant), a seated target routes,
+    and the membership rows are untouched by the seam."""
+    engine, repo, svc, room_id, caller = stack
+    seedless = "stranger-1"
+    _seed_instance(engine, seedless, caller, "idle")
+    manager = _make_manager(engine, svc, live_graph=True)
+    delivery = RoomDeliveryService(manager, svc)
+
+    res = _seam(delivery, room_id, [seedless])
+
+    assert res["granted_seats"] == [] and res["unroutable_targets"] == [seedless], res
+    assert repo.get_member(room_id, seedless) is None
+    assert res["tag_outcomes"] == []
+    manager.enqueue_message.assert_not_called()
+
+
+def test_seam_without_a_room_appends_nothing(engine):
+    """An absent/purged room: the standard summary + the room-not-found
+    warning, ``post`` is None (nothing was appended — the caller can say
+    so), every target is unroutable."""
+    svc = RoomChatService(engine)
+    manager = _make_manager(engine, svc)
+    delivery = RoomDeliveryService(manager, svc)
+    res = _seam(delivery, "no-such-room", ["live"])
+    assert res["post"] is None, res
+    assert res["warnings"] == [
+        {"kind": "room", "name": "no-such-room", "reason": "room-not-found"}
+    ], res
+    assert res["unroutable_targets"] == ["live"]
+    assert res["tag_outcomes"] == []
+
+
+def test_seam_propagates_the_append_typed_errors(engine, stack):
+    """The append's OWN typed errors propagate (nothing was written — the
+    caller owns that policy exactly as it did calling append_message
+    itself): a CLOSED room raises ``RoomClosedError``."""
+    from daemon.repositories.room.repository import RoomClosedError
+
+    engine, repo, svc, room_id, caller = stack
+    asyncio.run(svc.close_room(room_id=room_id, owner_instance_id=caller))
+    manager = _make_manager(engine, svc)
+    delivery = RoomDeliveryService(manager, svc)
+    with pytest.raises(RoomClosedError):
+        _seam(delivery, room_id, ["child-1"])
+
+
+def test_route_post_for_a_non_member_author_degrades_to_the_machinery_roster(engine):
+    """The router's roster read: a NON-MEMBER author (the producer) no
+    longer raises out of route_post — the roster degrades to the
+    machinery read, the ``author-not-a-member`` warning says so, and
+    the targets resolve exactly as a member's would."""
+    svc, room_id = _seam_stack(engine)
+    manager = _make_manager(engine, svc, live_graph=True)
+    delivery = RoomDeliveryService(manager, svc)
+    post = asyncio.run(
+        svc.append_message(
+            room_id=room_id, author_instance_id=SWEEP_AUTHOR, author_name=SWEEP_NAME,
+            text_body="ping", tagged_members=["live", "nobody-here"], addressed_members=[],
+        )
+    )
+    res = asyncio.run(delivery.route_post(room_id=room_id, post=post))
+    assert [o["outcome"] for o in res["tag_outcomes"]] == ["injected"], res
+    reasons = [w["reason"] for w in res["warnings"]]
+    assert reasons.count("author-not-a-member") == 1, res["warnings"]
+    assert reasons.count("unresolvable") == 1, res["warnings"]
+
+
+def test_seam_with_the_feature_off_appends_the_row_and_wakes_nobody(
+    engine, monkeypatch
+):
+    """D-ARR-6: the switch disables the WAKE, never the record — the
+    durable row lands (the SEATED target is recorded by name, the
+    seatless one is unroutable — no grant), nobody is routed, and the
+    answer carries the ``feature-disabled`` warning."""
+    from daemon.services.room_feature import ROOM_FEATURE_ENV
+
+    monkeypatch.setenv(ROOM_FEATURE_ENV, "0")
+    svc, room_id = _seam_stack(engine)
+    repo = svc._repo
+    manager = _make_manager(engine, svc, live_graph=True)
+    delivery = RoomDeliveryService(manager, svc)
+
+    res = _seam(delivery, room_id, ["live", "seatless"])
+
+    assert res["post"] is not None and res["post"]["seq"] == 1, res
+    assert res["tag_outcomes"] == [] and res["granted_seats"] == []
+    assert res["unroutable_targets"] == ["seatless"], res
+    assert res["post"]["tagged_members"] == ["live"], res["post"]
+    reasons = [w["reason"] for w in res["warnings"]]
+    assert reasons.count("feature-disabled") == 1, res["warnings"]
+    assert repo.get_member(room_id, "seatless") is None
+    manager.set_injection.assert_not_called()
+    manager.enqueue_message.assert_not_called()
