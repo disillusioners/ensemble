@@ -33,8 +33,9 @@
 #   * PYTHONDONTWRITEBYTECODE=1, PYTHONPATH="$PWD" so the tree under test
 #     wins over the shared venv's editable .pth.
 #   * IMPORT GUARD — `daemon.__file__` must resolve under the tree under test
-#     (LEG 1/3) or under the scratch mutant worktree (LEG 2); a foreign
-#     `daemon` is a FAIL, never a pass.
+#     (LEG 1) or under the scratch mutant worktree (LEG 2/3); a foreign
+#     `daemon` is a FAIL, never a pass. BOTH are ASSERTED (the mutant-worktree
+#     assertion was missing: the header used to claim it).
 #   * pytest scratch root OUTSIDE the tree (`--basetemp` under a mktemp) and
 #     `-p no:cacheprovider`, so the run leaves NO scratch inside the tree.
 #   * NO daemon boot, NO live DB, NO network, NO systemctl, NO live-shaped
@@ -187,10 +188,22 @@ if [ -z "$LEG1_RED" ]; then
 else
   while IFS= read -r red_node; do
     [ -n "$red_node" ] || continue
-    case " $KNOWN_BASE_RED_NODES " in
-      *" $red_node "*) pass "LEG 1 — $red_node is a DOCUMENTED base-identical red (tolerated)" ;;
-      *) fail "LEG 1 — $red_node is RED at the unmutated tip (not a documented base-identical red)" ;;
-    esac
+    # LITERAL EQUALITY, never a glob. The tolerance used to be a `case`
+    # GLOB (`case " $KNOWN_BASE_RED_NODES " in *" $red_node "*)`), so a
+    # node id carrying a glob character could be tolerated WITHOUT being
+    # the documented one. The loop below compares the ids with `=`.
+    _tol=0
+    for _kn in $KNOWN_BASE_RED_NODES; do
+      if [ "$_kn" = "$red_node" ]; then
+        _tol=1
+        break
+      fi
+    done
+    if [ "$_tol" -eq 1 ]; then
+      pass "LEG 1 — $red_node is a DOCUMENTED base-identical red (tolerated)"
+    else
+      fail "LEG 1 — $red_node is RED at the unmutated tip (not a documented base-identical red)"
+    fi
   done <<EOF
 $LEG1_RED
 EOF
@@ -233,6 +246,25 @@ sync_tree_under_test() {
 }
 sync_tree_under_test
 say "SYNC: the mutant worktree carries the tree under test's uncommitted delta"
+
+# ── import guard for the MUTANT worktree (LEG 2/3) ────────────────────────
+# LEG 2 and LEG 3 run pytest with `cd "$MUT_WT"` and `PYTHONPATH="$MUT_WT"`,
+# so `daemon` MUST resolve under the scratch mutant worktree. The header
+# claimed this guard; only the tree-under-test side was actually asserted.
+# NOTE: `python -c` puts the CURRENT DIRECTORY first on sys.path, so the
+# probe must run FROM the mutant worktree (that is what the pytest legs do)
+# — a PYTHONPATH-only probe would resolve the tree under test instead.
+# The comparison uses the RESOLVED path: on macOS the scratch dir lives
+# under /var (a symlink to /private/var), so `daemon.__file__` carries the
+# resolved prefix while $MUT_WT carries the unresolved one.
+MUT_WT_REAL="$(cd "$MUT_WT" && pwd -P)"
+MUT_IMPORT_OUT="$(cd "$MUT_WT" && scrub PYTHONPATH="$MUT_WT" "$PYTHON_BIN" -c 'import daemon; print(daemon.__file__)' 2>&1)"
+case "$MUT_IMPORT_OUT" in
+  "$MUT_WT_REAL"/*) : ;;
+  *) say "RESULT: FAIL (import guard: daemon resolved OUTSIDE the scratch mutant worktree: $MUT_IMPORT_OUT)"
+     exit 1 ;;
+esac
+say "IMPORT GUARD (mutant worktree): $MUT_IMPORT_OUT"
 
 # The pack-owned pin for the clause the shipped suite leaves unpinned:
 # `bytes_archived` ALONE must credit 0.
