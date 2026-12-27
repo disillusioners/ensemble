@@ -214,9 +214,21 @@ Both lines also state, in one sentence, that the default channel is SILENT (noth
   `max_seq` becomes the max seq over OTHER-authored rows (the watermark's meaning: "new messages since the last
   nudge" must mean other seats' messages); a new bounded `unread_authors` list (distinct author names, seq order,
   ≤3) carries WHO.
-* **A self-post advances the author's own cursor**: `append_message` advances the author's `last_read_seq` to the
-  new seq (monotonic guard) in the SAME transaction ⇒ the author's own post is never "unread" for them, in the
-  nudge, in the digest or in `room_read`'s unread echo.
+* **A self-post advances the author's own cursor — WITH THE CAUGHT-UP GUARD (round 2, D-ARR-1 as amended).**
+  `append_message` advances the author's `last_read_seq` to the new seq ONLY IF the author was already caught up
+  (`AND last_read_seq >= :seq - 1` beside the monotonic `last_read_seq < :seq`): "nothing unread below the new
+  seq". The advance runs in its OWN best-effort transaction AFTER the post commits — a cursor fault may never
+  roll back the durable post. WHY the guard (the reviewer's finding, round 2): that cursor feeds FOUR consumers (the
+  nudge's unread count, the digest's excluding-self count, the FOR-YOU derivation, the boot tag re-derivation), so an
+  UNGUARDED advance silently marked every OTHER seat's unread row below the new seq as READ for the author — the
+  substrate's own rule is "under-inclusion would silently drop deliverables". The self-exclusion predicates (the
+  nudge's own-post filter, the digest's excluding-self count, the FOR-YOU author conjunct) are what keep an author's
+  OWN post out of "unread" — the advance was never what made that true. Dropping the advance entirely was the other
+  admissible choice; the guarded advance was kept because it still gives a CAUGHT-UP author the truthful "you have read
+  what you wrote" cursor (the `room_read` unread echo is not self-excluding) while REFUSING to swallow another seat's
+  message for a GAPPED author. The accepted consequence: in the gap case the author's own post stays above their
+  cursor ⇒ the self-inclusive `unread_count` counts it and the boot re-derivation surfaces the (member, own tagged row)
+  pair as an over-inclusive candidate (the boot regen is PURE — it counts, it never routes or wakes).
 * The nudge text says WHO: "📬 Nudge: 1 unread message(s) in 'topic' — 1 from c08f1e77 — consider checking your team chat."
   and the (a2) reminder: "You have 1 unread message(s) in 'topic' — 1 from c08f1e77." (the default channel never
   appears in either — it is excluded from the scan).
@@ -265,6 +277,16 @@ family rather than an injection. Those are the lane map's own rules, unchanged.
 The liveness classification is the delivery lane's ONE classifier (`daemon/services/room_revive.classify_member`),
 so the inventory and the delivery can never disagree about a seat. "live Ari" = an Ari instance whose liveness is
 not `gone` (the same predicate the delivery lane uses to decide whether a seat can be woken).
+
+**THE BREADTH KNOB (round 2, F2).** The census is a NEST-WIDE, CROSS-TREE breadth (every Ari instance id in the
+daemon) ⇒ it consults the SAME knob the room list consults (`ENSEMBLE_ALLOW_ANCHORLESS_GLOBAL_LIST` →
+`_ALLOW_ANCHORLESS_GLOBAL_LIST`) and answers with the SAME knob-OFF shape (`404 instance_not_found`). The module keeps
+EXACTLY ONE literal knob read (the room list's gate); the census reads THAT SAME module attribute through one helper
+(`_anchorless_global_list_allowed()`) at call time, so the two surfaces can never disagree about the knob (one
+`monkeypatch.setattr` on the module attribute flips both). DIVERGENCE, recorded: the module's AM-12 AST pin ("the knob
+is consulted in EXACTLY ONE branch") cannot SEE the census's gate (a helper call is not a Name load), so the census's
+obedience is pinned BEHAVIOURALLY instead (knob-OFF ⇒ 404, knob-ON ⇒ 200) — and a FUTURE third anchor-less consumer
+would need a behavioural pin of its own.
 
 ### 2.10 The disable keys (defect D)
 
