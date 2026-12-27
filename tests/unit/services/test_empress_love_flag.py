@@ -473,25 +473,36 @@ class TestStateCallbacks:
     async def test_a_callback_receives_the_new_state(
         self, svc: SettingsService
     ) -> None:
+        """The FIRST consult is the silent baseline (0 notifies); the flip
+        notifies exactly once, carrying the new (enabled, source) state."""
         seen: list[FlagState] = []
         empress_love.register_state_callback(seen.append)
         empress_love.bind_settings_service(svc)
+        await empress_love.is_empress_love_enabled()  # the silent baseline
+        assert seen == [], "the baseline does not notify"
+        svc.set_override(MANAGED_KEY, True, updated_by="operator")
         state = await empress_love.is_empress_love_enabled()
         assert len(seen) == 1
         assert seen[0] == state
+        assert seen[0].enabled is True
+        assert seen[0].source == "db"
 
     @pytest.mark.asyncio
     async def test_a_raising_callback_does_not_break_the_consult(
         self, svc: SettingsService
     ) -> None:
+        """The raising callback actually FIRES (baseline → flip) and the
+        consult still returns the resolved state — not a vacuous leg."""
         def _boom(state: FlagState) -> None:
             raise RuntimeError("subscriber exploded")
 
         empress_love.register_state_callback(_boom)
         empress_love.bind_settings_service(svc)
-        state = await empress_love.is_empress_love_enabled()
-        assert state.enabled is False
-        assert state.source == "default"
+        await empress_love.is_empress_love_enabled()  # the silent baseline
+        svc.set_override(MANAGED_KEY, True, updated_by="operator")
+        state = await empress_love.is_empress_love_enabled()  # fires _boom (caught)
+        assert state.enabled is True
+        assert state.source == "db"
 
 
 # ── the policy constants + the policy text ───────────────────────────────
@@ -503,25 +514,26 @@ class TestTransitionNotify:
     A transition is the observed ``(enabled, source)`` PAIR changing vs
     the last observed state — the ``detail`` is NOT part of the test
     (an exception-type flap is not a transition). The FIRST observation
-    in the process fires once, as before.
+    in the process is the SILENT BASELINE: it records ``_last_observed``
+    but does NOT notify (previous is None ⇒ was_transition is False).
+    The boot pass notifies explicitly (``reverify_at_boot`` keeps its
+    explicit notify on both branches), so a real daemon boot still
+    notifies before any consult — production safety preserved.
 
     WHY IT MATTERS: the notify is what drives the schedule reconcile,
     and the reconcile's FIRST act is another consult. A notify per
     consult would make the reconcile feed itself for as long as the
-    flag stays unreadable (a DB connection attempt + a log row per
-    iteration).
+    flag stays unreadable.
 
-    THE COUNTING CONVENTION (the legs below): the FIRST observation in
-    a process is itself a transition, so a leg that STARTS with a
-    baseline carries that baseline's notify. Each leg therefore states
-    the DELTA the transition adds ("one notify" per the contract) AND
-    the absolute count, so both readings are visible.
+    THE COUNTING CONVENTION (the legs below): the baseline is SILENT,
+    so each leg states the TOTAL notifies AFTER the baseline.
 
     COUNTER-MUTATION (documented, never committed): dropping the
     transition test from ``_record_observation`` — i.e. notifying on
     EVERY consult again — turns
-    ``test_fifty_unreadable_consults_notify_once`` RED: 50 notifies
-    instead of 1 (OBSERVED: 50 notifies, 1 expected).
+    ``test_fifty_unreadable_consults_cold_start_notify_zero`` RED: 50
+    notifies instead of 0 (OBSERVED: 50 notifies, 0 expected). With
+    (b) reverted the 50-call schedule test must show 50 tasks.
     """
 
     @staticmethod
@@ -542,10 +554,10 @@ class TestTransitionNotify:
         return toggle
 
     @pytest.mark.asyncio
-    async def test_fifty_unreadable_consults_notify_once(
+    async def test_fifty_unreadable_consults_cold_start_notify_zero(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """N=50 unreadable consults ⇒ EXACTLY ONE notify, ONE log row."""
+        """Cold start: 50 unreadable consults ⇒ ZERO notifies (silent baseline)."""
         seen: list[FlagState] = []
         empress_love.register_state_callback(seen.append)
         with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
@@ -553,7 +565,7 @@ class TestTransitionNotify:
                 state = await empress_love.is_empress_love_enabled()
                 assert state.source == "unreadable"
                 assert state.enabled is False
-        assert len(seen) == 1, [s.source for s in seen]
+        assert len(seen) == 0, [s.source for s in seen]
         # The episode's line: ONE content-free row (the log latch holds).
         assert len(_records(caplog, "switch_unreadable")) == 1
         # An UNREADABLE observation is NOT an arm/disarm.
@@ -567,15 +579,18 @@ class TestTransitionNotify:
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """The same leg with the OTHER unreadable shape (a raising reader)."""
+        """Baseline consult resolving OFF (silent) → break reader → 50 unreadable ⇒ ONE notify."""
         seen: list[FlagState] = []
         empress_love.register_state_callback(seen.append)
+        empress_love.bind_settings_service(svc)
+        await empress_love.is_empress_love_enabled()  # silent baseline resolving OFF
+        assert len(seen) == 0, "the baseline is silent"
 
         def _boom(*args: Any, **kwargs: Any) -> Any:
             raise RuntimeError("boom")
 
         monkeypatch.setattr(svc, "get_overrides", _boom)
-        empress_love.bind_settings_service(svc)
+        empress_love.invalidate_cache()
         with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
             for _ in range(50):
                 state = await empress_love.is_empress_love_enabled()
@@ -587,78 +602,73 @@ class TestTransitionNotify:
     async def test_unreadable_then_off_notifies_once(
         self, svc: SettingsService, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """unreadable -> OFF (resolved): the transition adds ONE notify."""
+        """Unreadable baseline (silent) → resolve OFF ⇒ exactly ONE notify."""
         seen: list[FlagState] = []
         empress_love.register_state_callback(seen.append)
-        toggle = self._install_toggle(monkeypatch)
+        toggle = self._install_toggle(monkeypatch)  # starts BROKEN
         empress_love.bind_settings_service(svc)
 
-        first = await empress_love.is_empress_love_enabled()
+        first = await empress_love.is_empress_love_enabled()  # silent unreadable baseline
         assert first.source == "unreadable"
-        assert len(seen) == 1, "the baseline observation fires once"
+        assert len(seen) == 0, "the baseline is silent"
 
         toggle["broken"] = False
+        empress_love.invalidate_cache()
         second = await empress_love.is_empress_love_enabled()
         assert second.source == "default"
-        assert second.enabled is False
-        # The DELTA the transition adds is exactly ONE notify:
-        assert len(seen) == 2, [s.source for s in seen]
-        # The enabled bit never flipped ⇒ no ARMED/DISARMED line.
+        assert len(seen) == 1, [s.source for s in seen]
 
     @pytest.mark.asyncio
     async def test_off_then_unreadable_notifies_once(
         self, svc: SettingsService, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """OFF (resolved) -> unreadable: the transition adds ONE notify."""
+        """OFF baseline (silent) → unreadable ⇒ exactly ONE notify."""
         seen: list[FlagState] = []
         empress_love.register_state_callback(seen.append)
         toggle = self._install_toggle(monkeypatch)
-        toggle["broken"] = False  # the baseline is a RESOLVED OFF
+        toggle["broken"] = False  # baseline resolves OFF
         empress_love.bind_settings_service(svc)
 
-        first = await empress_love.is_empress_love_enabled()
+        first = await empress_love.is_empress_love_enabled()  # silent OFF baseline
         assert first.source == "default"
-        assert len(seen) == 1, "the baseline observation fires once"
+        assert len(seen) == 0, "the baseline is silent"
 
         toggle["broken"] = True
-        # The write path invalidates the cache — the next consult
-        # RE-RESOLVES (a warm cache is served as-is).
         empress_love.invalidate_cache()
         second = await empress_love.is_empress_love_enabled()
         assert second.source == "unreadable"
-        # The DELTA the transition adds is exactly ONE notify:
-        assert len(seen) == 2, [s.source for s in seen]
+        assert len(seen) == 1, [s.source for s in seen]
 
     @pytest.mark.asyncio
-    async def test_the_flap_notifies_once_per_transition(
+    async def test_the_flap_notifies_three_after_the_baseline(
         self, svc: SettingsService, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """unreadable -> OFF -> unreadable: 3 transitions ⇒ 3 notifies."""
+        """OFF baseline (silent) → unreadable → OFF → unreadable ⇒ THREE notifies."""
         seen: list[FlagState] = []
         empress_love.register_state_callback(seen.append)
         toggle = self._install_toggle(monkeypatch)
+        toggle["broken"] = False  # baseline resolves OFF
         empress_love.bind_settings_service(svc)
 
-        await empress_love.is_empress_love_enabled()  # unreadable (1)
-        toggle["broken"] = False
-        await empress_love.is_empress_love_enabled()  # OFF (2)
+        await empress_love.is_empress_love_enabled()  # silent OFF baseline
+        assert len(seen) == 0, "the baseline is silent"
+
         toggle["broken"] = True
         empress_love.invalidate_cache()
-        await empress_love.is_empress_love_enabled()  # unreadable (3)
+        await empress_love.is_empress_love_enabled()  # unreadable (notify 1)
+        toggle["broken"] = False
+        empress_love.invalidate_cache()
+        await empress_love.is_empress_love_enabled()  # OFF (notify 2)
+        toggle["broken"] = True
+        empress_love.invalidate_cache()
+        await empress_love.is_empress_love_enabled()  # unreadable (notify 3)
         assert len(seen) == 3, [s.source for s in seen]
 
     @pytest.mark.asyncio
     async def test_an_unreadable_boot_notifies_once(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The boot's unreadable branch RECORDS the observation.
-
-        The boot notifies EXPLICITLY; the FIRST CONSULT after an
-        unreadable boot must not be a SECOND notify — the observation
-        the boot recorded is the baseline the consult compares against.
-        (The two states carry DIFFERENT ``detail`` values: the
-        transition test ignores the detail.)
-        """
+        """The boot's unreadable branch RECORDS the observation AND notifies explicitly."""
         seen: list[FlagState] = []
         empress_love.register_state_callback(seen.append)
 
@@ -674,6 +684,7 @@ class TestTransitionNotify:
 
         again = await empress_love.is_empress_love_enabled()
         assert again.source == "unreadable"
+        # The first consult is the silent baseline ⇒ no second notify.
         assert len(seen) == 1, [s.source for s in seen]
 
 

@@ -40,11 +40,16 @@ episode (never the message, never the value).
 an observation TRANSITIONS the switch — the observed ``(enabled,
 source)`` PAIR changed vs the last observed state (the ``detail`` is
 NOT part of the test: an exception-type flap is not a transition). The
-first observation in the process fires once, as before. An UNREADABLE
-observation is recorded too (it is a real observation of the switch)
-but emits no ARMED/DISARMED line — its line is the latched
-``switch_unreadable`` row. The notify is what drives the schedule
-reconcile; a notify per consult would make the reconcile feed itself.
+FIRST observation in the process is the SILENT BASELINE: it records
+``_last_observed`` but does NOT notify (previous is None ⇒
+was_transition is False). The boot pass notifies explicitly
+(``reverify_at_boot`` keeps its explicit notify on BOTH branches), so a
+real daemon boot still notifies before any consult — production safety
+preserved. An UNREADABLE observation is recorded too (it is a real
+observation of the switch) but emits no ARMED/DISARMED line — its line
+is the latched ``switch_unreadable`` row. The notify is what drives the
+schedule reconcile; a notify per consult would make the reconcile feed
+itself.
 
 BOOT. ``reverify_at_boot()`` bypasses the cache and sources the boot
 state from the resolution record the boot-apply already published
@@ -277,9 +282,10 @@ def _record_observation(
 
     A TRANSITION is the observed ``(enabled, source)`` PAIR changing vs
     the last OBSERVED state (the ``detail`` is NOT part of the test) —
-    or the FIRST observation in the process (the baseline fires once,
-    as before). The caller notifies the state callbacks IFF this
-    returns ``True``: a read that observes the SAME switch is not a
+    or the FIRST observation in the process is the SILENT BASELINE (it
+    records ``_last_observed`` but does NOT notify; the boot pass
+    notifies explicitly). The caller notifies the state callbacks IFF
+    this returns ``True``: a read that observes the SAME switch is not a
     state change, and a state change that nobody observes is not a
     change at all.
 
@@ -297,9 +303,12 @@ def _record_observation(
     _last_observed = state
     # A TRANSITION is the observed ``(enabled, source)`` PAIR changing —
     # the ``detail`` is NEVER part of the test (an exception-type flap is
-    # not a transition). The FIRST observation in the process is a
-    # transition (previous is None): it fires exactly once, as before.
-    was_transition = previous is None or (
+    # not a transition). The FIRST observation in the process is the
+    # SILENT BASELINE: it records ``_last_observed`` but does NOT notify
+    # (previous is None ⇒ was_transition is False). The boot pass notifies
+    # explicitly (``reverify_at_boot`` keeps its explicit notify on BOTH
+    # branches), so a real daemon boot still notifies before any consult.
+    was_transition = previous is not None and (
         previous.enabled != state.enabled or previous.source != state.source
     )
     if state.source == SOURCE_UNREADABLE:
@@ -351,10 +360,11 @@ async def is_empress_love_enabled() -> FlagState:
 
     The state callbacks fire ONLY on an OBSERVED TRANSITION — the
     ``(enabled, source)`` pair changed vs the last observed state (the
-    FIRST observation in the process fires once, as before). A run of
-    unreadable consults therefore notifies ONCE, never once per consult:
-    the notify is what drives the schedule reconcile, and a notify per
-    consult would make the reconcile feed itself.
+    FIRST observation in the process is the SILENT BASELINE: no notify;
+    the boot pass notifies explicitly). A run of unreadable consults
+    therefore notifies ONCE at most, never once per consult: the notify
+    is what drives the schedule reconcile, and a notify per consult would
+    make the reconcile feed itself.
     """
     global _cache, _unreadable_latched
     if not _cache_disabled:

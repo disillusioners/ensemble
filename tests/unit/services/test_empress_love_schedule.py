@@ -897,7 +897,7 @@ class TestSingleFlightReconcile:
 
     @pytest.mark.asyncio
     async def test_fifty_unreadable_consults_schedule_at_most_one_reconcile(
-        self, engine, monkeypatch
+        self, engine, svc, monkeypatch
     ) -> None:
         """The END-TO-END leg: the reconcile must not feed itself.
 
@@ -917,6 +917,17 @@ class TestSingleFlightReconcile:
         monkeypatch.setattr(
             manager, "_reconcile_empress_love_schedule", _counting
         )
+        # A bound service with a SILENT baseline resolving OFF, then a
+        # broken reader: the first unreadable consult is a TRANSITION
+        # (source change) and notifies ⇒ the reconcile is scheduled ONCE.
+        empress_love.bind_settings_service(svc)
+        await empress_love.is_empress_love_enabled()  # silent baseline resolving OFF
+
+        def _boom(*a, **k):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(svc, "get_overrides", _boom)
+        empress_love.invalidate_cache()
         for _ in range(50):
             await empress_love.is_empress_love_enabled()
         assert await _settle(lambda: len(calls) >= 1), (
