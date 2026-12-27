@@ -45,7 +45,8 @@ NEW:
 The protected set is resolved from `scripts/maintenance/disk_sweep_host_facts` (single source of truth shared by the sh fence and the daemon). On an unresolved host key, an empty protected list, or a malformed facts source the fence REFUSES EVERY candidate (fail-closed) and never falls through to an empty set. The protected set above (`9router*`, `v0*sidecars-preserved`, systemd/snap-private, `.X11-unix`) is extended by the host-keyed entries:
 ```
 
-### Fence recipe item 4 (old → new) — REPLACE ALL OCCURRENCES (2 sites)
+### Fence recipe item 4 (old → new) — REPLACE THE ACTIVE ITEM ONLY (1 site); KEEP the quoted sentence
+The OLD item-4 text occurs TWICE in the v0.32.57 body: once as the ACTIVE recipe item (in the `### Fence recipe (all four fences apply to every deletion)` section) and once as the QUOTED sentence (the `>` line) in the `## NEUTRALISATION OF A SUPERSEDED SENTENCE` section. Replace ONLY the ACTIVE item — the QUOTED sentence MUST be kept verbatim, because the VOID note below NAMES it ("the ported 1.0.0 body still carries ... item 4, this sentence verbatim") and replacing it would orphan that reference. The NEW text belongs at the ACTIVE item only; the shipped body carries exactly ONE occurrence of it.
 OLD:
 ```
 4. **Worktree disposition — REPORT ONLY** — a worktree qualifies as a removal candidate only when its HEAD is an ancestor of the current upstream tip AND its porcelain is clean AND nothing running holds a path inside it AND it is not part of a live commission. Dirt means sidecar-rescue (a durable copy with a sha manifest) or keep+flag. I never delete a worktree from this lane; I report the drift and route it.
