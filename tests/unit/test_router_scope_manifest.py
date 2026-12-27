@@ -511,6 +511,15 @@ class TestScopeManifestCage:
         127 → 128. The MOUNT census (43) and the CLASS-manifest family
         count (39) are UNCHANGED, and the scope-manifest family map
         needs NO edit — ``/api/settings`` is already declared.
+
+        ari-room-rebuild M4 (2026-12-27) added the seat-inventory
+        operator route (GET /api/rooms/ari-seat-inventory — the default
+        channel's seat census) on the EXISTING /api/rooms family and
+        the EXISTING rooms mount, riding the EXISTING ``instances:read``
+        scope ⇒ only the declared-route census moved: 128 → 129. The
+        MOUNT census (43) and the CLASS-manifest family count (39) are
+        UNCHANGED, and the scope-manifest family map needs NO edit —
+        ``/api/rooms`` is already declared.
         """
         declared = [
             r
@@ -519,10 +528,10 @@ class TestScopeManifestCage:
             and getattr(r, "path", "").startswith("/api/")
             and _route_required_scopes(r) is not None
         ]
-        assert len(declared) == 128, (
-            f"declared-route census drifted: {len(declared)} (pinned 128 = "
+        assert len(declared) == 129, (
+            f"declared-route census drifted: {len(declared)} (pinned 129 = "
             "122 old-base + 3 engine-arc v0.31.31 rebase base + 2 P4 "
-            "+ 1 ari-managing-empyrea)"
+            "+ 1 ari-managing-empyrea + 1 ari-room-rebuild seat inventory)"
         )
 
     def test_manifest_entries_valid(self):
