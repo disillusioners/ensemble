@@ -2,7 +2,9 @@
 # host <primary> [alias...]
 # protected <hostkeys> <path>
 # root <hostkeys> <path>
-# hostkeys may be comma- or space-separated; aliases resolve to primary.
+# hostkeys are SPACE separated - ONE KEY PER TOKEN. A comma is NOT a
+# separator: "nea,mac" is ONE (unknown) key and the file is then malformed.
+# aliases resolve to primary.
 
 host nea
 protected nea /home/nea/reclaim-archive
