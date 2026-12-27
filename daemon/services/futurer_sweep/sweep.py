@@ -27,14 +27,6 @@ __all__ = ["SweepStatus", "run_tick"]
 
 logger = logging.getLogger(__name__)
 
-try:
-    from daemon.repositories.job_queue.repository import (
-        JobRepository as _JOB_REPOSITORY_ORIGINAL,
-    )
-except Exception:  # pragma: no cover
-    _JOB_REPOSITORY_ORIGINAL = None
-JobRepository = _JOB_REPOSITORY_ORIGINAL
-
 # In-memory dedupe of ingested batches (best-effort within process).
 _INGESTED_BATCHES: set[str] = set()
 
@@ -140,40 +132,11 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
         # find finished consults
         finished_rows: list[Any] = []
         try:
-            import sys as _sys
+            from daemon.repositories.job_queue.repository import JobRepository
 
-            def _resolve_job_repository():
-                sweep_attr = globals().get("JobRepository", None)
-                repo_mod = _sys.modules.get(
-                    "daemon.repositories.job_queue.repository"
-                )
-                repo_attr = (
-                    getattr(repo_mod, "JobRepository", None)
-                    if repo_mod is not None
-                    else None
-                )
-                if (
-                    sweep_attr is not None
-                    and sweep_attr is not _JOB_REPOSITORY_ORIGINAL
-                ):
-                    return sweep_attr
-                if (
-                    repo_attr is not None
-                    and repo_attr is not _JOB_REPOSITORY_ORIGINAL
-                ):
-                    return repo_attr
-                if repo_attr is not None:
-                    return repo_attr
-                if sweep_attr is not None:
-                    return sweep_attr
-                from daemon.repositories.job_queue.repository import (
-                    JobRepository as _JR,
-                )
-                return _JR
-
-            RepoCls = _resolve_job_repository()
-            repo = RepoCls(engine)
-            rows = repo.list_done_by_project(project_id, limit=INGEST_SCAN_LIMIT)
+            rows = JobRepository(engine).list_done_by_project(
+                project_id, limit=INGEST_SCAN_LIMIT
+            )
             for row in rows or []:
                 metadata = dict(getattr(row, "job_metadata", None) or {})
                 if metadata.get("trigger") != CONSULT_TRIGGER:

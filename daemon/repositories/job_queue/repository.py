@@ -2107,7 +2107,11 @@ class JobRepository:
             return jobs
 
     def list_done_by_project(self, project_id: str, limit: int = 500) -> list[JobItem]:
-        """List DONE-admission jobs for a specific project, newest-completed first.
+        """List DONE-admission jobs for a specific project, newest first.
+
+        Ordering approximation: JobItem carries NO completion timestamp
+        (completion lives on the Instance), so "newest-completed first" is
+        approximated by ``created_at DESC`` — newest-CREATED first.
 
         Added for the futurer sweep's bounded ingest scan (Empress Love wave 5):
         pushes ``admission_state == 'done'`` into the SQL predicate instead
