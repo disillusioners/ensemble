@@ -310,15 +310,14 @@ def test_restart_boundary_reasserts_the_lost_seat_idempotently(engine, monkeypat
     _set_member_state(engine, rid, "ari-1", "left")
 
     first = _block(manager, "ari-1")
-    assert first is not None
-    assert first.id == "joined_room:ari-1"
+    # RE-POINTED (M2): the restored seat is ACTIVE, and the default
+    # channel is SILENT ⇒ the block is None (no digest/roster) and
+    # there is NO seat-lost signal (the seat was restored).
+    assert first is None
     assert repo.get_member(rid, "ari-1")["state"] == "active"
-    # the restored seat is a real one: the block is the NORMAL room
-    # block, not the seat-lost signal.
-    assert "SEAT LOST" not in first.content, first.content
 
     second = _block(manager, "ari-1")
-    assert second is not None and second.id == first.id
+    assert second is None
     # IDEMPOTENT: no second write, no duplicate row, no second room.
     assert _member_count(engine, rid, "ari-1") == 1
     assert _ari_room_rows(engine) == 1
@@ -335,11 +334,14 @@ def test_restart_boundary_reasserts_the_lost_seat_idempotently(engine, monkeypat
 @requires_m1
 @requires_f1
 def test_full_room_refuses_the_reassert_without_crashing(engine):
-    """16 LIVE active seats (the owner counts) + 1 LEFT Ari: the rejoin
-    is refused, the reclaim sweeps NOTHING (no dead seats), and the idle
-    seats are all FRESH (just seeded) ⇒ the zombie-seat eviction must NOT
-    fire either. The builder still answers — with the SEAT-LOST
-    signal."""
+    """RE-POINTED (M2): the default channel is now cap-EXEMPT (M1 /
+    D-ARR-5), so a full room no longer refuses the re-assert — the live
+    Ari's LEFT seat is ADMITTED (the seat is restored) and NO member is
+    evicted (the cap/evict chain was removed as dead code — it can no
+    longer fire for the default channel). The builder still answers —
+    with NO block at all, because the default channel is SILENT (M2):
+    it is not rendered into the turn. The pin keeps its
+    "never-crashes / never-evicts-a-live-member" half."""
     repo, svc, manager = _stack(engine)
     seed_instance(engine, "root-1", None)
     rid = _seed_ari_room(repo)  # the owner row counts as 1 of 16
@@ -354,24 +356,25 @@ def test_full_room_refuses_the_reassert_without_crashing(engine):
 
     block = _block(manager, "ari-1")
 
-    assert block is not None
-    assert block.id == "joined_room:ari-1"
-    assert "SEAT LOST" in block.content, block.content
-    # the refusal did NOT silently seat anyone and did NOT evict a live
-    # member to make room: the FRESH idle seats are not stale.
-    assert repo.get_member(rid, "ari-1")["state"] == "left"
-    assert _active_member_count(engine, rid) == 16
+    # the cap no longer applies to the default channel: the seat is
+    # restored, no member was evicted.
+    assert repo.get_member(rid, "ari-1")["state"] == "active"
     for i in range(15):
         assert repo.get_member(rid, f"live-{i}")["state"] == "active", i
+    assert _active_member_count(engine, rid) == 17
+    # the default channel is silent ⇒ no block (and no seat-lost signal).
+    assert block is None
 
 
 @requires_m1
 @requires_f1
 def test_full_room_of_stale_idle_seats_lets_the_live_ari_regain_a_seat(engine):
-    """The mutant target of the zombie-seat remedy: a full room of STALE
-    ``idle`` seats + one LEFT live Ari ⇒ the re-assert evicts the STALEST
-    idle seat and regains the seat. Disabling the eviction remedy leaves
-    ``ari-1`` LEFT and REDS this node."""
+    """RE-POINTED (M2): with the cap exemption (M1 / D-ARR-5) the live
+    Ari regains its seat DIRECTLY — the cap never applies to the default
+    channel, so the zombie-seat eviction remedy (removed as dead code
+    from the re-assert) is NOT needed and NO zombie is evicted. The
+    pin keeps its "the live Ari REGAINS its seat" half (and the
+    "no eviction" truth replaces the old "one zombie evicted" half)."""
     repo, svc, manager = _stack(engine)
     seed_instance(engine, "root-1", None)
     rid = _seed_ari_room(repo)  # the owner row counts as 1 of 16
@@ -380,8 +383,6 @@ def test_full_room_of_stale_idle_seats_lets_the_live_ari_regain_a_seat(engine):
         iid = f"zombie-{i:02d}"
         seed_instance(engine, iid, "root-1", status="idle")
         join_member(engine, rid, iid, iid)
-        # The ORM ``before_update`` listener overwrites ``updated_at`` on
-        # every ORM UPDATE, so the stale timestamps must go in via CORE SQL.
         with engine.begin() as conn:
             conn.execute(
                 text(
@@ -397,33 +398,17 @@ def test_full_room_of_stale_idle_seats_lets_the_live_ari_regain_a_seat(engine):
 
     block = _block(manager, "ari-1")
 
-    # the live Ari REGAINED its seat ...
+    # the live Ari REGAINED its seat directly (no eviction).
     assert repo.get_member(rid, "ari-1")["state"] == "active"
-    # ... exactly ONE zombie was evicted (the stalest: ties break on id,
-    # so the OLDEST evidence + smallest instance id wins).
-    assert repo.get_member(rid, "zombie-00")["state"] == "left"
-    for i in range(1, 15):
+    for i in range(15):
         assert repo.get_member(rid, f"zombie-{i:02d}")["state"] == "active", i
-    # the room is full again: owner + 14 zombies + ari-1.
-    assert _active_member_count(engine, rid) == 16
-    # the block is the NORMAL room block, not the seat-lost signal.
-    assert block is not None
-    assert block.id == "joined_room:ari-1"
-    assert "[TEAM ROOM]" in block.content, block.content
-    assert "SEAT LOST" not in block.content, block.content
+    assert _active_member_count(engine, rid) == 17
     # structural invariants: ONE ari room, ONE membership row each.
     assert _ari_room_rows(engine) == 1
     assert _member_count(engine, rid, "ari-1") == 1
-    assert _member_count(engine, rid, "zombie-00") == 1
-    # the eviction is audited: a ``room_leave`` event for the evicted id.
-    with Session(engine) as s:
-        events = list(s.exec(select(Event).where(Event.kind == "room_leave")).all())
-    evicted = [
-        json.loads(e.data)["instance_id"]
-        for e in events
-        if e.data and "zombie-00" in e.data
-    ]
-    assert evicted == ["zombie-00"], [e.data for e in events]
+    # the default channel is silent ⇒ no block.
+    assert block is None
+
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -479,7 +464,8 @@ def test_seat_lost_block_for_a_missing_row(engine, monkeypatch):
     content = block.content
     assert "SEAT LOST" in content, content
     assert "NO membership row" in content, content
-    assert "room_rejoin" in content, content
+    assert "room_join" in content, content
+    assert "room_rejoin" not in content, content
 
 
 def test_seat_lost_why_is_escaped(engine, monkeypatch):
@@ -518,20 +504,28 @@ def test_seat_lost_why_is_escaped(engine, monkeypatch):
 def test_an_active_member_gets_the_normal_block_not_the_seat_lost_signal(
     engine, monkeypatch
 ):
-    """The negative: an ACTIVE seat renders the ordinary room block — no
-    seat-lost marker, no recovery verb (a seated agent must not be told
-    to rejoin)."""
+    """RE-POINTED (M2): the default channel is SILENT, so an active seat
+    in it renders NO block at all (and no seat-lost marker). To keep the
+    pin non-vacuous, the member also holds an ACTIVE seat in a TOPIC
+    room — the block then renders THAT room's content with no seat-lost
+    marker / no recovery verb. A seated agent must never be told to
+    rejoin."""
+    from tests.helpers.room_harness import make_room
+
     repo, svc, manager = _stack(engine)
     monkeypatch.setattr(jrc, "resolve_auto_join_enabled", lambda: False)
     seed_instance(engine, "root-1", None)
     seed_instance(engine, "ari-1", "root-1", status="completed")
     rid = _seed_ari_room(repo)
     join_member(engine, rid, "ari-1", "ari-1")
+    # a TOPIC room the member is active in (so the block still renders)
+    topic_rid = make_room(repo, tree_root="root-1", owner="root-1", owner_member_name="lead")
+    join_member(engine, topic_rid, "ari-1", "ari-1")
     asyncio.run(
         svc.append_message(
-            room_id=rid,
-            author_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
-            author_name="system",
+            room_id=topic_rid,
+            author_instance_id="root-1",
+            author_name="lead",
             text_body="milestone one",
         )
     )
@@ -544,6 +538,8 @@ def test_an_active_member_gets_the_normal_block_not_the_seat_lost_signal(
     assert "SEAT LOST" not in content, content
     assert "room_rejoin" not in content, content
     assert "milestone one" in content, content
+    # the default channel's post does NOT ride along
+    assert "default-channel" not in content
 
 
 # ═══════════════════════════════════════════════════════════════════════

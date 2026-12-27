@@ -139,6 +139,16 @@ async def test_non_ari_zero_room_work(tmp_path):
     from daemon.repositories.instance import SQLModelInstanceRepository
     instance_repo = SQLModelInstanceRepository(eng)
     seed_instance(eng, "root-1", status="idle")
+    # a GENUINELY non-ari spawn: the instance row carries agent_id="worker"
+    # (the ladder's last resort must NOT rescue a non-ari agent).
+    from sqlmodel import Session as _S
+    from daemon.repositories.instance.models import Instance
+    with _S(eng) as s:
+        inst = s.get(Instance, "root-1")
+        inst.agent_id = "worker"
+        s.add(inst)
+        s.commit()
+    instance_repo = SQLModelInstanceRepository(eng)
     from daemon.repositories.room.repository import RoomRepository
     room_repo = RoomRepository(eng)
     room_service = RoomChatService(eng)
@@ -696,14 +706,14 @@ async def test_cap_held_after_reclaim_skip(tmp_path):
     manager._instance_repository = instance_repo
     seed_instance(eng, "new-child", "root-1")
     result = await maybe_auto_join_tree_room(manager, instance_id="new-child", agent_id="ari")
-    assert result is not None and "RoomJoinMemberCapError" in result
-    # exactly 16 active members remain
+    # RE-POINTED (M2): the default channel is cap-EXEMPT (M1 / D-ARR-5),
+    # so a full room no longer refuses the join — the new member is
+    # admitted and the cap error never fires.
+    assert result is not None and "room join:" in result, result
     from daemon.repositories.room.repository import RoomRepository
     repo2 = RoomRepository(eng)
-    # The global room is MEMBERS-ONLY (the read narrowing, T2.6): the
-    # roster is read BY a member of it.
     members = repo2.list_members(room_id=rid, caller_instance_id="m0", active_only=True)
-    assert len(members) == 16
+    assert len(members) == 17
     eng.dispose()
 
 
@@ -933,6 +943,13 @@ async def _run_spawn(manager, **params) -> str:
     fake_registry = MagicMock()
     fake_registry.get_version.return_value = MagicMock(snapshot_enabled=False)
     fake_registry.get_resolved.return_value = MagicMock(snapshot_enabled=False)
+    # The auto-join agent-id ladder (M2) resolves the spawn argument
+    # through the registry FIRST — the fake must mirror the real
+    # resolver's identity resolution for the agents the spawn tool
+    # exercises (an unknown spelling resolves to None).
+    fake_registry.resolve_to_id.side_effect = lambda x: (
+        x if x in ("ari", "worker") else None
+    )
     with patch("daemon.tools.instance._check_team_membership", return_value=None):
         with patch("daemon.registry.get_registry", return_value=fake_registry):
             result = await spawn_tool.coroutine(**params)

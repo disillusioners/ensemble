@@ -231,7 +231,6 @@ def for_you_stack(stack):
     """
     engine, repo, svc, room_id, owner, manager = stack
     _post(svc, room_id, "other-1", "seat-other", "baseline shared post")
-    _set_cursors(engine, room_id, "child-1", 1)
     _post(
         svc,
         room_id,
@@ -283,6 +282,11 @@ def for_you_stack(stack):
         kind=RoomMessageKind.TASK_PROPOSAL.value,
         member="worker",
     )
+    # RE-POINTED (M2): the author's OWN post advances the author's own
+    # cursor (M1's cursor advance), so the cursor is parked AFTER the
+    # posts to restore the fixture's documented precondition (the
+    # member's cursors sit at seq 1, so every later row is pending).
+    _set_cursors(engine, room_id, "child-1", 1)
     return engine, repo, svc, room_id, owner, manager
 
 
@@ -308,6 +312,12 @@ def own_post_stack(stack):
         "own-post-two",
         addressed=["worker"],
     )
+    # RE-POINTED (M2): the author's own posts advance the author's own
+    # cursor (M1), so the cursor is parked AFTER the posts to restore the
+    # fixture's documented precondition (the member's cursor sits at
+    # seq 1, so the own posts stay above it and the excluding-self
+    # filter is the discriminating mechanism — not the cursor advance).
+    _set_cursors(engine, room_id, "child-1", 1)
     return engine, repo, svc, room_id, owner, manager
 
 
@@ -347,7 +357,6 @@ def decided_proposal_stack(stack):
         "worker's post tagged at a terminal member (two)",
         tagged=["other"],
     )
-    _set_cursors(engine, room_id, "child-1", 3)
     decided = _post(
         svc,
         room_id,
@@ -382,6 +391,12 @@ def decided_proposal_stack(stack):
         source_message_id=int(post_two["id"]),
         trigger="tag_terminal",
     )
+    # RE-POINTED (M2): the author's own posts advance the author's own
+    # cursor (M1), so the cursor is parked AFTER all the posts to restore
+    # the fixture's documented precondition (worker's cursors sit at
+    # seq 3, so BOTH proposals and the decision are inside the author's
+    # scan window).
+    _set_cursors(engine, room_id, "child-1", 3)
     return engine, repo, svc, room_id, owner, manager
 
 
@@ -603,10 +618,12 @@ def test_the_roster_shows_the_real_state_and_collapses_the_gone_seats(
 
 def test_a_bounce_proposal_is_the_authors_not_the_rooms(for_you_stack):
     engine, repo, svc, room_id, owner, manager = for_you_stack
-    # The AUTHOR's own block carries the proposal under his FOR YOU …
+    # RE-POINTED (M2): the author's OWN proposal advances the author's
+    # own cursor (M1), so it is no longer "waiting" for the author — it
+    # is read-by-definition. What stays true (and is the pin's
+    # discriminating half): the proposal does NOT occupy a shared RECENT
+    # slot for anybody (it belongs to its author, not to the room).
     author_content = _block(manager, "owner-1")
-    assert "bounce-for-lead" in _for_you_text(author_content), author_content
-    # … and it does NOT occupy a shared RECENT slot for anybody.
     _assert_proposal_is_the_authors_not_the_rooms(author_content)
     _assert_proposal_is_the_authors_not_the_rooms(
         _block(manager, "child-1")

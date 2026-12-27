@@ -33,6 +33,27 @@ carries the liveness the delivery lane decides (ONE classifier — see
 ``daemon/services/room_revive.py``), and the unread count no longer
 counts the member's OWN posts.
 
+THE SILENCE (2026-12-27, the Ari-room rebuild / M2): the DEFAULT
+CHANNEL — the ONE global system room (``ari-room``) — is EXCLUDED from
+this block (D-ARR-11, design §2.2). The Emperor's contract is "a
+default channel that never notifies": the per-turn block is the
+AUTOMATIC surface, so the default channel must not appear in it — no
+digest, no FOR-YOU, no roster, no guidelines, no budget share. The
+suppression is a SERVER-SIDE predicate over the room identity (the ONE
+predicate: ``daemon.services.room_feature.is_default_channel`` — the
+default channel is the sentinel-scoped ``system_kind='ari_room'`` room),
+never a prompt sentence (no agents/*.md file carries it). The
+SEAT-LOST section still renders — it is about the SEAT, not about the
+messages — and it now names the recovery verb PER CAUSE (a LEFT seat
+is restored by ``room_rejoin``; a NO-ROW seat is GRANTED by
+``room_join``) plus ONE sentence saying what the silence means.
+
+THE ROOM FEATURE SWITCH (defect D / D-ARR-6): with
+``ENSEMBLE_ROOM_FEATURE_ENABLED`` OFF there is NO block at all (and no
+seat re-assert) — read at CALL TIME. The switch NEVER narrows a tool
+grant; it only stops the automatic surfaces (the agent-facing verbs
+refuse in their bodies — M3's lane).
+
 Every DB touch is OFF-LOOP (``asyncio.to_thread`` — the v0.27.14
 event-loop discipline); the builder never raises (a room-store failure
 degrades to NO block, never to a broken turn).
@@ -53,10 +74,17 @@ from .context_block import (
     escape_for_context_block,
 )
 from daemon.repositories.room.models import (
+    ARI_ROOM_JOIN_AGENT_IDS,
+    DEFAULT_CHANNEL_NAME,
     SYSTEM_ROOM_KIND_ARI,
     SYSTEM_ROOM_TREE_SCOPE_ID,
     RoomState,
     TERMINAL_INSTANCE_STATUSES_FOR_ROOMS,
+)
+from daemon.services.room_feature import (
+    is_default_channel,
+    resolve_room_auto_join_enabled,
+    resolve_room_feature_enabled,
 )
 from daemon.services.room_revive import (
     LIVENESS_GONE,
@@ -189,8 +217,40 @@ ROOM_GUIDELINES_TEXT = (
 )
 
 # ── Ari Room + working tags (deliverable C) constants ────────────────
-ARI_ROOM_NAME = "ari-room"
-ARI_ROOM_JOIN_AGENT_IDS: frozenset[str] = frozenset({"ari"})
+#
+# THE DEFAULT CHANNEL'S IDENTITY (M1 moved the DEFINITION down to the
+# substrate; this module RE-EXPORTS it — ONE definition, ONE value):
+#
+# * ``ARI_ROOM_NAME`` is an ALIAS of ``DEFAULT_CHANNEL_NAME`` (the same
+#   str object) — the historical public spelling survives unchanged;
+# * ``ARI_ROOM_JOIN_AGENT_IDS`` is IMPORTED from
+#   ``daemon.repositories.room.models`` (the substrate that owns the
+#   identity predicate ``is_global_system_room``), so the constant and
+#   the predicate can never drift apart.
+#
+# "Is this room THE default channel?" is ONE predicate —
+# ``daemon.services.room_feature.is_default_channel`` (a thin delegate
+# to ``is_global_system_room``). This module NEVER carries a second copy
+# of it.
+ARI_ROOM_NAME = DEFAULT_CHANNEL_NAME
+
+#: THE SILENCE SENTENCE — the ONE line that tells an Ari what the
+#: default channel's silence MEANS (it rides the seat-lost section, in
+#: BOTH branches). It states the three facts an agent needs and nothing
+#: else: nothing in the channel nudges you (it is never rendered into
+#: your turn and it never arms a nudge), you read it explicitly with
+#: ``room_read`` when you want it, and an ``@tag`` still reaches you
+#: (the @tag lane is the one deliberate exception to the silence).
+#:
+#: IT IS NOT A PROMPT SENTENCE: it is part of the SERVER-SIDE context
+#: block this module renders, and it is a FACT about the delivery path
+#: (the channel is excluded from the block and from the nudge scan) —
+#: no agents/*.md file carries it.
+_DEFAULT_CHANNEL_SILENCE_LINE = (
+    "The default channel is SILENT — nothing in it nudges you (it is "
+    "never rendered into your turn and it never arms a nudge); read it "
+    "with room_read when you want it; an @tag still reaches you."
+)
 
 #: SYSTEM-LEVEL COMMISSION #2 — the global materialization lock key.
 #: FIXED and GLOBAL: one system room per database, so one lock key per
@@ -947,12 +1007,22 @@ def resolve_working_tags_enabled() -> bool:
 
 
 def resolve_auto_join_enabled() -> bool:
-    from daemon._env_flag import env_flag_enabled
+    """THE AUTO-JOIN SWITCH (the narrow one) — the historical public name.
 
-    return env_flag_enabled(
-        "ENSEMBLE_ROOM_AUTO_JOIN_ENABLED",
-        disable_values=frozenset({"0", "false", "no", "off", "disabled"}),
-    )
+    ALIAS (one behaviour, two names): the substrate's leaf
+    ``daemon.services.room_feature.resolve_room_auto_join_enabled``
+    owns the switch's SPELLING (the variable name + the disable set);
+    this module owns the CALL SITES. The public name keeps working
+    unchanged for every existing caller — and it can never drift from
+    the leaf, because it IS the leaf's function.
+
+    Read at CALL TIME (an in-process value applies on the very next
+    call; an env-FILE edit needs a daemon restart because the process
+    environment is fixed at process start).
+
+    Failure modes: none — the helper never raises.
+    """
+    return resolve_room_auto_join_enabled()
 
 
 def short_id_member_name(instance_id: str, existing_member_names: set[str]) -> str:
@@ -962,6 +1032,71 @@ def short_id_member_name(instance_id: str, existing_member_names: set[str]) -> s
         if prefix not in existing_member_names:
             return prefix
     return hexid[:16]
+
+
+def _resolve_ari_agent_id(
+    manager: Any, instance_id: str, agent_id: str
+) -> str | None:
+    """THE AGENT-ID RESOLUTION LADDER (the nest-room plan's M-11).
+
+    THE PROBLEM: the auto-join gate compared the RAW spawn argument
+    against ``ARI_ROOM_JOIN_AGENT_IDS`` (``{"ari"}``), so a spawn spelled
+    ``agents/ari`` / ``./agents/ari`` / an absolute agent dir NEVER
+    joined the default channel — the same agent, spelled differently,
+    silently got no seat.
+
+    THE LADDER (three steps, in order — the first hit wins):
+
+    1. THE REGISTRY — ``get_registry().resolve_to_id(agent_id) or
+       agent_id`` (the EXACT pattern ``daemon/manager.py:13198`` uses):
+       ``resolve_to_id`` maps ``agents/ari`` / ``./agents/ari`` / an
+       absolute agent dir to the canonical id and returns ``None`` for
+       an unknown spelling (the raw id is then the candidate);
+    2. THE CANDIDATE ITSELF — if the resolved id is an Ari, it IS the
+       answer;
+    3. THE INSTANCE ROW — a SEPARATE row read (never a variant of
+       step 1) of the spawn's OWN instance row: its ``agent_id`` is the
+       last resort (the row is the authority — a claim is not).
+
+    THE RESOLVED ID IS THE ONE HANDED TO THE MEMBERSHIP WRITE, so the
+    seat's ``agent_id`` column carries the CANONICAL spelling.
+
+    FAIL-CLOSED: an id that resolves to nothing Ari-ish returns
+    ``None`` ⇒ NO join (never a wrong join). Never raises.
+    """
+    candidate = str(agent_id or "")
+    try:
+        from daemon.registry import get_registry
+
+        resolved = get_registry().resolve_to_id(candidate) or candidate
+    except Exception as exc:  # noqa: BLE001 — fail closed (no join)
+        logger.warning(
+            "ari-room auto-join agent-id resolution failed instance=%s "
+            "reason=%s",
+            instance_id,
+            type(exc).__name__,
+        )
+        resolved = candidate
+    if resolved in ARI_ROOM_JOIN_AGENT_IDS:
+        return resolved
+    # STEP 3 — the instance ROW's own agent id (a separate read).
+    try:
+        instance_repo = getattr(manager, "_instance_repository", None)
+        if instance_repo is None:
+            return None
+        row = instance_repo.get(instance_id)
+        row_agent_id = str(getattr(row, "agent_id", None) or "")
+    except Exception as exc:  # noqa: BLE001 — fail closed (no join)
+        logger.warning(
+            "ari-room auto-join instance-row read failed instance=%s "
+            "reason=%s",
+            instance_id,
+            type(exc).__name__,
+        )
+        return None
+    if row_agent_id in ARI_ROOM_JOIN_AGENT_IDS:
+        return row_agent_id
+    return None
 
 
 
@@ -1002,7 +1137,17 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
     # Gates
     if not resolve_auto_join_enabled():
         return None
-    if agent_id not in ARI_ROOM_JOIN_AGENT_IDS:
+    if not resolve_room_feature_enabled():
+        # THE ROOM FEATURE IS OFF (defect D / D-ARR-6): the default
+        # channel's machinery is one of the room-shaped surfaces the
+        # switch stops (design §2.10). Read at CALL TIME.
+        return None
+    # THE AGENT-ID RESOLUTION LADDER (the nest-room plan's M-11): the
+    # gate resolves the id FIRST (the registry → the raw id → the
+    # instance row) so a spawn spelled ``agents/ari`` joins like any
+    # other Ari. Fail-closed: an unresolvable id ⇒ NO join.
+    resolved_agent_id = _resolve_ari_agent_id(manager, instance_id, agent_id)
+    if resolved_agent_id is None:
         return None
     room_service = getattr(manager, "_room_chat_service", None)
     if room_service is None:
@@ -1151,9 +1296,13 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
                     instance_id,
                     type(exc).__name__,
                 )
-            # validate
+            # validate — the RESOLVED agent id (the canonical spelling)
+            # rides the admission predicate, so the default channel's
+            # cross-tree waiver applies to a spawn spelled ``agents/ari``.
             await room_service.validate_room_join(
-                room_id=room_id, joiner_tree_root=tree_root, agent_id=agent_id
+                room_id=room_id,
+                joiner_tree_root=tree_root,
+                agent_id=resolved_agent_id,
             )
             # join in session — OFF-LOOP (the module's own rule: every
             # DB touch runs in asyncio.to_thread; the sync helper opens
@@ -1164,7 +1313,7 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
                 room_id,
                 instance_id,
                 short_id,
-                agent_id,
+                resolved_agent_id,
             )
             # notify
             try:
@@ -1185,6 +1334,14 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
             room_id,
             tree_root,
             instance_id,
+        )
+        # THE OUTCOME IS STAMPED IN BOTH OUTCOMES: the instance's own
+        # metadata carries the JOINED facts (status + room id + the final
+        # member name) — the instance can read its own outcome (its
+        # metadata is readable by it). The key stays ``ari_room_auto_join``
+        # and the payload gains the joined fields. Never fatal.
+        await _asyncio.to_thread(
+            _stamp_joined, manager, instance_id, room_id, final_name
         )
         return f"room join: room={room_id} member_name='{final_name}' (naming: tier 1 parent-provided)"
     except Exception as exc:
@@ -1346,12 +1503,13 @@ async def _reassert_ari_system_room_seat(
        already-ACTIVE seat is a no-op; the insert opt-in is the
        INTERNAL re-assert lane — the public auto-join/spawn insertion
        stays where it is);
-    5. the bounded cap chain on ``RoomJoinMemberCapError``:
-       a. reclaim the DEAD seats once, retry;
-       b. still capped ⇒ ``evict_stale_idle_seat`` (the zombie
-          idle-seat remedy), retry once ONLY when a seat was evicted;
-       c. any ``RoomJoinError`` (or other exception) after that is
-          logged and swallowed.
+    5. the DEAD-SEAT RECLAIM runs BEFORE the grant (roster hygiene — the
+       provably-dead seats leave the roster; it is NOT a cap remedy:
+       the default channel is EXEMPT from the member cap, so the old
+       "cap hit ⇒ reclaim ⇒ retry ⇒ evict the stalest idle seat" chain
+       could never fire here and was REMOVED as dead code);
+    6. any ``RoomJoinError`` (or other exception) is logged and
+       swallowed (the never-raise contract).
 
     Args:
         instance_id: The caller instance.
@@ -1366,7 +1524,6 @@ async def _reassert_ari_system_room_seat(
 
     from daemon.repositories.room.membership import (
         RoomJoinError,
-        RoomJoinMemberCapError,
     )
 
     try:
@@ -1413,73 +1570,27 @@ async def _reassert_ari_system_room_seat(
             "allow_insert": True,
         }
         try:
-            await room_service.rejoin_room(**kwargs)
-        except RoomJoinMemberCapError as exc:
-            # A full room refuses a LEFT/absent seat. Bounded remedy chain:
-            # (1) reclaim the PROVABLY DEAD seats (never a revivable
-            # ``completed`` Ari) and retry ONCE; (2) still capped ⇒ evict
-            # the stalest IDLE seat (the zombie-seat remedy) and retry once
-            # more, ONLY when a seat was actually evicted.
-            logger.warning(
-                "ari-room seat re-assert cap hit room=%s instance=%s "
-                "reason=%s — reclaiming dead seats, retrying once",
-                room_id,
-                instance_id,
-                type(exc).__name__,
-            )
-            await _reclaim_dead_members(room_service, room_id)
+            # THE DEAD-SEAT RECLAIM RUNS BEFORE THE GRANT (roster
+            # hygiene): the provably-dead seats leave the roster before
+            # the caller is seated. It is NOT a cap remedy any more —
+            # the default channel is EXEMPT from the member cap (M1 /
+            # D-ARR-5), so the old "cap hit ⇒ reclaim ⇒ retry ⇒ evict
+            # the stalest idle seat" chain could NO LONGER FIRE here
+            # (dead code that claims a remedy that cannot happen is a
+            # lie to the next reader). The substrate keeps
+            # ``evict_stale_idle_seat`` / ``select_stalest_idle_seat_id``
+            # as primitives for the rooms that DO carry the cap.
             try:
-                await room_service.rejoin_room(**kwargs)
-            except RoomJoinMemberCapError:
-                evicted: str | None = None
-                try:
-                    evicted = await room_service.evict_stale_idle_seat(
-                        room_id=room_id, exclude_instance_id=instance_id
-                    )
-                except Exception as evict_exc:  # noqa: BLE001
-                    logger.warning(
-                        "ari-room seat re-assert idle-seat evict failed "
-                        "room=%s instance=%s reason=%s",
-                        room_id,
-                        instance_id,
-                        type(evict_exc).__name__,
-                    )
-                if evicted:
-                    logger.warning(
-                        "ari-room seat re-assert cap persists room=%s "
-                        "instance=%s — evicted stale idle seat %s, "
-                        "retrying once",
-                        room_id,
-                        instance_id,
-                        evicted,
-                    )
-                    try:
-                        await room_service.rejoin_room(**kwargs)
-                    except Exception as final_exc:  # noqa: BLE001
-                        logger.warning(
-                            "ari-room seat re-assert retry after evict "
-                            "refused room=%s instance=%s evicted=%s "
-                            "reason=%s",
-                            room_id,
-                            instance_id,
-                            evicted,
-                            type(final_exc).__name__,
-                        )
-                else:
-                    logger.warning(
-                        "ari-room seat re-assert cap persists room=%s "
-                        "instance=%s and no stale idle seat is evictable",
-                        room_id,
-                        instance_id,
-                    )
-            except RoomJoinError as retry_exc:
+                await _reclaim_dead_members(room_service, room_id)
+            except Exception as exc:  # noqa: BLE001 — hygiene never blocks
                 logger.warning(
-                    "ari-room seat re-assert retry refused room=%s "
+                    "ari-room seat re-assert reclaim failed room=%s "
                     "instance=%s reason=%s",
                     room_id,
                     instance_id,
-                    type(retry_exc).__name__,
+                    type(exc).__name__,
                 )
+            await room_service.rejoin_room(**kwargs)
         except RoomJoinError as exc:
             logger.warning(
                 "ari-room seat re-assert refused room=%s instance=%s reason=%s",
@@ -1500,7 +1611,7 @@ async def _ari_seat_lost_section(room_service: Any, instance_id: str) -> str | N
 
     Rendered when the caller IS an Ari but holds no ACTIVE seat in the
     ONE global Ari room while that room EXISTS — either its membership
-    row is LEFT or there is no row at all. The section says three
+    row is LEFT or there is no row at all. The section says FOUR
     things, because each one changes the agent's next move:
 
     1. you are NOT an active member — the seat is LOST (and WHY: a LEFT
@@ -1508,8 +1619,18 @@ async def _ari_seat_lost_section(room_service: Any, instance_id: str) -> str | N
        name waiting, one with no row never joined);
     2. the roster in earlier turns is STALE (it described a seat that is
        gone — do not act on it);
-    3. the recovery verb: ``room_rejoin`` (omit ``room_id`` to target
-       the Ari room).
+    3. THE RECOVERY VERB — ONE VERB PER BRANCH (defect B-ii /
+       D-ARR-3): a LEFT seat is RESTORED by ``room_rejoin`` (omit
+       ``room_id``), and a NO-ROW seat is GRANTED by ``room_join``
+       (omit ``channel``) — the grant path (M1/M3's primitive). ONE
+       verb for both branches was a DEAD END in the no-row branch: the
+       rejoin restores an EXISTING seat and never grants one, so the
+       agent was told to do something that could not work;
+    4. THE DEFAULT CHANNEL IS SILENT — ONE sentence, in both branches:
+       nothing in it nudges you (it is not rendered into your turn and
+       it never arms a nudge), you read it with ``room_read`` when you
+       want it, and an ``@tag`` still reaches you (the @tag lane is the
+       one deliberate exception to the silence).
 
     NEVER raises — a room-store fault yields ``None`` (no block), the
     module's standing degradation rule.
@@ -1539,11 +1660,21 @@ async def _ari_seat_lost_section(room_service: Any, instance_id: str) -> str | N
                 "you have NO membership row in this room (you never "
                 "joined, or the row was retired)"
             )
+            recovery = (
+                "Recovery: call room_join — omit channel to target the "
+                "default channel (it GRANTS you a seat; you never had "
+                "one)."
+            )
         else:
             why = (
                 "your membership row is "
                 f"{state.upper() or 'NOT ACTIVE'} — a non-active row is "
                 "not a seat"
+            )
+            recovery = (
+                "Recovery: call room_rejoin — omit room_id to target the "
+                "default channel (it restores YOUR seat only; it never "
+                "adds anyone else)."
             )
         safe_room_id = escape_for_context_block(str(room_id).replace("\n", " "))
         # The WHOLE why string (the state value is data too) rides the
@@ -1551,13 +1682,13 @@ async def _ari_seat_lost_section(room_service: Any, instance_id: str) -> str | N
         safe_why = escape_for_context_block(why.replace("\n", " "))
         return (
             "[TEAM ROOM] — SEAT LOST: you are NOT an active member of the "
-            "Ari room.\n"
+            "default channel.\n"
             f"room id: {safe_room_id}\n"
             f"why: {safe_why}.\n"
             "The roster you saw in earlier turns is STALE — do not rely on "
             "it, and do not assume a post or @tag will reach anyone.\n"
-            "Recovery: call room_rejoin — omit room_id to target the Ari "
-            "room (it restores YOUR seat only; it never adds anyone else)."
+            f"{recovery}\n"
+            + _DEFAULT_CHANNEL_SILENCE_LINE
         )
     except Exception as exc:  # noqa: BLE001 — never-raise
         logger.warning(
@@ -1579,6 +1710,58 @@ def _stamp_skip(manager: Any, instance_id: str, reason: str) -> None:
         try:
             instance_repo.set_metadata(
                 instance_id, "ari_room_auto_join", {"status": "skipped", "reason": reason}, session=session
+            )
+            session.commit()
+        except Exception as exc:
+            session.rollback()
+            logger.warning(
+                "ari-room auto-join stamp failed (rolled back) instance=%s reason=%s",
+                instance_id,
+                type(exc).__name__,
+            )
+        finally:
+            session.close()
+    except Exception as exc:
+        logger.warning(
+            "ari-room auto-join stamp failed instance=%s reason=%s",
+            instance_id,
+            type(exc).__name__,
+        )
+
+
+def _stamp_joined(
+    manager: Any, instance_id: str, room_id: str, member_name: str
+) -> None:
+    """THE JOINED OUTCOME STAMP — the other half of "both outcomes".
+
+    The auto-join's SKIP was already stamped (``{"status": "skipped",
+    "reason": …}``); the JOINED outcome was NOT — so the instance
+    itself could never read "did I get my seat?" from its own metadata.
+    This stamp carries the joined facts: the status, the room id and the
+    FINAL member name (the tier-4 naming registry's answer — the name
+    the seat actually carries).
+
+    The metadata KEY stays ``ari_room_auto_join`` (one key, two
+    payloads) and the failure mode is the SKIP stamp's: never fatal (a
+    stamp fault logs and the join stands).
+    """
+    try:
+        instance_repo = getattr(manager, "_instance_repository", None)
+        if instance_repo is None:
+            return
+        from sqlmodel import Session as _Session
+
+        session = _Session(instance_repo.engine)
+        try:
+            instance_repo.set_metadata(
+                instance_id,
+                "ari_room_auto_join",
+                {
+                    "status": "joined",
+                    "room_id": str(room_id or ""),
+                    "member_name": str(member_name or ""),
+                },
+                session=session,
             )
             session.commit()
         except Exception as exc:
@@ -2004,8 +2187,19 @@ async def build_joined_room_context_message(
     """Build the JOINED-ROOM block for one instance (or ``None``).
 
     ``None`` when the instance is not an ACTIVE member of any room (the
-    common case — most instances never join a room) or when the room
-    substrate is not wired on this daemon.
+    common case — most instances never join a room), when the room
+    substrate is not wired on this daemon, or when THE ROOM FEATURE IS
+    OFF (``ENSEMBLE_ROOM_FEATURE_ENABLED`` — the "room feature off"
+    switch, read at CALL TIME): with the feature off there is NO block
+    at all (the switch stops the automatic surfaces; it never narrows a
+    tool grant).
+
+    THE DEFAULT CHANNEL IS SILENT (defect A / D-ARR-11, design §2.2):
+    the per-room loop SKIPS the default channel — no digest, no FOR-YOU,
+    no roster, no guidelines, no budget share. The suppression lives in
+    the DELIVERY PATH (a server-side predicate over the room identity),
+    never in a prompt sentence. The SEAT-LOST section still renders (it
+    is about the SEAT, not about the messages).
 
     The stable id ``joined_room:{instance_id}`` makes ``add_messages``
     SUPERSEDE the previous block in place: exactly ONE joined-room
@@ -2014,6 +2208,13 @@ async def build_joined_room_context_message(
     """
     room_service = getattr(manager, "_room_chat_service", None)
     if room_service is None:
+        return None
+    # THE ROOM FEATURE SWITCH (defect D / D-ARR-6): with the feature
+    # OFF there is no block — and no seat re-assert (the re-assert is
+    # one of the room-shaped surfaces the switch stops). ONE check, at
+    # the top, before any DB work; read at CALL TIME (an in-process
+    # value applies on the very next call).
+    if not resolve_room_feature_enabled():
         return None
 
     # ── the CALLER's identity (from the instance ROW — never a claim) ──
@@ -2089,6 +2290,18 @@ async def build_joined_room_context_message(
                 # VIEW is filtered. ⚠️ R-W6: the filter is SCOPED to
                 # the SYSTEM rooms — a NORMAL closed room keeps
                 # TODAY's behaviour (it is still rendered).
+                continue
+            if is_default_channel(room):
+                # THE DEFAULT CHANNEL IS SILENT (defect A / D-ARR-11,
+                # design §2.2): the per-turn block NEVER renders it —
+                # no digest, no FOR-YOU, no roster, no guidelines, no
+                # budget share. The suppression is a SERVER-SIDE
+                # predicate over the room identity (the ONE predicate
+                # — ``is_default_channel``), never a prompt sentence.
+                # A LEGACY per-tree ``ari_room`` row is NOT the default
+                # channel (the scope key is what makes it invisible),
+                # so it stays filtered exactly as the branch above
+                # filters it.
                 continue
             roster = await room_service.list_members(
                 room_id, caller_instance_id=instance_id, active_only=True,
