@@ -709,6 +709,75 @@ def test_m2_protected_system_img_name(fx):
     assert parts[0] == "REFUSED_PROTECTED", parts
 
 
+# ─── ROUND 2 (G1): the "\r" idiom must not truncate an "r"-terminated record ──
+def test_r_terminated_protected_path_is_refused(fx):
+    """A protected path ENDING IN "r" must stay whole.
+
+    The old idiom ``${_hf_line%\\r}`` stripped a LITERAL "r" (inside a
+    parameter-expansion pattern a backslash escapes the next character), so
+    the protected path lost its last character and the candidate under it
+    came back FENCE_OK - a silently narrowed protected set with status=ok.
+    """
+    tmp, home, root = fx
+    protected = root / "protected-dir"          # the name ENDS in "r"
+    protected.mkdir()
+    (protected / "keep").write_text("x")
+    facts = tmp / "facts"
+    facts.write_text(
+        "host testhost\nprotected testhost %s\nroot testhost %s\n" % (protected, root)
+    )
+    # a non-empty derived repo set keeps the refusal at exit 4 (not 3)
+    make_repo(root, "repo")
+    cands = root / "cands.txt"
+    cands.write_text(str(protected / "keep") + "\n")
+    r = run_fence(
+        ["--classify", "--candidates", str(cands), "--root", str(root),
+         "--host", "testhost", "--host-facts", str(facts)],
+        home,
+    )
+    assert r.returncode == 4, (r.returncode, r.stderr)
+    parts = rows(r.stdout)[0].split("\t")
+    assert parts[0] == "REFUSED_PROTECTED", parts
+    assert parts[1] == "protected_path", parts
+    # the receipt publishes the WHOLE protected path - never a truncated one
+    flags = [l for l in r.stdout.split("\n") if l.startswith("# flags:")]
+    assert flags, r.stdout
+    assert "--protected %s" % protected in flags[0], flags[0]
+
+
+def test_r_terminated_host_key_resolves(fx, monkeypatch):
+    """A host key ENDING IN "r" must resolve - sh dump and Python AGREE.
+
+    The old idiom rewrote ``host near`` into ``host nea``: the two parsers
+    then resolved DIFFERENT hosts for the SAME file.
+    """
+    tmp, home, root = fx
+    facts = tmp / "facts"
+    facts.write_text("host near\nprotected near /p\n")
+    r = run_fence(
+        ["--print-host-facts", "near", "--host-facts", str(facts)],
+        home,
+    )
+    assert r.returncode == 0, (r.returncode, r.stderr)
+    assert "status=ok" in r.stdout, r.stdout
+    assert "canonical=near" in r.stdout, r.stdout
+    # the daemon-side parser resolves the SAME host and the SAME protected set
+    import importlib
+    from daemon.services.disk_watchdog import fences as fmod
+    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
+    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", "near")
+    importlib.reload(fmod)
+    try:
+        protected, status = fmod._parse_host_facts("near")
+    finally:
+        # the module resolves its host facts at IMPORT time: restore it on
+        # the AMBIENT env, or the session's module state leaks.
+        monkeypatch.undo()
+        importlib.reload(fmod)
+    assert status == "ok", status
+    assert protected == ("/p",), protected
+
+
 # ─── M3: census linked worktree repo derived ──────────────────────────────────
 def test_m3_census_linked_worktree_repo_derived(fx):
     tmp, home, root = fx

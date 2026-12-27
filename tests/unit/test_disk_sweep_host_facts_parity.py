@@ -1,7 +1,29 @@
-"""Dual-parse parity + coverage gaps for host facts (sh fence vs Python fences)."""
+"""Dual-parse parity + coverage gaps for host facts (sh fence vs Python fences).
+
+THE PARITY RULE. The sh fence (``scripts/maintenance/disk_sweep_fence.sh``)
+and the daemon-side parser (``daemon/services/disk_watchdog/fences.py::
+_parse_host_facts``) read the SAME facts file and MUST agree - record for
+record, status for status. Every case below drives BOTH parsers.
+
+RECORD RULES (the two parsers implement them identically):
+  * the file is split on ``\\n`` ONLY - never on a control byte;
+  * AT MOST ONE trailing CR is stripped (CRLF). A record that ends in a
+    literal ``r`` KEEPS it (the old ``${_hf_line%\\r}`` idiom stripped a
+    literal ``r`` and silently truncated every such record);
+  * a bare-CR line (a CR and nothing else) is BLANK;
+  * a control character (any C0 control except TAB, DEL, NEL, U+2028,
+    U+2029) or a glob metacharacter (``*``, ``?``, ``[``) makes the file
+    MALFORMED - never a silently narrowed protected set;
+  * host keys are SPACE separated - ONE KEY PER TOKEN. A comma is NOT a
+    separator: ``nea,mac`` is ONE unknown key => malformed;
+  * the host keys are validated against the WHOLE file, so a host key
+    declared AFTER the record that references it (a FORWARD reference) is
+    accepted - the key IS declared in the file.
+"""
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 from pathlib import Path
 
@@ -37,6 +59,29 @@ def _run_sh(facts: Path, host: str):
     return status, tuple(protected), tuple(roots), r
 
 
+@contextlib.contextmanager
+def _reloaded_fences(monkeypatch, facts: Path, host: str):
+    """The fences module, RELOADED under a scoped env - and RESTORED after.
+
+    The module resolves its host facts at IMPORT time, so a test that
+    points it at a synthetic file must reload it. Without the restore the
+    session's module state leaks (the leak is observable: a stale
+    ``_HOST_KEY`` / ``NEVER_RECLAIMABLE`` is left behind for every later
+    test in the session). This is the k4a/reclaim fixture pattern.
+    """
+    import importlib
+    from daemon.services.disk_watchdog import fences as fmod
+
+    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
+    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", host)
+    importlib.reload(fmod)
+    try:
+        yield fmod
+    finally:
+        monkeypatch.undo()
+        importlib.reload(fmod)
+
+
 def _run_py(facts: Path, host: str, monkeypatch):
     """The daemon-side parse.
 
@@ -44,12 +89,8 @@ def _run_py(facts: Path, host: str, monkeypatch):
     facts from the ENV, so a caller that did not scope that env would read
     an AMBIENT host - never silently.
     """
-    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
-    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", host)
-    from daemon.services.disk_watchdog import fences as fmod
-    import importlib
-    importlib.reload(fmod)
-    protected, status = fmod._parse_host_facts(host)
+    with _reloaded_fences(monkeypatch, facts, host) as fmod:
+        protected, status = fmod._parse_host_facts(host)
     # roots not exposed by _parse_host_facts; resolve via file read not needed
     return status, tuple(protected), ()
 
@@ -65,6 +106,17 @@ CASES = {
     "multi_token_keys": "host nea\nprotected nea mac /p\n",
     "unknown_key": "host nea\nprotected unknownhost /p\n",
     "inline_hash": "host nea\nprotected nea /p # comment\n",
+    # --- FIX ROUND 2 (G1): the "\r" idiom must not truncate a record ------
+    # A protected path ENDING IN "r": the old idiom stripped the literal
+    # "r", so the protected path lost its last character and the path
+    # under it was FENCE_OK (a silently narrowed protected set).
+    "r_terminated_protected_path": "host nea\nprotected nea /home/nea/root/docker\n",
+    # A host key ENDING IN "r": the old idiom rewrote "host near" into
+    # "host nea" - the two parsers then resolved DIFFERENT hosts.
+    "r_terminated_host_key": "host near\nprotected near /p\n",
+    # A bare-CR line (a CR and nothing else) is BLANK - the documented
+    # choice, identical in both parsers.
+    "bare_cr_line": "host nea\r\n\r\nprotected nea /p\r\n",
 }
 
 
@@ -86,33 +138,21 @@ def test_host_facts_empty_file_refuses_all(tmp_path, monkeypatch):
     sh_status, sh_prot, sh_roots, sh_r = _run_sh(facts, "nea")
     assert sh_status != "ok"
     # daemon side
-    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
-    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", "nea")
-    from daemon.services.disk_watchdog import fences as fmod
-    import importlib
-    importlib.reload(fmod)
-    protected, status = fmod._parse_host_facts("nea")
+    with _reloaded_fences(monkeypatch, facts, "nea") as fmod:
+        protected, status = fmod._parse_host_facts("nea")
     assert status != "ok"
 
 
 def test_daemon_missing_facts_unresolved(tmp_path, monkeypatch):
     facts = tmp_path / "nope.facts"  # does not exist
-    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
-    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", "nea")
-    from daemon.services.disk_watchdog import fences as fmod
-    import importlib
-    importlib.reload(fmod)
-    protected, status = fmod._parse_host_facts("nea")
+    with _reloaded_fences(monkeypatch, facts, "nea") as fmod:
+        protected, status = fmod._parse_host_facts("nea")
     assert status == "malformed"  # missing file => malformed in py
 
 
 def test_daemon_resolves_nea_record(monkeypatch):
-    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(FACTS_DEFAULT))
-    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", "nea")
-    from daemon.services.disk_watchdog import fences as fmod
-    import importlib
-    importlib.reload(fmod)
-    protected, status = fmod._parse_host_facts("nea")
+    with _reloaded_fences(monkeypatch, FACTS_DEFAULT, "nea") as fmod:
+        protected, status = fmod._parse_host_facts("nea")
     assert status == "ok"
     assert len(protected) >= 1
 

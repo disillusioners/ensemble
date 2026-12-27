@@ -210,13 +210,16 @@ def _parse_host_facts(host_key: str):
     host_records = []
     protected_records = []
     malformed = False
-    for raw in text.splitlines():
+    for raw in text.split("\n"):
+        # "\n" ONLY: str.splitlines() also splits on \x0b, \x0c, \u2028 ... and
+        # a record must never be split by a control byte. AT MOST ONE trailing
+        # CR is stripped (CRLF) - NEVER rstrip/splitlines: a record that ends
+        # in a literal "r" must KEEP it (the sh parser used to strip it).
+        if raw.endswith("\r"):
+            raw = raw[:-1]
         line = raw.strip()
         if not line:
             continue
-        # strip trailing CR already handled by splitlines; handle inline CR
-        if line.endswith("\r"):
-            line = line[:-1].rstrip()
         if line.startswith("#"):
             continue
         # reject inline comments (fail-closed)

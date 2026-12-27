@@ -911,8 +911,12 @@ if [ ! -r "$HOST_FACTS_FILE" ]; then
 else
     _hf_malformed=0
     while IFS= read -r _hf_line || [ -n "$_hf_line" ]; do
-        # strip trailing CR
-        _hf_line="${_hf_line%\r}"
+        # strip AT MOST ONE trailing CR (CRLF). The idiom is
+        # "${_hf_line%"$_CR"}" - NEVER "${_hf_line%\r}": inside a
+        # parameter-expansion pattern a backslash escapes the next
+        # character, so "%\r" strips a LITERAL "r" and every record ending
+        # in "r" (a protected path, a host key) was silently truncated.
+        _hf_line="${_hf_line%"$_CR"}"
         # skip blanks/comments
         case "$_hf_line" in
             ''|*[![:space:]]*) ;;  # non-blank handled below
@@ -1200,7 +1204,7 @@ if [ -n "$LIVE_COMMISSIONS_FILE" ]; then
         exit 2
     fi
     while IFS= read -r _ln || [ -n "$_ln" ]; do
-        _ln="${_ln%\r}"
+        _ln="${_ln%"$_CR"}"
         _trim=$(printf '%s' "$_ln" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         [ -z "$_trim" ] && continue
         case "$_trim" in \#*) continue ;; esac
