@@ -818,26 +818,32 @@ while [ $# -gt 0 ]; do
             ;;
         --host)
             [ $# -ge 2 ] || { printf 'disk_sweep_fence: --host requires a key\n' >&2; exit 2; }
-            HOST_ARG="${2%$_CR}"
+            HOST_ARG="${2%"$_CR"}"
             shift 2
             ;;
         --host-facts)
             [ $# -ge 2 ] || { printf 'disk_sweep_fence: --host-facts requires a file\n' >&2; exit 2; }
-            DISK_SWEEP_FENCE_HOST_FACTS="${2%$_CR}"
-            HOST_FACTS_FILE="${2%$_CR}"
+            DISK_SWEEP_FENCE_HOST_FACTS="${2%"$_CR"}"
+            HOST_FACTS_FILE="${2%"$_CR"}"
             shift 2
             ;;
         --print-host-facts)
             [ $# -ge 2 ] || { printf 'disk_sweep_fence: --print-host-facts requires a key\n' >&2; exit 2; }
-            PRINT_HOST_FACTS_KEY="${2%$_CR}"
-            HOST_ARG="${2%$_CR}"
+            # a MODE was already selected: the dump mode is a MODE, so a
+            # second one is a usage error (the same guard as --classify).
+            if [ -n "$MODE" ]; then
+                printf 'disk_sweep_fence: duplicate mode %s\n' "$1" >&2
+                exit 2
+            fi
+            PRINT_HOST_FACTS_KEY="${2%"$_CR"}"
+            HOST_ARG="${2%"$_CR"}"
             MODE="--print-host-facts"
             shift 2
             ;;
         --live-commission)
             [ $# -ge 2 ] || { printf 'disk_sweep_fence: --live-commission requires a family\n' >&2; exit 2; }
             [ -n "$2" ] || { printf 'disk_sweep_fence: --live-commission family must be non-empty\n' >&2; exit 2; }
-            LIVE_FAMILIES="$LIVE_FAMILIES${2%$_CR}
+            LIVE_FAMILIES="$LIVE_FAMILIES${2%"$_CR"}
 "
             shift 2
             ;;
@@ -1231,7 +1237,13 @@ if [ -n "${PRINT_HOST_FACTS_KEY:-}" ]; then
     printf 'roots:\n'
     printf '%s\n' "$HOST_ROOTS" | sed '/^$/d'
     printf 'canonical=%s\n' "$HOST_CANONICAL"
-    exit 0
+    # The dump ALWAYS prints (the operator has to see WHY it failed), but
+    # a status other than "ok" IS a failure of the facts resolution: the
+    # exit code is the fence's own global-error code (3), never 0.
+    if [ "$HOST_FACTS_STATUS" = "ok" ]; then
+        exit 0
+    fi
+    exit 3
 fi
 
 # Host-facts integrity: sha256 of the evaluated facts file (best-effort).

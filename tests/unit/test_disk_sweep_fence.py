@@ -669,14 +669,23 @@ def test_m1_out_of_root_refused(fx):
 
 
 # ─── M2a: protected set ──────────────────────────────────────────────────────
-@_nea_only
 def test_m2_protected_archive_root(fx):
     tmp, home, root = fx
     # a non-empty derived repo set keeps the refusal at exit 4 (not 3)
     make_repo(root, "repo")
     cands = root / "cands.txt"
     cands.write_text("/home/nea/reclaim-archive\n")
-    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
+    # The nea protected set is pinned from the SHIPPED facts file with an
+    # EXPLICIT --host: the refusal is a LEXICAL comparison, so the path
+    # does not have to exist on the host that runs the test. The test is
+    # therefore host-INDEPENDENT (it used to be skipped on every host but
+    # nea, and it lost its coverage there).
+    r = run_fence(
+        ["--classify", "--candidates", str(cands), "--root", str(root),
+         "--host", "nea", "--host-facts",
+         str(REPO_ROOT / "scripts" / "maintenance" / "disk_sweep_host_facts")],
+        home,
+    )
     assert r.returncode == 4, r.stderr
     parts = rows(r.stdout)[0].split("\t")
     assert parts[0] == "REFUSED_PROTECTED", parts
@@ -1662,7 +1671,6 @@ def test_req2_protected_is_documented_in_help_including_defaults():
     assert "fail closed" in help_text.lower() or "FAILS CLOSED" in help_text
 
 
-@_nea_only
 def test_req2_credential_tree_is_default_protected(fx):
     """The giter skill's RULE 4 HARD BOUNDARY must be protected IN CODE."""
     tmp, home, root = fx
@@ -1671,7 +1679,17 @@ def test_req2_credential_tree_is_default_protected(fx):
     signing = "/home/nea/opt/vkey-signing"
     cands = root / "cands.txt"
     cands.write_text(signing + "\n" + signing + "/keystore.properties\n")
-    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
+    # The nea protected set is pinned from the SHIPPED facts file with an
+    # EXPLICIT --host: the refusal is a LEXICAL comparison, so the path
+    # does not have to exist on the host that runs the test. The test is
+    # therefore host-INDEPENDENT (it used to be skipped on every host but
+    # nea, and it lost its coverage there).
+    r = run_fence(
+        ["--classify", "--candidates", str(cands), "--root", str(root),
+         "--host", "nea", "--host-facts",
+         str(REPO_ROOT / "scripts" / "maintenance" / "disk_sweep_host_facts")],
+        home,
+    )
     assert r.returncode == 4, r.stderr
     data = rows(r.stdout)
     assert len(data) == 2, data
@@ -2211,6 +2229,35 @@ def test_minor4_receipt_carries_candidates_file_digest_and_timestamp(fx):
     # the set digest, recomputed by the reader from the candidate file
     expected = hashlib.sha256((str(scratch) + "\n").encode()).hexdigest()
     assert "# candidate-set-digest=sha256:%s" % expected in r.stdout, r.stdout
+
+
+def test_receipt_carries_the_host_facts_sha(fx):
+    """The receipt carries the sha256 of the EVALUATED host-facts file.
+
+    The protected set comes from that file, so the receipt has to name the
+    exact bytes it was read from: 64-hex, or "unavailable" when no sha256
+    tool is on PATH. The pin also proves the value is the sha of the file
+    the fence actually read - not a constant.
+    """
+    tmp, home, root = fx
+    _repo_at(root, ["repo"])
+    scratch = root / "scratch"
+    scratch.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
+    assert r.returncode == 0, r.stderr
+    lines = [l for l in r.stdout.split("\n") if l.startswith("# host_facts_sha256=")]
+    assert len(lines) == 1, r.stdout
+    value = lines[0].split("=", 1)[1]
+    if value == "unavailable":
+        # "unavailable" is only legitimate when NO sha256 tool is on PATH
+        assert shutil.which("sha256sum") is None, "sha256sum IS on PATH"
+        assert shutil.which("shasum") is None, "shasum IS on PATH"
+    else:
+        assert re.fullmatch(r"[0-9a-f]{64}", value), value
+        facts = REPO_ROOT / "scripts" / "maintenance" / "disk_sweep_host_facts"
+        assert value == hashlib.sha256(facts.read_bytes()).hexdigest(), value
 
 
 # ══════════════════════════════════════════════════════════════════════════

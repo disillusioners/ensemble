@@ -150,6 +150,11 @@ def test_dual_parse_parity(tmp_path, monkeypatch, name, body):
         py_status, py_prot, _ = _run_py(facts, host, monkeypatch)
         assert sh_status == py_status, (name, host, sh_status, py_status)
         assert sh_prot == py_prot, (name, host, sh_prot, py_prot)
+        # The dump's EXIT CODE is the fence's own contract: 0 = the facts
+        # resolved, 3 = they did not (the dump still prints the reason).
+        assert sh_r.returncode == (0 if sh_status == "ok" else 3), (
+            name, host, sh_status, sh_r.returncode, sh_r.stderr,
+        )
 
 
 def test_host_facts_empty_file_refuses_all(tmp_path, monkeypatch):
