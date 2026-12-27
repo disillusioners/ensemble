@@ -141,3 +141,47 @@ brief; none of them is in your files).
 Reply to `sonic-developer` with the FROZEN **[sonic-module-report-v2]** shape (MODULE / FILES TOUCHED /
 WHAT CHANGED / MIGRATION DELTA / TESTS + the BASE-vs-TIP red set-diff / MUTANTS / CONCERNS / COMMIT SHA),
 under 60 lines. Do NOT merge, push or tag.
+
+
+---
+
+## M1 HAS LANDED (merged at the integration tip `013e0dafd`) — the seams you build on
+
+Your worktree starts at that tip, so these exist:
+
+- `from daemon.services.room_feature import (resolve_room_feature_enabled, resolve_room_auto_join_enabled,
+  is_default_channel, ARI_ROOM_NAME, DEFAULT_CHANNEL_NAME)` — the shared leaf (M1). `is_default_channel(room)`
+  accepts an ORM row OR a payload dict (your `room` payloads are dicts).
+- `from daemon.repositories.room.models import ARI_ROOM_JOIN_AGENT_IDS, DEFAULT_CHANNEL_NAME, is_global_system_room`
+  — the identity constants now live in the substrate (M1 MOVED them out of your file). **You must re-export
+  `ARI_ROOM_NAME` and `ARI_ROOM_JOIN_AGENT_IDS` from `joined_room_context.py`** so the historical import surface
+  (`from daemon.services.joined_room_context import ARI_ROOM_NAME, ARI_ROOM_JOIN_AGENT_IDS, resolve_auto_join_enabled`)
+  keeps working — alias them to the leaf's / substrate's names (one value, never a second definition).
+- `await room_service.grant_room_seat(*, room_id, instance_id, joiner_tree_root, agent_id=None, base_name=None)`
+  — the async off-loop facade (M1; under the per-room lock). Returns the member payload + `granted`/`rejoined`.
+  The agent id is read from the INSTANCE ROW inside — never from a claim.
+- The nudge snapshot (M1, `repository.nudge_snapshot_for_instance`) now EXCLUDES the default channel and returns,
+  per room: `unread` (other-authored only), `max_seq` (other-authored max), `unread_authors` (≤3, seq order).
+
+### The 9 legacy expectations in YOUR files that M1's change moved (green at base, red at your tip until re-pointed)
+
+M1's cap exemption + author-cursor advance moved these pins — they are YOURS to re-point (adapt, never weaken):
+1. `tests/unit/services/test_ari_room_seat_recovery.py::test_full_room_refuses_the_reassert_without_crashing`
+2. `tests/unit/services/test_ari_room_seat_recovery.py::test_full_room_of_stale_idle_seats_lets_the_live_ari_regain_a_seat`
+   (the default channel no longer refuses at the cap — re-point: a full DEFAULT channel now ADMITS the live Ari's
+   seat; the "stale idle seat" scenario is no longer the remedy. If the pin is about not crashing, keep that half.)
+3-7. `tests/unit/services/test_joined_room_for_you.py` ×5 (the author-cursor advance: a fixture where the author IS
+   a member now sees its own cursor advanced by its own post — author as a NON-member where the pin is about the
+   pending predicate, or assert the new truth explicitly; the pin must stay non-vacuous)
+8. `tests/unit/services/test_room_nudge.py::TestTodoBoundaryArm::test_snapshot_member_scope` (the own-post filter)
+9. `tests/unit/tools/test_instance_auto_join.py::test_cap_held_after_reclaim_skip` (the cap exemption)
+
+### The re-assert chain — simplify it to the cap-exempt reality
+
+`_reassert_ari_system_room_seat` (joined_room_context.py:1318-1495) carries a bounded remedy chain on
+`RoomJoinMemberCapError`: reclaim dead → retry → evict the stalest idle seat → retry. With the default channel
+cap-exempt (M1) that chain can NO LONGER FIRE for the default channel. Simplify honestly: keep the DEAD-SEAT
+RECLAIM (roster hygiene — it still runs before the grant), keep the never-raise contract, and REMOVE the
+unreachable cap/evict branches from the re-assert (dead code that claims a remedy that cannot happen is a lie to
+the next reader). Do NOT touch `select_stalest_idle_seat_id` / `evict_stale_idle_seat` in the substrate (M1's files)
+— they stay as substrate primitives with their tests.

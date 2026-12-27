@@ -131,3 +131,29 @@ brief; none of them is in your files).
 Reply to `sonic-developer` with the FROZEN **[sonic-module-report-v2]** shape (MODULE / FILES TOUCHED /
 WHAT CHANGED / MIGRATION DELTA / TESTS + the BASE-vs-TIP red set-diff / MUTANTS / CONCERNS / COMMIT SHA),
 under 60 lines. Do NOT merge, push or tag.
+
+
+---
+
+## M1 HAS LANDED (merged at the integration tip `013e0dafd`) — the seam you build on
+
+Your worktree starts at that tip, so this exists:
+
+- `await room_service.ari_seat_inventory()` (M1's async off-loop facade) → RAW facts, no policy:
+  ```
+  { "room": <the default channel's payload or None>,
+    "seats": [ {"instance_id","member_name","role","state","joined_at","last_read_seq","status","age_seconds"} ],
+    "ari_instances": [ {"instance_id","status","last_activity_at","age_seconds"} ] }   # EVERY instances row whose agent_id is an Ari id
+  ```
+  `age_seconds` = seconds since the instance's `last_activity_at` (None when NULL). YOU apply the liveness
+  classification (`daemon.services.room_revive.classify_member(status=..., age_seconds=...)` — keyword-only, pure)
+  and build the response (design §2.9): `seats[].liveness`, `live_ari_without_seat` (liveness != gone AND no ACTIVE
+  membership row), and the counts.
+- `from daemon.services.room_feature import is_default_channel, resolve_room_feature_enabled` — if you need the
+  predicate or the switch (the inventory route is an OPERATOR read surface: it must keep working with the feature
+  off — do NOT gate it on the switch).
+- `RoomDeliveryService.deliver_system_tagged_post(...)` is M3's (in flight in parallel with you). Call it
+  DUCK-TYPED — `getattr(delivery_service, "deliver_system_tagged_post", None)` — never import it by name from
+  `daemon.services.room_delivery`, and never assume it exists. Its signature (for your fake in tests):
+  `async (self, *, room_id, author_instance_id, author_name, text_body, tagged_instance_ids) -> dict` returning the
+  routing summary (`tag_outcomes` / `addressed_outcomes` / `warnings`).

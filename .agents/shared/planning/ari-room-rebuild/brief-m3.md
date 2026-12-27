@@ -173,3 +173,37 @@ brief; none of them is in your files).
 Reply to `sonic-developer` with the FROZEN **[sonic-module-report-v2]** shape (MODULE / FILES TOUCHED /
 WHAT CHANGED / MIGRATION DELTA / TESTS + the BASE-vs-TIP red set-diff / MUTANTS / CONCERNS / COMMIT SHA),
 under 60 lines. Do NOT merge, push or tag.
+
+
+---
+
+## M1 HAS LANDED (merged at the integration tip `013e0dafd`) — the seams you build on
+
+Your worktree starts at that tip, so these exist:
+
+- `from daemon.services.room_feature import resolve_room_feature_enabled, is_default_channel, DEFAULT_CHANNEL_NAME,
+  ARI_ROOM_NAME` — the shared leaf (M1). `is_default_channel(room)` accepts an ORM row OR a payload dict.
+- `from daemon.repositories.room.models import ARI_ROOM_JOIN_AGENT_IDS, default_channel_sql_exclusion` — the
+  identity constants + the ONE SQL-side spelling (you should not need the SQL one — the scope-keyed lookup
+  `find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI)` resolves the default channel for the verb).
+- `await room_service.grant_room_seat(*, room_id, instance_id, joiner_tree_root, agent_id=None, base_name=None)`
+  — the async off-loop facade (M1; under the per-room lock). Returns the member payload + `granted`/`rejoined`.
+  The agent id is read from the INSTANCE ROW inside — never from a claim; a non-Ari instance row is refused with
+  `RoomGrantNotEligibleError` (a `RoomJoinError` subclass, so your `except RoomJoinError` arm catches it).
+  The grant is UNCONDITIONALLY Ari-guarded (it is the default channel's primitive; topic channels use the
+  ordinary join) — do not add a conditional around it.
+
+### The 1 legacy expectation in YOUR files that M1's change moved
+
+M1's author-cursor advance moved this pin — it is YOURS to re-point (adapt, never weaken):
+- `tests/unit/services/test_room_delivery.py::test_boot_delivers_only_resolved_tagged_targets_owner_receives_nothing`
+  (the owner fixture is a MEMBER, so its own post now advances its own cursor — re-point the fixture so the
+  "owner receives nothing" predicate stays non-vacuous: the owner as a non-member author, or assert the new truth).
+
+### The `room_rejoin` refusal text mentions an eviction that no longer happens
+
+`room_rejoin`'s `member-cap` refusal (tools/room.py ~:2044-2052) says "the stalest long-idle seat is evicted for a
+live Ari re-assert". M2 removes that unreachable branch from the re-assert (the default channel is cap-exempt).
+Correct the text to the truth: a TOPIC room at the cap frees when dead seats are reclaimed or a member leaves;
+the DEFAULT channel has no member cap (every live Ari holds a seat). Keep the token (`member-cap`) and the
+envelope shape.
