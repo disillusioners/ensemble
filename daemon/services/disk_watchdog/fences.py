@@ -112,9 +112,9 @@ from __future__ import annotations
 
 import logging
 import os
-import sys
 import re
 import socket
+import sys
 import time
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -168,8 +168,7 @@ def _host_facts_path() -> Path:
     if env:
         return Path(env)
     if getattr(sys, "frozen", False):
-        import sys as _sys
-        return Path(_sys.executable).parent / "scripts" / "maintenance" / "disk_sweep_host_facts"
+        return Path(sys.executable).parent / "scripts" / "maintenance" / "disk_sweep_host_facts"
     # repo-root relative
     here = Path(__file__).resolve()
     # daemon/services/disk_watchdog/fences.py -> repo root
@@ -188,6 +187,7 @@ def _resolve_host_key() -> str:
         if node:
             return node.split(".")[0]
     except Exception:  # noqa: BLE001
+        # uname unavailable on some platforms → fall back to socket.gethostname(); an unresolved key still fails closed downstream
         pass
     try:
         node = socket.gethostname()
@@ -209,7 +209,7 @@ _FACTS_CTRL_RE = re.compile("[\x00-\x08\x0b-\x1f\x7f\u0085\u2028\u2029]")
 #: in a host key or a protected path would NARROW the protected set (the
 #: shell parser disables pathname expansion, so the two parsers would
 #: otherwise disagree about the very same file).
-_FACTS_GLOB_CHARS = ("*", "?", "[")
+_FACTS_GLOB_CHARS: tuple[str, ...] = ("*", "?", "[")
 
 #: The ASCII tokeniser: a host-facts record is split on SPACE/TAB ONLY.
 #: ``str.split()`` (the default) ALSO splits on the UNICODE whitespace
@@ -222,7 +222,7 @@ _FACTS_GLOB_CHARS = ("*", "?", "[")
 _FACTS_TOKEN_RE = re.compile(r"[ \t]+")
 
 
-def _facts_lines(text: str):
+def _facts_lines(text: str) -> list[str]:
     """Split a host-facts file into records.
 
     The file is split on ``"\\n"`` ONLY - ``str.splitlines()`` also splits
@@ -240,7 +240,7 @@ def _facts_lines(text: str):
     return out
 
 
-def _parse_host_facts(host_key: str):
+def _parse_host_facts(host_key: str) -> tuple[tuple[str, ...], str]:
     """Return (protected_tuple, status) where status in {ok, unresolved, empty, malformed}.
 
     The RECORD RULES are identical to the shell fence's
@@ -358,9 +358,7 @@ def _parse_host_facts(host_key: str):
             canonical = primary
             break
     if canonical is None:
-        if not any(host_key in hr for hr in host_records):
-            return (), "unresolved"
-        canonical = host_key
+        return (), "unresolved"
     # collect protected paths
     protected = []
     for hosts, pth in protected_records:
@@ -384,7 +382,7 @@ def _parse_host_facts(host_key: str):
 def resolve_host_facts(host_key: str | None = None) -> tuple[bool, str]:
     """Re-resolve host facts at call time (fresh). Returns (unresolved_bool, status)."""
     hk = host_key if host_key is not None else _resolve_host_key()
-    _protected, status = _parse_host_facts(hk)
+    _, status = _parse_host_facts(hk)
     return (status != "ok"), status
 
 
@@ -393,6 +391,7 @@ _HOST_PROTECTED, HOST_FACTS_STATUS = _parse_host_facts(_HOST_KEY)
 HOST_FACTS_UNRESOLVED = HOST_FACTS_STATUS != "ok"
 
 # Import-time snapshot (stale until restart); destructive gate re-resolves via resolve_host_facts() (M4).
+#: The never-reclaimable set + fence text — CARRIED VERBATIM in every commission (the class-admissibility contract the agent must honor).
 if HOST_FACTS_UNRESOLVED:
     NEVER_RECLAIMABLE: tuple[str, ...] = ()
 else:

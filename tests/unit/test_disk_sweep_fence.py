@@ -15,14 +15,21 @@ HARD RULE (mission carve-out, honored verbatim):
     are registered with git worktree add inside the fixture.
 """
 
+# FILE LAYOUT
+#   fixtures & bindir helpers
+#   fence-contract nodes
+#   live-commission nodes
+#   host-facts & R6 nodes
+# Natural split if this file passes 3000 lines: host-facts nodes →
+# the sibling tests/unit/test_disk_sweep_host_facts_parity.py.
+
 from __future__ import annotations
 
-import os
 import hashlib
+import os
 import re
 import shutil
 import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -35,7 +42,16 @@ _nea_only = pytest.mark.skipif(not _NEA_HOST, reason="nea-host protected paths a
 FENCE = REPO_ROOT / "scripts" / "maintenance" / "disk_sweep_fence.sh"
 LANE_DISK_SWEEP_PATH = REPO_ROOT / "agents" / "maintenancer" / "skills-template" / "lane-disk-sweep.md"
 
-SCRUBBED_VARS = ("DISK_SWEEP_FENCE_ROOTS", "HOME", "DISK_SWEEP_FENCE_HOST", "DISK_SWEEP_FENCE_HOST_FACTS", "DISK_SWEEP_FENCE_LIVE_COMMISSIONS", "DISK_SWEEP_FENCE_LIVE_COMMISSIONS_FILE", "DISK_SWEEP_FENCE_LSOFF_TIMEOUT", "DISK_SWEEP_FENCE_DISCOVERY_TIMEOUT")
+SCRUBBED_VARS = (
+    "DISK_SWEEP_FENCE_ROOTS",
+    "HOME",
+    "DISK_SWEEP_FENCE_HOST",
+    "DISK_SWEEP_FENCE_HOST_FACTS",
+    "DISK_SWEEP_FENCE_LIVE_COMMISSIONS",
+    "DISK_SWEEP_FENCE_LIVE_COMMISSIONS_FILE",
+    "DISK_SWEEP_FENCE_LSOFF_TIMEOUT",
+    "DISK_SWEEP_FENCE_DISCOVERY_TIMEOUT",
+)
 
 
 def _base_env(home: Path, extra: dict | None = None) -> dict:
@@ -775,8 +791,8 @@ def test_r_terminated_host_key_resolves(fx, monkeypatch):
     from daemon.services.disk_watchdog import fences as fmod
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", "near")
-    importlib.reload(fmod)
     try:
+        importlib.reload(fmod)
         protected, status = fmod._parse_host_facts("near")
     finally:
         # the module resolves its host facts at IMPORT time: restore it on
@@ -861,10 +877,6 @@ def test_malformed_porcelain_refused(fx):
                 (bindir / c).symlink_to(src)
             except FileExistsError:
                 pass
-    try:
-        (bindir / "git").unlink()
-    except FileNotFoundError:
-        pass
     try:
         (bindir / "git").unlink()
     except FileNotFoundError:
@@ -2267,7 +2279,7 @@ def test_receipt_carries_the_host_facts_sha(fx):
 FACTS = REPO_ROOT / "scripts" / "maintenance" / "disk_sweep_host_facts"
 
 
-def _facts_override():
+def _shipped_facts():
     return str(FACTS)
 
 
@@ -2283,7 +2295,7 @@ def test_r6_host_nea_record_protected(fx, protected_path):
     cands = root / "cands.txt"
     cands.write_text(protected_path + "\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
-                   "--host", "nea", "--host-facts", _facts_override()], home)
+                   "--host", "nea", "--host-facts", _shipped_facts()], home)
     assert r.returncode == 4, r.stderr
     assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_PROTECTED"
 
@@ -2294,7 +2306,7 @@ def test_r6_host_mac_record_protected(fx):
     cands = root / "cands.txt"
     cands.write_text("/Users/nguyenminhkha/agents-ensemble\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
-                   "--host", "Nguyens-MacBook-Air", "--host-facts", _facts_override()], home)
+                   "--host", "Nguyens-MacBook-Air", "--host-facts", _shipped_facts()], home)
     assert r.returncode == 4, r.stderr
     assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_PROTECTED"
 
@@ -2305,7 +2317,7 @@ def test_r6_host_mac_alias_protected(fx):
     cands = root / "cands.txt"
     cands.write_text("/Users/nguyenminhkha/go/pkg/mod\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
-                   "--host", "mac", "--host-facts", _facts_override()], home)
+                   "--host", "mac", "--host-facts", _shipped_facts()], home)
     assert r.returncode == 4, r.stderr
     assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_PROTECTED"
 
@@ -2313,7 +2325,7 @@ def test_r6_host_mac_alias_protected(fx):
 def test_r6_host_nea_roots(fx):
     # nea record roots include /home/nea and /home/nea/Code; verify via --repos with default roots
     tmp, home, root = fx
-    r = run_fence(["--repos", "--host", "nea", "--host-facts", _facts_override()], home)
+    r = run_fence(["--repos", "--host", "nea", "--host-facts", _shipped_facts()], home)
     # repos may be 0 on this Mac (paths absent) but roots flag shows them
     assert r.returncode in (0, 3), r.stderr
 
@@ -2326,7 +2338,7 @@ def test_r6_fail_closed_unresolved_host(fx):
     cands = root / "cands.txt"
     cands.write_text(str(scratch) + "\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
-                   "--host", "no-such-host-xyz", "--host-facts", _facts_override()], home)
+                   "--host", "no-such-host-xyz", "--host-facts", _shipped_facts()], home)
     assert r.returncode == 3, r.stderr
     assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_HOST_UNRESOLVED"
 
@@ -2408,7 +2420,7 @@ def test_r6_host_resolution_chain_host_beats_env(fx):
     cands = root / "cands.txt"
     cands.write_text("/home/nea/reclaim-archive\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
-                   "--host", "nea", "--host-facts", _facts_override()],
+                   "--host", "nea", "--host-facts", _shipped_facts()],
                   home, extra_env={"DISK_SWEEP_FENCE_HOST": "mac"})
     assert r.returncode == 4, r.stderr
     assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_PROTECTED"
@@ -2422,7 +2434,7 @@ def test_r6_host_resolution_chain_env_beats_hostname(fx):
     cands = root / "cands.txt"
     cands.write_text(str(scratch) + "\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
-                   "--host-facts", _facts_override()],
+                   "--host-facts", _shipped_facts()],
                   home, extra_env={"DISK_SWEEP_FENCE_HOST": "unknownhost"})
     assert r.returncode == 3, r.stderr
     assert rows(r.stdout)[0].split("\t")[0] == "REFUSED_HOST_UNRESOLVED"
@@ -2446,7 +2458,7 @@ def test_r6_host_resolution_chain_hostname_failure_unresolved(fx):
             except FileExistsError:
                 pass
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
-                   "--host-facts", _facts_override()], home,
+                   "--host-facts", _shipped_facts()], home,
                   extra_env={"PATH": str(bindir), "DISK_SWEEP_FENCE_HOST": ""})
     assert r.returncode == 3, r.stderr
 
@@ -2553,9 +2565,9 @@ def test_r6_fence4_b_trailing_slash(fx):
     sib.mkdir()
     cands = root / "cands.txt"
     cands.write_text(str(cand) + "//\n")
-    proc = __import__("subprocess").Popen(["sleep", "30"], cwd=str(sib))
+    proc = subprocess.Popen(["sleep", "30"], cwd=str(sib))
     try:
-        __import__("time").sleep(0.3)
+        time.sleep(0.3)
         r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
         assert r.returncode == 4, r.stderr
         parts = rows(r.stdout)[0].split("\t")
@@ -2586,8 +2598,6 @@ def test_r6_fence4_c_only(fx, tmp_path):
     now = datetime.now(timezone.utc)
     start = (now - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M")
     end = (now + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M")
-    facts.write_text("host testhost\n")
-    # Actually host key must resolve; use a facts file with a host matching --host
     facts.write_text("host testhost\nprotected testhost /tmp/protected-dummy\n")
     comm_file = tmp_path / "commissions.txt"
     comm_file.write_text(f"scratch\t{start}\t{end}\n")
@@ -2632,8 +2642,7 @@ def test_r6_regression_fixture(fx):
         assert verdicts[str(control)] == "FENCE_OK"
         lc_line = [l for l in r.stdout.split("\n") if l.startswith("# refused_by_reason:")]
         assert lc_line, r.stdout
-        import re as _re
-        assert _re.search(r"(^| )live_commission=2( |$)", lc_line[0]), lc_line[0]
+        assert re.search(r"(^| )live_commission=2( |$)", lc_line[0]), lc_line[0]
     finally:
         proc.terminate()
         proc.wait()
@@ -2698,7 +2707,7 @@ def test_r6_fence4_c_find_failure_is_hit(fx, tmp_path):
     bindir.mkdir()
     for c in ("sh", "dash", "env", "sort", "sed", "awk", "printf", "cut",
               "dirname", "timeout", "date", "grep", "git", "realpath", "readlink", "tr"):
-        src = __import__("shutil").which(c)
+        src = shutil.which(c)
         if src:
             try:
                 (bindir / c).symlink_to(src)
@@ -2711,7 +2720,7 @@ def test_r6_fence4_c_find_failure_is_hit(fx, tmp_path):
     except FileNotFoundError:
         pass
     (bindir / "find").write_text("#!/bin/sh\nif echo \"$*\" | grep -q scratch; then /usr/bin/touch " + str(sentinel) + "; exit 137; fi\nexec /usr/bin/find \"$@\"\n")
-    __import__("os").chmod(bindir / "find", 0o755)
+    os.chmod(bindir / "find", 0o755)
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),
                    "--host", "testhost", "--host-facts", str(facts),
                    "--live-commissions-file", str(comm)],
@@ -2729,12 +2738,10 @@ def test_r6_fence4_c_miss(fx, tmp_path):
     cand = root / "scratch"
     cand.mkdir()
     # entry older than window start
-    old_ts = 1  # epoch-ish old; set via touch not possible easily; use os.utime
     f = cand / "inner.txt"
     f.write_text("x")
-    import os as _os
-    _os.utime(f, (1000, 1000))
-    _os.utime(cand, (1000, 1000))
+    os.utime(f, (1000, 1000))
+    os.utime(cand, (1000, 1000))
     cands = root / "cands.txt"
     cands.write_text(str(cand) + "\n")
     facts = tmp_path / "facts"
@@ -2766,9 +2773,8 @@ def test_r6_fence4_c_now(fx, tmp_path):
     cand.mkdir()
     f = cand / "inner.txt"
     f.write_text("x")
-    import os as _os
-    _os.utime(f, (1000, 1000))
-    _os.utime(cand, (1000, 1000))
+    os.utime(f, (1000, 1000))
+    os.utime(cand, (1000, 1000))
     cands = root / "cands.txt"
     cands.write_text(str(cand) + "\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root),

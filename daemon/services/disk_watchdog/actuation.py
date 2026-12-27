@@ -223,7 +223,7 @@ class Actuator:
                     env_on = True
                 else:
                     env_on = raw not in {"0", "false", "no", "off"}
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 — fail-closed: treat an unparseable env value as ON
             env_on = True
         self._skill_head_guard_required = bool(skill_head_guard_required) and env_on
         # C1 (fix-round 2): the IN-PROCESS reservation lock. The rule-6
@@ -674,6 +674,8 @@ class Actuator:
           mint set);
         * the verdict is STALE (token past TTL);
         * the fences refuse (rule 6 window / rule 3 census);
+        * the host facts are UNRESOLVED (protected set unknown — fail-closed);
+        * the host-facts guard is unavailable (import failed — fail-closed);
         * the config is degraded (NEUTRAL — fail-closed);
         * the job service is unavailable.
 
@@ -691,6 +693,7 @@ class Actuator:
 
         # Host-facts unresolved => fail closed: skip dispatch.
         try:
+            # the import is LOCAL and ABSOLUTE on purpose — it re-resolves through sys.modules, so an absent/broken fences module fails closed (a module-level alias would not).
             import daemon.services.disk_watchdog.fences as _fences_mod
             _unresolved, _ = _fences_mod.resolve_host_facts()
             if _unresolved:

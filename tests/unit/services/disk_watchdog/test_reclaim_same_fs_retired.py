@@ -27,14 +27,21 @@ from __future__ import annotations
 
 import importlib
 import re
-import sys
 from pathlib import Path
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _repo_root_on_path():
+    mp = pytest.MonkeyPatch()
+    mp.syspath_prepend(str(REPO_ROOT))
+    try:
+        yield
+    finally:
+        mp.undo()
 
 FENCE_MODULE = REPO_ROOT / "daemon" / "services" / "disk_watchdog" / "fences.py"
 ARI_SKILL = REPO_ROOT / "agents" / "ari" / "skills-template" / "resource-threshold-response.md"
@@ -106,8 +113,8 @@ def synthetic_host(tmp_path, monkeypatch):
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
     import daemon.services.disk_watchdog.fences as fences_mod
 
-    importlib.reload(fences_mod)
     try:
+        importlib.reload(fences_mod)
         yield fences_mod
     finally:
         monkeypatch.undo()

@@ -193,6 +193,13 @@
 # This artifact is the structural defence against /tmp/wt-base-c2.
 # ============================================================================
 
+# SIZE RATIONALE: single-file POSIX-sh constraint — must run standalone
+# under sh/dash from the frozen bundle (no sourcing/splitting), so all
+# logic lives in this one file. Major sections: arg parsing, host-facts
+# block, repo derivation, per-candidate classification, live-commission
+# windows, receipt. If the file keeps growing, the live-commission block
+# is the first extraction candidate.
+
 set -u
 
 # ---------- helpers ----------
@@ -1360,7 +1367,6 @@ if [ -n "$LIVE_COMMISSIONS_FILE" ]; then
         case "$_trim" in \#*) continue ;; esac
         # Canonical input is TAB-separated: family<TAB>start<TAB>end(optional).
         # Parse with IFS tab (never awk whitespace split).
-        _TAB=$(printf '\t')
         IFS="$_TAB" read -r _f _s _e <<EOF
 $_trim
 EOF

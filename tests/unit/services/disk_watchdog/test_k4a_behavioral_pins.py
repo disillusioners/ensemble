@@ -14,7 +14,6 @@ from dataclasses import replace
 import pytest
 
 from daemon.services.disk_watchdog.actuation import Actuator
-from daemon.services.disk_watchdog.config import WatchdogConfig
 from daemon.services.disk_watchdog.evaluator import (
     KIND_DISK_CLEANUP,
     KIND_WORKTREE_RECLAIM,
@@ -66,7 +65,6 @@ def _actuator(engine, job_service, *, evaluator=None, fences=None):
 def test_dispatch_refuses_absent_verdict(engine, synthetic_host_facts):
     # HOST-INDEPENDENT (H1): the host facts are SYNTHETIC - the AMBIENT
     # host never decides whether this dispatch is refused.
-    _fences_mod, _protected = synthetic_host_facts
 
     jobs = FakeJobQueueService()
     act = _actuator(engine, jobs)
@@ -79,7 +77,6 @@ def test_dispatch_refuses_absent_verdict(engine, synthetic_host_facts):
 def test_dispatch_refuses_forged_verdict(engine, synthetic_host_facts):
     # HOST-INDEPENDENT (H1): the host facts are SYNTHETIC - the AMBIENT
     # host never decides whether this dispatch is refused.
-    _fences_mod, _protected = synthetic_host_facts
 
     jobs = FakeJobQueueService()
     ev = Evaluator(_cfg())
@@ -96,7 +93,6 @@ def test_dispatch_refuses_not_sustained(engine, synthetic_host_facts):
     # HOST-INDEPENDENT (H1): without the synthetic host facts this pin
     # could pass for the WRONG reason (the host-facts refusal), not
     # because the verdict was not sustained.
-    _fences_mod, _protected = synthetic_host_facts
     jobs = FakeJobQueueService()
     ev = Evaluator(_cfg())
     spike = ev.evaluate([make_sample(used_ratio=0.99, offset_s=0.0)])
@@ -110,7 +106,6 @@ def test_dispatch_refuses_stale_verdict(engine, synthetic_host_facts):
     # HOST-INDEPENDENT (H1): without the synthetic host facts this pin
     # could pass for the WRONG reason (the host-facts refusal), not
     # because the verdict was stale.
-    _fences_mod, _protected = synthetic_host_facts
     jobs = FakeJobQueueService()
     ev = Evaluator(_cfg())
     verdict = _sustained_verdict(ev)
@@ -124,7 +119,6 @@ def test_dispatch_refuses_stale_verdict(engine, synthetic_host_facts):
 def test_dispatch_refuses_when_fences_refuse(engine, synthetic_host_facts):
     # HOST-INDEPENDENT (H1): the host facts are SYNTHETIC - the AMBIENT
     # host never decides whether this dispatch is refused.
-    _fences_mod, _protected = synthetic_host_facts
 
     jobs = FakeJobQueueService()
     ev = Evaluator(_cfg())
@@ -141,7 +135,6 @@ def test_dispatch_refuses_when_fences_refuse(engine, synthetic_host_facts):
 def test_valid_verdict_dispatches_and_anchors(engine, synthetic_host_facts):
     # HOST-INDEPENDENT (H1): the host facts are SYNTHETIC - the AMBIENT
     # host never decides whether this dispatch is admitted.
-    _fences_mod, _protected = synthetic_host_facts
 
     jobs = FakeJobQueueService()
     ev = Evaluator(_cfg())
@@ -178,8 +171,8 @@ def synthetic_host_facts(tmp_path, monkeypatch):
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
     import daemon.services.disk_watchdog.fences as fences_mod
 
-    importlib.reload(fences_mod)
     try:
+        importlib.reload(fences_mod)
         yield fences_mod, protected
     finally:
         monkeypatch.undo()
@@ -214,7 +207,6 @@ def test_worktree_reclaim_targets_giter(engine, synthetic_host_facts):
     the evaluator minted FOR that kind (it is the only authoriser)."""
     # HOST-INDEPENDENT (H1): the host facts are SYNTHETIC - the AMBIENT
     # host never decides whether this dispatch is admitted.
-    _fences_mod, _protected = synthetic_host_facts
 
     jobs = FakeJobQueueService()
     ev = Evaluator(_cfg())
@@ -252,7 +244,6 @@ def test_dispatch_failure_leaves_no_live_anchor(engine, synthetic_host_facts):
     # passes for the WRONG reason - the dispatch is refused by the
     # host-facts gate and never reaches the queue, so the void contract
     # is never exercised at all.
-    _fences_mod, _protected = synthetic_host_facts
     from daemon.services.disk_watchdog.fences import Fences
 
     class _BoomQueue:

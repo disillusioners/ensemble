@@ -1,7 +1,13 @@
+"""Pins for disk-watchdog fences + host facts.
+
+Covers the module-scoped ``_fences_module`` fixture (syspath prepend + undo),
+the ``_fences_under_env`` reload/restore contract, and the fail-closed
+dispatch guard incl. the sys.modules poison test.
+"""
+
 import contextlib
 import importlib
 import socket
-import sys
 from pathlib import Path
 
 import pytest
@@ -48,15 +54,15 @@ def _fences_under_env(monkeypatch):
     FAILS. Same pattern as
     ``tests/unit/services/disk_watchdog/test_reclaim_same_fs_retired.py``.
     """
-    importlib.reload(F)
     try:
+        importlib.reload(F)
         yield F
     finally:
         monkeypatch.undo()
         importlib.reload(F)
 
 
-def test_resolved_host_never_reclaimable_from_facts(monkeypatch, tmp_path):
+def test_resolved_host_never_reclaimable_from_facts(monkeypatch):
     # point at the real facts file
     facts = REPO_ROOT / "scripts" / "maintenance" / "disk_sweep_host_facts"
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
@@ -97,15 +103,14 @@ def test_malformed_facts_fence_text_unresolved(monkeypatch, tmp_path):
         assert "UNRESOLVED" in F.FENCE_TEXT
 
 
-def test_actuation_skips_dispatch_when_unresolved(monkeypatch):
+def test_actuation_skips_dispatch_when_unresolved(monkeypatch, tmp_path):
     import asyncio
-    import tempfile, pathlib
     from daemon.services.disk_watchdog.actuation import Actuator
-    from daemon.services.disk_watchdog.config import WatchdogConfig
     from daemon.services.disk_watchdog.evaluator import Evaluator
     from daemon.services.disk_watchdog.fences import Fences
     from sqlmodel import SQLModel, create_engine
     from sqlalchemy.pool import StaticPool
+
     from daemon.models.disk_watchdog import (  # noqa: F401
         DiskWatchdogAlert, DiskWatchdogLaneAnchor, DiskWatchdogSample, DiskWatchdogWatcher,
     )
@@ -114,7 +119,8 @@ def test_actuation_skips_dispatch_when_unresolved(monkeypatch):
     from daemon.repositories.source.models import SourceConfig  # noqa: F401
     from tests.unit.services.disk_watchdog.conftest import make_sample, watchdog_config
 
-    d = pathlib.Path(tempfile.mkdtemp())
+    d = tmp_path / "scratch"
+    d.mkdir()
     facts = d / "empty.facts"
     facts.write_text("host emptyhost\n")
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
@@ -141,15 +147,15 @@ def test_actuation_skips_dispatch_when_unresolved(monkeypatch):
         assert "host facts unresolved" in (res.refused_reason or "")
 
 
-
 def test_actuation_guard_fail_closed_on_import_error(monkeypatch):
-    import asyncio, sys
+    import asyncio
+    import sys
     from daemon.services.disk_watchdog.actuation import Actuator
-    from daemon.services.disk_watchdog.config import WatchdogConfig
     from daemon.services.disk_watchdog.evaluator import Evaluator
     from daemon.services.disk_watchdog.fences import Fences
     from sqlmodel import SQLModel, create_engine
     from sqlalchemy.pool import StaticPool
+
     from daemon.models.disk_watchdog import (  # noqa: F401
         DiskWatchdogAlert, DiskWatchdogLaneAnchor, DiskWatchdogSample, DiskWatchdogWatcher,
     )

@@ -11,7 +11,7 @@ RECORD RULES (the two parsers implement them identically):
     literal ``r`` KEEPS it (the old ``${_hf_line%\\r}`` idiom stripped a
     literal ``r`` and silently truncated every such record);
   * a bare-CR line (a CR and nothing else) is BLANK;
-  * a control character (any C0 control except TAB, DEL, NEL, U+2028,
+  * a control character (any C0 control except TAB, plus DEL, NEL, U+2028,
     U+2029) or a glob metacharacter (``*``, ``?``, ``[``) makes the file
     MALFORMED - never a silently narrowed protected set;
   * host keys are SPACE separated - ONE KEY PER TOKEN. A comma is NOT a
@@ -90,10 +90,10 @@ def _reloaded_fences(monkeypatch, facts: Path, host: str):
     import importlib
     from daemon.services.disk_watchdog import fences as fmod
 
-    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
-    monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", host)
-    importlib.reload(fmod)
     try:
+        monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
+        monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", host)
+        importlib.reload(fmod)
         yield fmod
     finally:
         monkeypatch.undo()
@@ -109,7 +109,7 @@ def _run_py(facts: Path, host: str, monkeypatch):
     """
     with _reloaded_fences(monkeypatch, facts, host) as fmod:
         protected, status = fmod._parse_host_facts(host)
-    # roots not exposed by _parse_host_facts; resolve via file read not needed
+    # roots are not exposed by _parse_host_facts, so the py tuple carries () in that slot
     return status, tuple(protected), ()
 
 
@@ -194,18 +194,18 @@ def test_dual_parse_parity(tmp_path, monkeypatch, interp, name, body):
 def test_host_facts_empty_file_refuses_all(tmp_path, monkeypatch):
     facts = tmp_path / "empty.facts"
     facts.write_bytes(b"")
-    sh_status, sh_prot, sh_roots, sh_r = _run_sh(facts, "nea")
+    sh_status, _, _, sh_r = _run_sh(facts, "nea")
     assert sh_status != "ok"
     # daemon side
     with _reloaded_fences(monkeypatch, facts, "nea") as fmod:
-        protected, status = fmod._parse_host_facts("nea")
+        _, status = fmod._parse_host_facts("nea")
     assert status != "ok"
 
 
 def test_daemon_missing_facts_unresolved(tmp_path, monkeypatch):
     facts = tmp_path / "nope.facts"  # does not exist
     with _reloaded_fences(monkeypatch, facts, "nea") as fmod:
-        protected, status = fmod._parse_host_facts("nea")
+        _, status = fmod._parse_host_facts("nea")
     assert status == "malformed"  # missing file => malformed in py
 
 
@@ -220,7 +220,6 @@ def test_daemon_resolves_nea_record(monkeypatch):
 def test_negative_control_sibling_not_held_is_fence_ok(tmp_path, interp):
     # (b) negative control: sibling present but NOT held open -> not kept by (b),
     # and not by (a)/(c) -> FENCE_OK
-    import subprocess, shutil, os
     root = tmp_path / "root"
     root.mkdir()
     repo = root / "repo"
