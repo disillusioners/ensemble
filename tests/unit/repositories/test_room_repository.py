@@ -602,9 +602,11 @@ def test_rederivation_predicate_and_owner_inclusion(repo, room_id, tree):
     cursor advances on a self-post): the rows are authored by a
     NON-MEMBER ("x"), so neither member's cursor moves and the cursor
     predicate under test stays non-vacuous. The first two assertions
-    are UNCHANGED; the last one is the truth the rebuild ADDS (a
-    member's own rows are read — its cursor advanced — so they are not
-    pending for it).
+    are UNCHANGED. The LAST leg is RE-POINTED (F1 — the caught-up
+    guard) and now pins BOTH halves of the author-cursor advance: a
+    GAPPED author does not advance its cursor (its own row AND the
+    other seat's rows stay pending for it), a CAUGHT-UP author DOES
+    advance (its own row is not pending for it).
     """
     s1 = _append(
         repo, room_id, tree, "tagged for all", author="x", tagged=["lead"]
@@ -637,23 +639,53 @@ def test_rederivation_predicate_and_owner_inclusion(repo, room_id, tree):
     ]
     assert sorted(p["seq"] for p in child_pending) == [s1, s3]
 
-    # THE REBUILD'S TRUTH (defect A): a MEMBER's own rows are READ —
-    # its cursor advanced on the self-post — so they are not pending
-    # for it. Pinned here so the author-cursor advance can never
-    # silently stop being the substrate's contract.
-    _append(
+    # ── THE AUTHOR-CURSOR ADVANCE (F1) — BOTH HALVES, CONDITIONALLY ────
+    #
+    # (1) THE GAPPED AUTHOR (child-1: cursor 0, with the non-member
+    #     "x"'s TAGGED rows still unread below the posted seq): the
+    #     caught-up guard REFUSES the advance ⇒ the cursor does NOT
+    #     move ⇒ the OTHER seat's rows (s1, s3) AND the author's OWN
+    #     row (s4) STAY pending for it. (The pre-F1 truth — "a
+    #     member's own rows are read because the cursor advanced on the
+    #     self-post" — was the DEFECT: the unguarded advance marked
+    #     OTHER seats' rows as read for the poster.)
+    s4 = _append(
         repo,
         room_id,
         tree,
         "tagged by the child itself",
         author="child1",
         tagged=["lead"],
-    )
+    )["seq"]
     pending = repo.derive_undelivered_tagged()
     child_pending = [
         p for p in pending if p["instance_id"] == tree["child1"]
     ]
-    assert child_pending == []
+    assert sorted(p["seq"] for p in child_pending) == sorted([s1, s3, s4])
+    # The cursor did NOT move (the author was not caught up).
+    assert repo.get_member(room_id, tree["child1"])["last_read_seq"] == 0
+
+    # (2) THE CAUGHT-UP AUTHOR (the owner, after the read ACK up to the
+    #     child's row): the advance FIRES ⇒ the cursor MOVES to the
+    #     posted seq ⇒ the author's OWN row is NOT pending for it (the
+    #     pre-F1 truth still holds HERE — "you have read what you
+    #     wrote"). Pinned so the advance can never silently stop being
+    #     the substrate's contract.
+    repo.advance_read_cursor(room_id, tree["owner"], s4)
+    s5 = _append(
+        repo,
+        room_id,
+        tree,
+        "tagged by the owner itself",
+        author="owner",
+        tagged=["worker-a"],
+    )["seq"]
+    assert repo.get_member(room_id, tree["owner"])["last_read_seq"] == s5
+    pending = repo.derive_undelivered_tagged()
+    owner_pending = [
+        p for p in pending if p["instance_id"] == tree["owner"]
+    ]
+    assert owner_pending == []
 
 
 def test_rederivation_delivered_cursor_gates(repo, room_id, tree):
