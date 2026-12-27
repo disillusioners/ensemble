@@ -30,11 +30,6 @@
 #   - VACUOUS-VERDICT GUARD: zero passed tests or no summary line = FAIL.
 #   - Output: header, pytest body, `RESULT: PASS|FAIL|TIMEOUT`.
 #   - Exit: 0 PASS / 1 FAIL / 124 TIMEOUT.
-#
-# FENCE (M2 non-hermetic suite): `test_ari_room_default_channel_silence.py`
-# writes its SQLite engines to FIXED paths under /tmp. The pack pre-cleans
-# those known fixtures so the run is deterministic; this does not touch any
-# module source (the defect is owned by M2 and is reported separately).
 # =============================================================================
 set -u
 
@@ -92,9 +87,6 @@ if [ "${ENSEMBLE_SELF_ENV:-}" != "dev" ]; then
   echo "RESULT: FAIL (env fence)"
   exit 1
 fi
-
-# M2 non-hermetic suite fence: pre-clean the fixed /tmp fixtures it creates.
-rm -f /tmp/silence_*.db /tmp/silence_*.db-wal /tmp/silence_*.db-shm
 
 # ── phase 0: the IMPORT GUARD (pin-spec §H) ──────────────────────────────
 FAKE_HOME="$(mktemp -d)"
