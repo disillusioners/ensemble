@@ -68,6 +68,10 @@
 #                                    walk (reason `repo_working_tree`, below).
 #   (4) FENCE_OK                   - otherwise.
 #
+# EXIT-CLASS MAPPING (new verdicts):
+#   REFUSED_HOST_UNRESOLVED -> exit 3 (global enumeration error)
+#   REFUSED_LIVE_COMMISSION -> exit 4 (refusal)
+#
 # M1 - THE CONTAINER OF A WORKING TREE IS REFUSED
 #   A fence whose contract is "refuse anything that is, or is inside, a
 #   working tree" must ALSO refuse the CONTAINER of a working tree: a sweep
@@ -189,6 +193,13 @@
 # This artifact is the structural defence against /tmp/wt-base-c2.
 # ============================================================================
 
+# SIZE RATIONALE: single-file POSIX-sh constraint — must run standalone
+# under sh/dash from the frozen bundle (no sourcing/splitting), so all
+# logic lives in this one file. Major sections: arg parsing, host-facts
+# block, repo derivation, per-candidate classification, live-commission
+# windows, receipt. If the file keeps growing, the live-commission block
+# is the first extraction candidate.
+
 set -u
 
 # ---------- helpers ----------
@@ -196,6 +207,16 @@ set -u
 # B4: a CR from a CRLF-encoded argument or candidate file must never ride
 # into a path. $_CR is produced by the printf BUILTIN (no fork).
 _CR=$(printf '\r')
+# A TAB is the only ALLOWED control character in a host-facts record (it is
+# a separator). The facts block scopes IFS to SP/TAB ONLY, so the shell
+# tokeniser and the daemon-side parser split a record the SAME way.
+_TAB=$(printf '\t')
+# The Unicode line separators and NEL are NEVER [[:cntrl:]] in the C
+# locale, so they need their own bytes to be rejected by the host-facts
+# parser (the daemon-side parser rejects the same characters).
+_U2028=$(printf '\342\200\250')
+_U2029=$(printf '\342\200\251')
+_NEL=$(printf '\302\205')
 # hoisted binary lookups (one fork each at startup; per-path calls then stay
 # off the fork path)
 RP_BIN=""
@@ -222,7 +243,7 @@ Column contract (classify): a HEADER row is emitted first, then one row per
 candidate, tab-separated:
   F4_registration	reason	path
 Allowed values:
-  F4_registration: FENCE_OK | REFUSED_PROTECTED | REFUSED_LINKED_WORKTREE | REFUSED_REGISTERED_WORKTREE | REFUSED_ENUMERATION_ERROR
+  F4_registration: FENCE_OK | REFUSED_PROTECTED | REFUSED_HOST_UNRESOLVED | REFUSED_LINKED_WORKTREE | REFUSED_REGISTERED_WORKTREE | REFUSED_LIVE_COMMISSION | REFUSED_ENUMERATION_ERROR
   reason:          see "Reason values" below - the COMPLETE emitted set (not a
                    partial list: `protected_path` and every enumeration_error
                    sub-reason are documented there)
@@ -237,6 +258,7 @@ Receipt (classify, STDOUT, after the rows - one "# key=value" line each):
   # fence_ok=<n>              rows cleared
   # repos=<n>                 repos in the derived set
   # timestamp=<ISO8601Z>      when this receipt was produced
+  # host_facts_sha256=<sha>  sha256 of the evaluated host-facts file (or "unavailable")
   # candidates-file=<path>    the candidate file this receipt is about
   # candidate-set-digest=<s>  sha256 over the candidate SET (as-written lines,
                               CR stripped, empty lines dropped, sorted and
@@ -264,6 +286,12 @@ REFUSAL SHAPES (why a candidate was refused):
                                   the container is refused (component-wise)
   repo_working_tree             - P is at or under a working tree whose repo
                                   the discovery missed
+  host_facts_unresolved        - host facts unresolved/malformed/empty (fail-closed)
+  live_commission              - live-commission hard-keep (the reason arm
+                                 carried no specific value)
+  live_commission_family       - (a) live-commission family match
+  live_commission_open_handle  - (b) name-mate sibling held open
+  live_commission_recent_write - (c) entry modified in commission window
   enumeration_error:<clause>    - the candidate could not be evaluated
 
 DUAL-FORM EVALUATION (membership and protection):
@@ -290,9 +318,33 @@ Options:
   --census <file>       KV-census file whose lines carry a path field (repeatable).
   --protected <path>    ADDITIVE protected path (repeatable). There is NO
                         switch that turns the protected set off: the set is
-                        always DEFAULT-PROTECTED (below) plus every --protected
+                        always the HOST-PROTECTED set (host-keyed, see HOST-PROTECTED) plus every --protected
                         path, and a candidate at or under any of them is
                         REFUSED_PROTECTED.
+  Fence 4 (b): a name-mate sibling held open by a process (lsof) keeps
+  the candidate; if lsof is unavailable or times out, fail-closed (held).
+  Fence 4 (c): per-ENTRY mtime scan against the commission window; top-level
+  mtime alone is insufficient.
+  --host <key>          Host key for the host-facts source (overrides
+                        DISK_SWEEP_FENCE_HOST and hostname -s).
+  --host-facts <file>   Host-facts source file (overrides the default
+                        location). Empty/malformed still fail closed.
+                        A path that is NOT a regular readable file (a
+                        DIRECTORY, a missing file) is MALFORMED: the fence
+                        fails closed (exit 3) and refuses EVERY candidate.
+  --print-host-facts <key>
+                        Dump the host-facts resolution for <key> (status, the
+                        protected paths, the roots, the canonical host) and
+                        exit 0 when the facts resolved, 3 when they did not.
+                        It is a MODE: it cannot be combined with
+                        --classify / --actions-lines / --repos.
+  --live-commission <f>  Declare an additional live-commission family (repeatable).
+  --live-commissions-file <file>
+                        File of live-commission records: family<TAB>start<TAB>end.
+  Canonical date format for the commissions file: "YYYY-MM-DD HH:MM"
+  (or "YYYY-MM-DDTHH:MM[:SS][Z]"; normalized internally). end may be "now".
+  DISK_SWEEP_FENCE_LSOFF_TIMEOUT (default 10s) bounds the (b) lsof probe;
+  a timeout is treated as held (fail-closed).
   --max-depth <n>       Discovery depth under each root (default 4; the depth
                         the discovery needs to REACH a repo's worktree set -
                         at depth 3 a repo one level too deep is MISSED and
@@ -327,12 +379,41 @@ Exit codes:
      checked, so the run must not be read as "everything is clear".
   2  usage error                -> fail closed
 
-DEFAULT-PROTECTED (enforced in code; --protected ADDS to it, nothing removes it):
-  /home/nea/reclaim-archive
-  /home/nea/opt/android-build/sdk/system-images/android-34/google_apis/x86_64/system.img
-  /home/nea/.android/avd/vkey36.avd/userdata-qemu.img.qcow2
-  /home/nea/opt/vkey-signing
-  plus the name-pattern backstop: basename "system.img" or "*.qcow2"
+HOST-PROTECTED SET (host-keyed via scripts/maintenance/disk_sweep_host_facts):
+  Resolution order: --host > DISK_SWEEP_FENCE_HOST > hostname -s > UNRESOLVED.
+  A host that does not resolve (or an empty/malformed facts file) fails
+  closed: HOST_FACTS_STATUS != ok => no candidate is FENCE_OK.
+  The protected paths are those listed for the resolved host in the facts
+  file (e.g. /home/nea/... on nea, /Users/.../agents-ensemble on mac).
+  --protected ADDS to this set; there is NO switch that turns it off.
+
+HOST-FACTS FILE FORMAT (scripts/maintenance/disk_sweep_host_facts). The
+SAME file is parsed by the daemon-side resolver
+(daemon/services/disk_watchdog/fences.py::_parse_host_facts) and the two
+parsers MUST agree - record for record, status for status:
+  host <primary> [alias...]
+  protected <hostkey> [<hostkey>...] <path>
+  root <hostkey> [<hostkey>...] <path>
+  * host keys are SPACE separated - ONE KEY PER TOKEN. A comma is NOT a
+    separator: "nea,mac" is ONE (unknown) key => the file is malformed.
+  * records are tokenised on ASCII SPACE/TAB ONLY. A UNICODE whitespace
+    byte (NBSP, U+2000-U+200A, U+202F, U+205F, U+3000) is PART of the
+    token it appears in, never a separator - BOTH parsers use this rule.
+  * a NUL byte anywhere in the file makes it MALFORMED (the shell `read`
+    drops a NUL silently, so the file is checked as a whole).
+  * the source must be a REGULAR READABLE FILE; a directory (or a missing
+    file) is MALFORMED - the fence fails closed and refuses every
+    candidate.
+  * the host keys are validated against the WHOLE file, so a host key
+    declared AFTER the record that references it (a FORWARD reference) is
+    accepted: the key IS declared in the file.
+  * the file is split on "\n" ONLY; AT MOST ONE trailing CR is stripped
+    (CRLF). A bare-CR line (a CR and nothing else) is BLANK.
+  * a control character (any C0 control except TAB, plus DEL, NEL, U+2028
+    and U+2029) or a glob metacharacter ("*", "?", "[") anywhere in a
+    record makes the file MALFORMED. A record this parser cannot evaluate
+    literally must never NARROW the protected set (a narrowed protected
+    set is a FALSE CLEAR).
 
 Reason values (the COMPLETE emitted set - pinned by a test that compares this
 list, as a set, against every reason literal in the script):
@@ -349,6 +430,11 @@ list, as a set, against every reason literal in the script):
   enumeration_error:not_root_attributed
   enumeration_error:enumeration_failed
   enumeration_error:root_discovery_failed
+  host_facts_unresolved
+  live_commission
+  live_commission_family
+  live_commission_open_handle
+  live_commission_recent_write
 
 Envelope pre-checks (run BEFORE piping the script; any failure is a HARD STOP, no classification):
   git -C /home/nea/ensemble-src cat-file -t <MERGE_SHA>
@@ -643,22 +729,20 @@ fi
 ROOTS_SET=0
 ROOTS_LIST=""
 REPO_EXTRA=""
+HOST_ARG=""
+EXTRA_PROTECTED=""
+LIVE_FAMILIES=""
+LIVE_COMMISSIONS_FILE=""
+HOST_FACTS_FILE="${DISK_SWEEP_FENCE_HOST_FACTS:-}"
 CENSUS_LIST=""
-# DEFAULT-PROTECTED, in code. --protected ADDS to this list; there is NO
-# switch that turns the protected set off (fail-safe).
-#   * /home/nea/reclaim-archive - the archive root: an archive the sweep can
-#     delete is not an archive.
-#   * the Android system.img and the AVD qcow2 - the vkey build environment.
-#   * /home/nea/opt/vkey-signing - the symlink-secret TARGET directory, a HARD
-#     BOUNDARY per agents/giter/skills-template/worktree-reclaim.md RULE 4(b):
-#     "never touched, never counted as reclaimable, never entered by a
-#     removal". It is protected in prose there; this makes it protected in
-#     code. (Deliberate addition, not a review item.)
-PROTECTED_LIST="/home/nea/reclaim-archive
-/home/nea/opt/android-build/sdk/system-images/android-34/google_apis/x86_64/system.img
-/home/nea/.android/avd/vkey36.avd/userdata-qemu.img.qcow2
-/home/nea/opt/vkey-signing
-"
+# HOST-PROTECTED (host-keyed via scripts/maintenance/disk_sweep_host_facts).
+# The protected set is resolved at runtime from the facts source (single
+# source of truth shared by this fence and the daemon-side resolver); there
+# is NO switch that turns it off. Resolution order: --host > DISK_SWEEP_FENCE_HOST
+# > hostname -s > UNRESOLVED. An unresolved host, empty protected list, or
+# malformed facts source fails closed (every candidate refused). --protected
+# ADDS to this set (additive only).
+PROTECTED_LIST=""
 ROOTS_FROM_ARGS=""
 HAS_ENUM_ERROR=0
 HAS_REFUSAL=0
@@ -729,7 +813,7 @@ while [ $# -gt 0 ]; do
             ;;
         --protected)
             [ $# -ge 2 ] || { printf 'disk_sweep_fence: --protected requires a path\n' >&2; exit 2; }
-            PROTECTED_LIST="$PROTECTED_LIST${2%"$_CR"}
+            EXTRA_PROTECTED="$EXTRA_PROTECTED${2%"$_CR"}
 "
             shift 2
             ;;
@@ -758,6 +842,42 @@ while [ $# -gt 0 ]; do
                 printf 'disk_sweep_fence: --discovery-timeout must be between 1 and 30\n' >&2; exit 2
             fi
             DISCOVERY_TIMEOUT="$2"
+            shift 2
+            ;;
+        --host)
+            [ $# -ge 2 ] || { printf 'disk_sweep_fence: --host requires a key\n' >&2; exit 2; }
+            HOST_ARG="${2%"$_CR"}"
+            shift 2
+            ;;
+        --host-facts)
+            [ $# -ge 2 ] || { printf 'disk_sweep_fence: --host-facts requires a file\n' >&2; exit 2; }
+            DISK_SWEEP_FENCE_HOST_FACTS="${2%"$_CR"}"
+            HOST_FACTS_FILE="${2%"$_CR"}"
+            shift 2
+            ;;
+        --print-host-facts)
+            [ $# -ge 2 ] || { printf 'disk_sweep_fence: --print-host-facts requires a key\n' >&2; exit 2; }
+            # a MODE was already selected: the dump mode is a MODE, so a
+            # second one is a usage error (the same guard as --classify).
+            if [ -n "$MODE" ]; then
+                printf 'disk_sweep_fence: duplicate mode %s\n' "$1" >&2
+                exit 2
+            fi
+            PRINT_HOST_FACTS_KEY="${2%"$_CR"}"
+            HOST_ARG="${2%"$_CR"}"
+            MODE="--print-host-facts"
+            shift 2
+            ;;
+        --live-commission)
+            [ $# -ge 2 ] || { printf 'disk_sweep_fence: --live-commission requires a family\n' >&2; exit 2; }
+            [ -n "$2" ] || { printf 'disk_sweep_fence: --live-commission family must be non-empty\n' >&2; exit 2; }
+            LIVE_FAMILIES="$LIVE_FAMILIES${2%"$_CR"}
+"
+            shift 2
+            ;;
+        --live-commissions-file)
+            [ $# -ge 2 ] || { printf 'disk_sweep_fence: --live-commissions-file requires a file\n' >&2; exit 2; }
+            LIVE_COMMISSIONS_FILE="${2%"$_CR"}"
             shift 2
             ;;
         *)
@@ -796,21 +916,482 @@ SRC_CENSUS_REPOS=0
 SRC_REPO_ARGS=0
 SRC_REPO_ARGS_REPOS=0
 
+# ---------- resolve host + load host facts ----------
+# Host resolution order: --host > DISK_SWEEP_FENCE_HOST > hostname -s > UNRESOLVED.
+if [ -n "$HOST_ARG" ]; then
+    RESOLVED_HOST="$HOST_ARG"
+elif [ -n "${DISK_SWEEP_FENCE_HOST:-}" ]; then
+    RESOLVED_HOST="${DISK_SWEEP_FENCE_HOST}"
+else
+    _hn=$(hostname -s 2>&1); _hrc=$?
+    if [ "$_hrc" -ne 0 ] || [ -z "$_hn" ]; then
+        RESOLVED_HOST=""
+    else
+        RESOLVED_HOST="$_hn"
+    fi
+fi
+[ -n "$RESOLVED_HOST" ] || RESOLVED_HOST="UNRESOLVED"
+
+# Locate the host-facts source.
+if [ -z "$HOST_FACTS_FILE" ]; then
+    _hf_dir=""
+    case "$0" in
+        */*) _hf_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd 2>&1) ;;
+    esac
+    if [ -n "$_hf_dir" ] && [ -r "$_hf_dir/disk_sweep_host_facts" ]; then
+        HOST_FACTS_FILE="$_hf_dir/disk_sweep_host_facts"
+    else
+        _d=$(pwd)
+        while [ -n "$_d" ] && [ "$_d" != "/" ]; do
+            if [ -r "$_d/scripts/maintenance/disk_sweep_host_facts" ]; then
+                HOST_FACTS_FILE="$_d/scripts/maintenance/disk_sweep_host_facts"
+                break
+            fi
+            _nd=$(dirname "$_d")
+            [ "$_nd" = "$_d" ] && break
+            _d="$_nd"
+        done
+    fi
+fi
+[ -n "$HOST_FACTS_FILE" ] || HOST_FACTS_FILE="disk_sweep_host_facts"
+
+HOST_FACTS_STATUS="ok"
+HOST_RECORDS=""
+PROTECTED_RECORDS=""
+ROOT_RECORDS=""
+# The facts parser tokenises every record with `set --`; the positional
+# parameters are SAVED and RESTORED around the parser so that the parser
+# can never CONSUME them. The restore is explicit: nothing may rely on the
+# accident that no later code reads "$@" (the arguments are re-set as a
+# fully quoted list, so a path with a space survives the round trip).
+_hf_saved_args=$(for _hf_a in "$@"; do printf "'%s' " "$(printf '%s' "$_hf_a" | sed "s/'/'\\\\''/g")"; done)
+# parse
+# GLOBBING IS DISABLED for the whole facts block: every record is
+# tokenised with an UNQUOTED `set --`, so a host key or a protected path
+# that carries a wildcard would otherwise be PATHNAME-EXPANDED into
+# whatever the current directory happens to hold. The flag state is
+# restored on the way out (a fence must not change the caller's options).
+case "$-" in
+    *f*) _hf_noglob_was=1 ;;
+    *) _hf_noglob_was=0 ;;
+esac
+set -f
+# LC_ALL=C for the whole block: the control-character class and the
+# whitespace class must be the C-locale ones, so that this parser and the
+# daemon-side Python parser agree BYTE for BYTE.
+_hf_lc_was="${LC_ALL-}"
+_hf_lc_set="${LC_ALL+set}"
+LC_ALL=C
+export LC_ALL
+# IFS is scoped to the facts block and set to SP/TAB ONLY. Every `set --`
+# inside the block tokenises a record on ASCII SPACE/TAB and NEVER on a
+# UNICODE whitespace byte (NBSP, U+2000-U+200A, U+202F, U+205F, U+3000):
+# such a byte is PART of the token it appears in, never a separator. The
+# daemon-side parser tokenises with the SAME rule, so the two parsers can
+# never disagree about where a record's tokens end - the daemon side used
+# to NARROW a record the shell side read literally (a one-directional
+# divergence in the protected set). The IFS state is restored on the way
+# out (a fence must not change the caller's options).
+_hf_ifs_was="${IFS-}"
+_hf_ifs_set="${IFS+set}"
+IFS=" $_TAB"
+# The host-facts source MUST be a REGULAR READABLE FILE. A DIRECTORY (or a
+# missing file) is MALFORMED: the fence fails closed and refuses every
+# candidate. It used to be read as if it were a file, which aborted the
+# script mid-parse on an UNBOUND read variable (rc 1, no receipt, and the
+# set -f / IFS / positional-argument restores never ran).
+if [ ! -f "$HOST_FACTS_FILE" ] || [ ! -r "$HOST_FACTS_FILE" ]; then
+    HOST_FACTS_STATUS="malformed"
+else
+    _hf_malformed=0
+    # A NUL BYTE is malformed in BOTH parsers. The shell's `read` DROPS a
+    # NUL byte SILENTLY, so a record carrying one would be tokenised as if
+    # the byte were not there - a FALSE CLEAR the daemon-side parser
+    # (which rejects \x00) would never make. The file is therefore checked
+    # as a WHOLE: any NUL byte anywhere => malformed.
+    # `tr` is the only byte filter this script has; if it is unavailable the
+    # file CANNOT be proven NUL-free, so it is MALFORMED (fail closed) -
+    # never "assumed clean".
+    _hf_tr_bin=""
+    _hf_tr_probe=$(command -v tr 2>&1) && _hf_tr_bin="$_hf_tr_probe"
+    if [ -z "$_hf_tr_bin" ]; then
+        _hf_malformed=1
+    else
+        _hf_nul=$("$_hf_tr_bin" -dc '\000' < "$HOST_FACTS_FILE" | wc -c | tr -d ' \t')
+        [ -n "$_hf_nul" ] || _hf_nul=0
+        if [ "$_hf_nul" -gt 0 ]; then
+            _hf_malformed=1
+        fi
+    fi
+    # the read variable is INITIALISED: a read error on the FIRST record
+    # must not leave it unbound (an unbound variable aborted the script
+    # mid-block, skipping the set -f / IFS / positional-arg restores).
+    _hf_line=""
+    while IFS= read -r _hf_line || [ -n "$_hf_line" ]; do
+        # strip AT MOST ONE trailing CR (CRLF). NEVER use the "%" form
+        # with a backslash-escaped "r" as the pattern: inside a
+        # parameter-expansion pattern a backslash escapes the next
+        # character, so that form strips a LITERAL "r" and every record
+        # ending in "r" (a protected path, a host key) was silently
+        # truncated.
+        _hf_line="${_hf_line%"$_CR"}"
+        # CONTROL CHARACTERS: rejected BEFORE the SP/TAB trim, so a trailing
+        # control byte can never be silently trimmed away. TAB is the only
+        # control character allowed (it is a separator). DEL, NEL, U+2028
+        # and U+2029 are never [[:cntrl:]] in the C locale, so they get
+        # their own test.
+        case "$_hf_line" in
+            *[[:cntrl:]]*)
+                _hf_probe=$(printf '%s' "$_hf_line" | tr -d '\t')
+                case "$_hf_probe" in
+                    *[[:cntrl:]]*) _hf_malformed=1; continue ;;
+                esac
+                ;;
+        esac
+        case "$_hf_line" in
+            *"$_U2028"*|*"$_U2029"*|*"$_NEL"*) _hf_malformed=1; continue ;;
+        esac
+        # trim SP/TAB ONLY ([[:blank:]] in the C locale = space + tab) -
+        # every other whitespace byte is a control character and was
+        # already rejected, and the daemon-side parser strips exactly
+        # " \t" (the SAME rule, so the two parsers agree token for token).
+        _hf_trimmed=$(printf '%s' "$_hf_line" | sed 's/^[[:blank:]]*//;s/[[:blank:]]*$//')
+        [ -z "$_hf_trimmed" ] && continue
+        case "$_hf_trimmed" in \#*) continue ;; esac
+        # reject inline comments (fail-closed)
+        case "$_hf_trimmed" in
+            *\#*) _hf_malformed=1; continue ;;
+        esac
+        # reject GLOB METACHARACTERS (fail-closed): a host key or a
+        # protected path that carries a wildcard is a record this parser
+        # cannot evaluate literally, and a narrowed protected set is a
+        # FALSE CLEAR.
+        case "$_hf_trimmed" in
+            *'*'*|*'?'*|*'['*) _hf_malformed=1; continue ;;
+        esac
+        set -- $_hf_trimmed
+        case "$1" in
+            host)
+                [ $# -ge 2 ] || { _hf_malformed=1; continue; }
+                HOST_RECORDS="$HOST_RECORDS$_hf_trimmed
+"
+                ;;
+            protected|root)
+                # keys = leading tokens up to first /-prefixed token; path = remainder
+                _hf_kw="$1"; shift
+                _hf_keys=""
+                while [ $# -gt 0 ]; do
+                    case "$1" in
+                        /*) break ;;
+                    esac
+                    _hf_keys="$_hf_keys $1"
+                    shift
+                done
+                [ -n "$_hf_keys" ] || { _hf_malformed=1; continue; }
+                [ $# -ge 1 ] || { _hf_malformed=1; continue; }
+                case "$1" in /*) ;; *) _hf_malformed=1; continue ;; esac
+                if [ "$_hf_kw" = "protected" ]; then
+                    PROTECTED_RECORDS="$PROTECTED_RECORDS$_hf_trimmed
+"
+                else
+                    ROOT_RECORDS="$ROOT_RECORDS$_hf_trimmed
+"
+                fi
+                ;;
+            *)
+                _hf_malformed=1
+                ;;
+        esac
+    done < "$HOST_FACTS_FILE"
+    # Validate that every host key referenced in protected/root records is declared.
+    if [ "$_hf_malformed" -eq 0 ]; then
+        while IFS= read -r _vr; do
+            [ -n "$_vr" ] || continue
+            set -- $_vr
+            [ "$1" = "protected" ] || [ "$1" = "root" ] || continue
+            shift
+            for _vk in "$@"; do
+                case "$_vk" in /*) break ;; esac
+                _known=0
+                while IFS= read -r _vhr; do
+                    [ -n "$_vhr" ] || continue
+                    set -- $_vhr
+                    [ "$1" = "host" ] && shift
+                    for _va in "$@"; do
+                        if [ "$_va" = "$_vk" ]; then _known=1; break 2; fi
+                    done
+                done <<EOF
+$HOST_RECORDS
+EOF
+                if [ "$_known" -eq 0 ]; then _hf_malformed=1; break 2; fi
+            done
+        done <<EOF
+$PROTECTED_RECORDS
+$ROOT_RECORDS
+EOF
+    fi
+    if [ "$_hf_malformed" -eq 1 ]; then
+        HOST_FACTS_STATUS="malformed"
+    fi
+fi
+
+# Resolve canonical host key.
+HOST_CANONICAL=""
+if [ "$HOST_FACTS_STATUS" = "ok" ]; then
+    while IFS= read -r _hr; do
+        [ -n "$_hr" ] || continue
+        set -- $_hr
+        # skip keyword
+        [ "$1" = "host" ] && shift
+        _h_primary="$1"; shift
+        if [ "$RESOLVED_HOST" = "$_h_primary" ]; then
+            HOST_CANONICAL="$_h_primary"; break
+        fi
+        for _a in "$@"; do
+            if [ "$RESOLVED_HOST" = "$_a" ]; then
+                HOST_CANONICAL="$_h_primary"; break 2
+            fi
+        done
+    done <<EOF
+$HOST_RECORDS
+EOF
+fi
+if [ "$HOST_FACTS_STATUS" = "ok" ] && [ -z "$HOST_CANONICAL" ]; then
+    HOST_FACTS_STATUS="unresolved"
+fi
+
+# Collect protected paths + roots for the canonical host.
+HOST_PROTECTED=""
+HOST_ROOTS=""
+if [ "$HOST_FACTS_STATUS" = "ok" ]; then
+    while IFS= read -r _pr; do
+        [ -n "$_pr" ] || continue
+        set -- $_pr
+        # skip keyword
+        [ "$1" = "protected" ] || [ "$1" = "root" ] && shift
+        _hosts=""
+        while [ $# -gt 0 ]; do
+            case "$1" in /*) break ;; esac
+            _hosts="$_hosts $1"
+            shift
+        done
+        _path="$*"
+        _hosts="${_hosts# }"
+        # host keys are SPACE separated - ONE KEY PER TOKEN. A comma is NOT
+        # a separator: "nea,mac" is ONE (unknown) key and the key validation
+        # above rejects it, so the comma path was UNREACHABLE.
+        _match=0
+        for _h in $_hosts; do
+            if [ "$_h" = "$HOST_CANONICAL" ]; then _match=1; break; fi
+            # alias resolution: the key is an ALIAS of the canonical host
+            while IFS= read -r _hr2; do
+                [ -n "$_hr2" ] || continue
+                set -- $_hr2
+                [ "$1" = "host" ] && shift
+                _prim="$1"; shift
+                if [ "$_prim" = "$HOST_CANONICAL" ]; then
+                    for _a in "$@"; do
+                        if [ "$_a" = "$_h" ]; then _match=1; break 2; fi
+                    done
+                    if [ "$_h" = "$_prim" ]; then _match=1; break; fi
+                fi
+            done <<EOF
+$HOST_RECORDS
+EOF
+        done
+        if [ "$_match" -eq 1 ]; then
+            HOST_PROTECTED="$HOST_PROTECTED$_path
+"
+        fi
+    done <<EOF
+$PROTECTED_RECORDS
+EOF
+    while IFS= read -r _rr; do
+        [ -n "$_rr" ] || continue
+        set -- $_rr
+        [ "$1" = "root" ] && shift
+        _hosts=""
+        while [ $# -gt 0 ]; do
+            case "$1" in /*) break ;; esac
+            _hosts="$_hosts $1"
+            shift
+        done
+        _path="$*"
+        _hosts="${_hosts# }"
+        # host keys are SPACE separated - ONE KEY PER TOKEN (see the
+        # protected-collection pass above).
+        _match=0
+        for _h in $_hosts; do
+            if [ "$_h" = "$HOST_CANONICAL" ]; then _match=1; break; fi
+            while IFS= read -r _hr2; do
+                [ -n "$_hr2" ] || continue
+                set -- $_hr2
+                [ "$1" = "host" ] && shift
+                _prim="$1"; shift
+                if [ "$_prim" = "$HOST_CANONICAL" ]; then
+                    for _a in "$@"; do
+                        if [ "$_a" = "$_h" ]; then _match=1; break 2; fi
+                    done
+                    if [ "$_h" = "$_prim" ]; then _match=1; break; fi
+                fi
+            done <<EOF
+$HOST_RECORDS
+EOF
+        done
+        if [ "$_match" -eq 1 ]; then
+            HOST_ROOTS="$HOST_ROOTS$_path
+"
+        fi
+    done <<EOF
+$ROOT_RECORDS
+EOF
+fi
+
+# restore the shell state the facts block changed (the block above is the
+# only place that tokenises records, so the restore happens here)
+if [ "$_hf_noglob_was" -eq 0 ]; then set +f; fi
+if [ -n "$_hf_ifs_set" ]; then
+    IFS="$_hf_ifs_was"
+else
+    unset IFS
+fi
+if [ -n "$_hf_lc_set" ]; then
+    LC_ALL="$_hf_lc_was"
+    export LC_ALL
+else
+    unset LC_ALL
+fi
+
+# restore the positional parameters the facts parser consumed
+eval "set -- $_hf_saved_args"
+
+# Empty protected set => fail closed.
+if [ "$HOST_FACTS_STATUS" = "ok" ]; then
+    _hp_count=$(printf '%s\n' "$HOST_PROTECTED" | sed '/^$/d' | grep -c . || true)
+    [ -n "$_hp_count" ] || _hp_count=0
+    if [ "$_hp_count" -eq 0 ]; then
+        HOST_FACTS_STATUS="empty"
+    fi
+fi
+
+# Apply host protected set to PROTECTED_LIST.
+if [ "$HOST_FACTS_STATUS" = "ok" ]; then
+    PROTECTED_LIST="$HOST_PROTECTED"
+else
+    PROTECTED_LIST=""
+fi
+PROTECTED_LIST="$PROTECTED_LIST$EXTRA_PROTECTED"
+
 # ---------- resolve roots ----------
 
 if [ "$ROOTS_SET" -eq 1 ]; then
     ROOTS_LIST="$ROOTS_FROM_ARGS"
 elif [ -n "${DISK_SWEEP_FENCE_ROOTS:-}" ]; then
     ROOTS_LIST=$(printf '%s\n' "$DISK_SWEEP_FENCE_ROOTS" | tr ':' '\n')
+elif [ "$HOST_FACTS_STATUS" = "ok" ]; then
+    ROOTS_LIST="$HOST_ROOTS"
 else
-    ROOTS_LIST="/home/nea
-/home/nea/Code"
+    ROOTS_LIST=""
 fi
 
 # dedup roots
 ROOTS_LIST=$(printf '%s\n' "$ROOTS_LIST" | sed '/^$/d' | sort -u)
 SRC_ROOTS=$(printf '%s\n' "$ROOTS_LIST" | sed '/^$/d' | grep -c . || true)
 [ -n "$SRC_ROOTS" ] || SRC_ROOTS=0
+
+# Host-facts failure => fail closed (global enumeration error).
+if [ "$HOST_FACTS_STATUS" != "ok" ]; then
+    HAS_ENUM_ERROR=1
+fi
+
+# ---------- print-host-facts dump mode ----------
+if [ -n "${PRINT_HOST_FACTS_KEY:-}" ]; then
+    printf 'status=%s\n' "$HOST_FACTS_STATUS"
+    printf 'protected:\n'
+    printf '%s\n' "$HOST_PROTECTED" | sed '/^$/d'
+    printf 'roots:\n'
+    printf '%s\n' "$HOST_ROOTS" | sed '/^$/d'
+    printf 'canonical=%s\n' "$HOST_CANONICAL"
+    # The dump ALWAYS prints (the operator has to see WHY it failed), but
+    # a status other than "ok" IS a failure of the facts resolution: the
+    # exit code is the fence's own global-error code (3), never 0.
+    if [ "$HOST_FACTS_STATUS" = "ok" ]; then
+        exit 0
+    fi
+    exit 3
+fi
+
+# Host-facts integrity: sha256 of the evaluated facts file (best-effort).
+HOST_FACTS_SHA=""
+if [ -r "$HOST_FACTS_FILE" ]; then
+    if command -v sha256sum 2>&1 | grep -q .; then
+        HOST_FACTS_SHA=$(sha256sum "$HOST_FACTS_FILE" 2>&1 | cut -d' ' -f1)
+    elif command -v shasum 2>&1 | grep -q .; then
+        HOST_FACTS_SHA=$(shasum -a 256 "$HOST_FACTS_FILE" 2>&1 | cut -d' ' -f1)
+    fi
+fi
+# validate shape: only accept a 64-hex sha; otherwise unavailable
+case "$HOST_FACTS_SHA" in
+    *[!0-9a-f]*|"") HOST_FACTS_SHA="unavailable" ;;
+esac
+[ "${#HOST_FACTS_SHA}" -eq 64 ] || HOST_FACTS_SHA="unavailable"
+
+# ---------- live commissions input ----------
+# Env: comma-separated families (for the (a) name convention + declared families).
+if [ -n "${DISK_SWEEP_FENCE_LIVE_COMMISSIONS:-}" ]; then
+    _lc_env=$(printf '%s' "$DISK_SWEEP_FENCE_LIVE_COMMISSIONS" | tr ',' '\n')
+    while IFS= read -r _f; do
+        [ -z "$_f" ] && continue
+        LIVE_FAMILIES="$LIVE_FAMILIES$_f
+"
+    done <<EOF
+$_lc_env
+EOF
+fi
+# Env file override.
+if [ -z "$LIVE_COMMISSIONS_FILE" ] && [ -n "${DISK_SWEEP_FENCE_LIVE_COMMISSIONS_FILE:-}" ]; then
+    LIVE_COMMISSIONS_FILE="${DISK_SWEEP_FENCE_LIVE_COMMISSIONS_FILE}"
+fi
+
+# LIVE_COMMISSION_WINDOWS: newline records "family<TAB>start<TAB>end(optional)".
+LIVE_COMMISSION_WINDOWS=""
+if [ -n "$LIVE_COMMISSIONS_FILE" ]; then
+    if [ ! -r "$LIVE_COMMISSIONS_FILE" ]; then
+        printf 'disk_sweep_fence: live-commissions file unreadable: %s\n' "$LIVE_COMMISSIONS_FILE" >&2
+        exit 2
+    fi
+    while IFS= read -r _ln || [ -n "$_ln" ]; do
+        _ln="${_ln%"$_CR"}"
+        _trim=$(printf '%s' "$_ln" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+        [ -z "$_trim" ] && continue
+        case "$_trim" in \#*) continue ;; esac
+        # Canonical input is TAB-separated: family<TAB>start<TAB>end(optional).
+        # Parse with IFS tab (never awk whitespace split).
+        IFS="$_TAB" read -r _f _s _e <<EOF
+$_trim
+EOF
+        [ -n "$_f" ] && [ -n "$_s" ] || { printf 'disk_sweep_fence: malformed live-commission line: %s\n' "$_trim" >&2; exit 2; }
+        [ -z "$_e" ] && _e="now"
+        # Normalize ISO-ish dates to a form find -newermt accepts:
+        # replace T with space and strip trailing Z.
+        _sn=$(printf '%s' "$_s" | sed 's/T/ /; s/Z$//')
+        _en="$_e"
+        [ "$_en" != "now" ] && _en=$(printf '%s' "$_e" | sed 's/T/ /; s/Z$//')
+        # validate dates with find
+        _vf=$(TZ=UTC find / -maxdepth 0 -newermt "$_sn" 2>&1); _vrc=$?
+        if [ "$_vrc" -ne 0 ]; then
+            printf 'disk_sweep_fence: malformed live-commission start date: %s\n' "$_s" >&2; exit 2
+        fi
+        if [ "$_en" != "now" ]; then
+            _vf=$(TZ=UTC find / -maxdepth 0 -newermt "$_en" 2>&1); _vrc=$?
+            if [ "$_vrc" -ne 0 ]; then
+                printf 'disk_sweep_fence: malformed live-commission end date: %s\n' "$_e" >&2; exit 2
+            fi
+        fi
+        LIVE_COMMISSION_WINDOWS="$LIVE_COMMISSION_WINDOWS$_f	$_sn	$_en
+"
+    done < "$LIVE_COMMISSIONS_FILE"
+fi
 
 # ---------- git availability ----------
 
@@ -1210,6 +1791,208 @@ fi
 _emit_repos >&2
 _emit_summary >&2
 
+# ---------- live-commission helpers ----------
+LSOFF_BIN=""
+if _lsof_path=$(command -v lsof 2>&1) && [ -n "$_lsof_path" ]; then
+    LSOFF_BIN="$_lsof_path"
+fi
+
+_held_open() {
+    # $1 = path. Returns 0 if held open by a process (or fail-closed unknown).
+    if [ -z "$LSOFF_BIN" ]; then
+        # lsof unavailable => fail closed: treat as held.
+        return 0
+    fi
+    if [ -z "$TIMEOUT_BIN" ]; then
+        # no timeout binary => fail closed (F5 pattern)
+        return 0
+    fi
+    _ho_out=$($TIMEOUT_BIN ${DISK_SWEEP_FENCE_LSOFF_TIMEOUT:-10} "$LSOFF_BIN" +D "$1" 2>&1)
+    _ho_rc=$?
+    if [ "$_ho_rc" -eq 124 ]; then
+        # timeout => fail closed: treat as held
+        return 0
+    fi
+    if [ "$_ho_rc" -ge 2 ]; then
+        # lsof errored => fail closed: treat as held.
+        return 0
+    fi
+    if [ -n "$_ho_out" ]; then
+        return 0
+    fi
+    return 1
+}
+
+# _is_live_commission sets global _LC_REASON (empty if not live) and returns 0 if live.
+#   $1 = the candidate as written, $2 = its LEXICAL form, $3 = its RESOLVED form.
+# The RESOLVED form is what the filesystem SEES: a candidate whose ".."
+# crosses a SYMLINK resolves to a DIFFERENT subtree than its lexical form
+# (the kernel follows the symlink BEFORE it applies "..", while _normlex
+# pops ".." textually), so the subtree a sweep would really touch is the
+# RESOLVED one. The (c) window scan therefore targets the RESOLVED
+# subtree; the (a) family match and the (b) name-mate check are evaluated
+# against BOTH forms, so nothing that used to be kept is now dropped
+# (fail-safe direction: a keep is never traded for a clear).
+_LC_REASON=""
+_is_live_commission() {
+    _LC_REASON=""
+    _lc_cand="$2"
+    _lc_cand_res="$3"
+    if [ -z "$_lc_cand" ]; then _lc_cand=$(_normlex "$1"); fi
+    if [ -z "$_lc_cand_res" ]; then _lc_cand_res=$(_normpath "$1"); fi
+    # (a) default name convention *-live-* on any component/basename, ALWAYS ON.
+    if _lc_family_hit "$_lc_cand" || _lc_family_hit "$_lc_cand_res"; then
+        _LC_REASON="live_commission_family"
+        return 0
+    fi
+    # (b) name-mate sibling held open.
+    if _lc_name_mate_held "$_lc_cand" || _lc_name_mate_held "$_lc_cand_res"; then
+        _LC_REASON="live_commission_open_handle"
+        return 0
+    fi
+    # (c) any entry in subtree modified within a declared window. The
+    # RESOLVED subtree is scanned FIRST (that is the subtree the sweep
+    # would really touch); the lexical subtree is scanned afterwards, so a
+    # keep that used to hold still holds.
+    if _lc_window_hit "$_lc_cand_res" "$_lc_cand" "$_lc_cand_res"; then
+        _LC_REASON="live_commission_recent_write"
+        return 0
+    fi
+    if [ "$_lc_cand" != "$_lc_cand_res" ]; then
+        if _lc_window_hit "$_lc_cand" "$_lc_cand" "$_lc_cand_res"; then
+            _LC_REASON="live_commission_recent_write"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+# (a) helper: $1 = a path form; 0 when the form carries a live-commission
+# family token on any component or the *-live-* name convention.
+_lc_family_hit() {
+    local _lf_path _lf_comp _lf_fam _lf_hit _lf_oldifs
+    _lf_path="$1"
+    [ -n "$_lf_path" ] || return 1
+    _lf_hit=0
+    _lf_oldifs="$IFS"
+    IFS=/
+    for _lf_comp in $_lf_path; do
+        [ -n "$_lf_comp" ] || continue
+        case "$_lf_comp" in
+            *-live-*) _lf_hit=1 ;;
+        esac
+        # declared families: substring match
+        while IFS= read -r _lf_fam; do
+            [ -n "$_lf_fam" ] || continue
+            case "$_lf_comp" in
+                *"$_lf_fam"*) _lf_hit=1 ;;
+            esac
+        done <<EOF
+$LIVE_FAMILIES
+EOF
+    done
+    IFS="$_lf_oldifs"
+    [ "$_lf_hit" -eq 1 ]
+}
+
+# (b) helper: $1 = a path form; 0 when a name-mate sibling of the
+# candidate is a live-commission family AND is held open by a process.
+_lc_name_mate_held() {
+    local _ln_cand _ln_parent _ln_base _ln_stem _ln_sib _ln_sib_base _ln_sib_stem _ln_sib_live _ln_fam
+    _ln_cand="$1"
+    [ -n "$_ln_cand" ] || return 1
+    _ln_parent=$(dirname "$_ln_cand")
+    _ln_base="${_ln_cand##*/}"
+    # stem = remove last hyphen token if *-live-*, else whole
+    _ln_stem="$_ln_base"
+    case "$_ln_base" in
+        *-live-*) _ln_stem="${_ln_base%-*}" ;;
+    esac
+    [ -d "$_ln_parent" ] || return 1
+    while IFS= read -r _ln_sib; do
+        [ -n "$_ln_sib" ] || continue
+        [ -e "$_ln_sib" ] || continue
+        _ln_sib="$(_normlex "$_ln_sib")"
+        _ln_sib_base="${_ln_sib##*/}"
+        [ "$_ln_sib_base" = "$_ln_base" ] && continue
+        # name-mate: shares stem
+        _ln_sib_stem="$_ln_sib_base"
+        case "$_ln_sib_base" in
+            *-live-*) _ln_sib_stem="${_ln_sib_base%-*}" ;;
+        esac
+        [ "$_ln_sib_stem" = "$_ln_stem" ] || continue
+        # sibling must be a live-commission family
+        _ln_sib_live=0
+        case "$_ln_sib_base" in *-live-*) _ln_sib_live=1 ;; esac
+        if [ "$_ln_sib_live" -eq 0 ]; then
+            _ln_sib_live=0
+            while IFS= read -r _ln_fam; do
+                [ -n "$_ln_fam" ] || continue
+                case "$_ln_sib_base" in *"$_ln_fam"*) _ln_sib_live=1 ;; esac
+            done <<EOF
+$LIVE_FAMILIES
+EOF
+        fi
+        [ "$_ln_sib_live" -eq 1 ] || continue
+        if _held_open "$_ln_sib"; then
+            return 0
+        fi
+    done <<EOF
+$(find "$_ln_parent" -maxdepth 1 -name "$_ln_stem-*" 2>&1)
+EOF
+    return 1
+}
+
+# (c) helper: $1 = the subtree root to scan, $2 = the candidate's LEXICAL
+# form, $3 = the candidate's RESOLVED form; 0 when the subtree carries an
+# entry inside a declared commission window (a scan failure counts as a
+# hit - fail closed).
+_lc_window_hit() {
+    local _lw_root _lw_lex _lw_res _lw_line _lw_fam _lw_start _lw_end _lw_out _lw_rc _lw_match
+    _lw_root="$1"
+    _lw_lex="$2"
+    _lw_res="$3"
+    [ -n "$_lw_root" ] || return 1
+    if [ ! -e "$_lw_root" ]; then return 1; fi
+    while IFS= read -r _lw_line; do
+        [ -n "$_lw_line" ] || continue
+        _lw_fam=$(printf '%s' "$_lw_line" | cut -f1)
+        _lw_start=$(printf '%s' "$_lw_line" | cut -f2)
+        _lw_end=$(printf '%s' "$_lw_line" | cut -f3)
+        [ -n "$_lw_fam" ] && [ -n "$_lw_start" ] || continue
+        # Scope this window to its family: only candidates whose path
+        # contains the declared family token, or *-live-* name-mates - in
+        # EITHER form (the lexical and the resolved one).
+        _lw_match=0
+        case "$_lw_lex" in *"$_lw_fam"*) _lw_match=1 ;; esac
+        case "${_lw_lex##*/}" in *-live-*) _lw_match=1 ;; esac
+        case "$_lw_res" in *"$_lw_fam"*) _lw_match=1 ;; esac
+        case "${_lw_res##*/}" in *-live-*) _lw_match=1 ;; esac
+        [ "$_lw_match" -eq 1 ] || continue
+        if [ -z "$TIMEOUT_BIN" ]; then
+            _lw_rc=124
+            _lw_out=""
+        elif [ "$_lw_end" = "now" ]; then
+            # no upper bound
+            _lw_out=$($TIMEOUT_BIN ${DISK_SWEEP_FENCE_LSOFF_TIMEOUT:-10} env TZ=UTC find "$_lw_root" -newermt "$_lw_start" -print 2>&1)
+            _lw_rc=$?
+        else
+            _lw_out=$($TIMEOUT_BIN ${DISK_SWEEP_FENCE_LSOFF_TIMEOUT:-10} env TZ=UTC find "$_lw_root" -newermt "$_lw_start" ! -newermt "$_lw_end" -print 2>&1)
+            _lw_rc=$?
+        fi
+        if [ "$_lw_rc" -ne 0 ]; then
+            # any non-zero exit (incl. timeout 124, 137, ...) => fail closed (hit)
+            return 0
+        fi
+        if [ -n "$_lw_out" ]; then
+            return 0
+        fi
+    done <<EOF
+$LIVE_COMMISSION_WINDOWS
+EOF
+    return 1
+}
+
 # ---------- classify candidates ----------
 
 # B3/B4: ingest WHOLE LINES (no awk "$1" truncation at whitespace) and strip
@@ -1241,7 +2024,7 @@ if [ "$MODE" = "--classify" ]; then
     RC_OK=0
     RC_REFUSED=0
     RC_PP=0; RC_GIF=0; RC_REG=0; RC_RWT=0; RC_RWA=0; RC_NRS=0; RC_CU=0; RC_CUR=0
-    RC_GM=0; RC_NRA=0; RC_EF=0; RC_RDF=0
+    RC_GM=0; RC_NRA=0; RC_EF=0; RC_RDF=0; RC_HF=0; RC_LC=0
     while IFS= read -r cand; do
         [ -n "$cand" ] || continue
         verdict="FENCE_OK"
@@ -1256,6 +2039,11 @@ if [ "$MODE" = "--classify" ]; then
         if _is_protected "$cand" lex "$cand_lex" || _is_protected "$cand" res "$cand_res"; then
             verdict="REFUSED_PROTECTED"
             reason="protected_path"
+        fi
+        # 0b. host facts unresolved/empty/malformed => fail closed
+        if [ "$verdict" = "FENCE_OK" ] && [ "$HOST_FACTS_STATUS" != "ok" ]; then
+            verdict="REFUSED_HOST_UNRESOLVED"
+            reason="host_facts_unresolved"
         fi
         # 1. enumeration error
         # B1: an EMPTY repo set refuses EVERY candidate (never "there was
@@ -1379,9 +2167,17 @@ EOF
                 reason="repo_working_tree"
             fi
         fi
+        # 3c. LIVE COMMISSION hard-keep: applies to EVERY candidate.
+        if [ "$verdict" = "FENCE_OK" ]; then
+            if _is_live_commission "$cand" "$cand_lex" "$cand_res"; then
+                verdict="REFUSED_LIVE_COMMISSION"
+                reason=$_LC_REASON
+                [ -n "$reason" ] || reason="live_commission"
+            fi
+        fi
         case "$verdict" in
-            REFUSED_ENUMERATION_ERROR) HAS_ENUM_ERROR=1 ;;
-            REFUSED_PROTECTED|REFUSED_LINKED_WORKTREE|REFUSED_REGISTERED_WORKTREE) HAS_REFUSAL=1 ;;
+            REFUSED_ENUMERATION_ERROR|REFUSED_HOST_UNRESOLVED) HAS_ENUM_ERROR=1 ;;
+            REFUSED_PROTECTED|REFUSED_LINKED_WORKTREE|REFUSED_REGISTERED_WORKTREE|REFUSED_LIVE_COMMISSION) HAS_REFUSAL=1 ;;
         esac
         RC_CANDS=$((RC_CANDS + 1))
         if [ "$verdict" = "FENCE_OK" ]; then
@@ -1396,6 +2192,8 @@ EOF
             registered_worktree) RC_REG=$((RC_REG + 1)) ;;
             registered_worktree_ancestor) RC_RWA=$((RC_RWA + 1)) ;;
             repo_working_tree) RC_RWT=$((RC_RWT + 1)) ;;
+            live_commission|live_commission_family|live_commission_open_handle|live_commission_recent_write) RC_LC=$((RC_LC + 1)) ;;
+            host_facts_unresolved) RC_HF=$((RC_HF + 1)) ;;
             enumeration_error:no_repo_set) RC_NRS=$((RC_NRS + 1)) ;;
             enumeration_error:census_unreadable) RC_CU=$((RC_CU + 1)) ;;
             enumeration_error:census_unresolved) RC_CUR=$((RC_CUR + 1)) ;;
@@ -1420,8 +2218,8 @@ EOF
     # ---------- self-describing receipt (STDOUT; after the rows) ----------
     printf '# candidates=%s\n' "$RC_CANDS"
     printf '# refused=%s\n' "$RC_REFUSED"
-    printf '# refused_by_reason: protected_path=%s git_is_file=%s registered_worktree=%s registered_worktree_ancestor=%s repo_working_tree=%s enumeration_error:no_repo_set=%s enumeration_error:census_unreadable=%s enumeration_error:census_unresolved=%s enumeration_error:git_missing=%s enumeration_error:not_root_attributed=%s enumeration_error:enumeration_failed=%s enumeration_error:root_discovery_failed=%s\n' \
-        "$RC_PP" "$RC_GIF" "$RC_REG" "$RC_RWA" "$RC_RWT" "$RC_NRS" "$RC_CU" "$RC_CUR" "$RC_GM" "$RC_NRA" "$RC_EF" "$RC_RDF"
+    printf '# refused_by_reason: protected_path=%s git_is_file=%s registered_worktree=%s registered_worktree_ancestor=%s repo_working_tree=%s live_commission=%s host_facts_unresolved=%s enumeration_error:no_repo_set=%s enumeration_error:census_unreadable=%s enumeration_error:census_unresolved=%s enumeration_error:git_missing=%s enumeration_error:not_root_attributed=%s enumeration_error:enumeration_failed=%s enumeration_error:root_discovery_failed=%s\n' \
+        "$RC_PP" "$RC_GIF" "$RC_REG" "$RC_RWA" "$RC_RWT" "$RC_LC" "$RC_HF" "$RC_NRS" "$RC_CU" "$RC_CUR" "$RC_GM" "$RC_NRA" "$RC_EF" "$RC_RDF"
     printf '# fence_ok=%s\n' "$RC_OK"
     printf '# repos=%s\n' "$REPO_COUNT"
     # MINOR 4: the receipt carries the TIMESTAMP, the CANDIDATES-FILE path and
@@ -1429,6 +2227,7 @@ EOF
     # provable AT THE READER LAYER: a reader recomputes it from the candidate
     # file and proves the fence saw exactly that set.
     printf '# timestamp=%s\n' "$TS"
+    printf '# host_facts_sha256=%s\n' "$HOST_FACTS_SHA"
     printf '# candidates-file=%s\n' "$CANDIDATES_FILE"
     printf '# candidate-set-digest=%s\n' "$CAND_SET_DIGEST"
     printf '# sources: roots=%s census_files=%s census_paths=%s census_repos=%s repo_args=%s repo_args_repos=%s\n' \
@@ -1484,6 +2283,10 @@ else
         if _is_protected "$cand" lex "$cand_lex" || _is_protected "$cand" res "$cand_res"; then
             verdict="REFUSED_PROTECTED"
             reason="protected_path"
+        fi
+        if [ "$verdict" = "FENCE_OK" ] && [ "$HOST_FACTS_STATUS" != "ok" ]; then
+            verdict="REFUSED_HOST_UNRESOLVED"
+            reason="host_facts_unresolved"
         fi
         # B1: an EMPTY repo set refuses EVERY candidate (never "there was
         # nothing to refuse"). Checked AFTER git_missing, which is the more
@@ -1592,11 +2395,18 @@ EOF
                 reason="repo_working_tree"
             fi
         fi
+        if [ "$verdict" = "FENCE_OK" ]; then
+            if _is_live_commission "$cand" "$cand_lex" "$cand_res"; then
+                verdict="REFUSED_LIVE_COMMISSION"
+                reason=$_LC_REASON
+                [ -n "$reason" ] || reason="live_commission"
+            fi
+        fi
         # only refusals
         if [ "$verdict" != "FENCE_OK" ]; then
             case "$verdict" in
-                REFUSED_ENUMERATION_ERROR) HAS_ENUM_ERROR=1 ;;
-                REFUSED_PROTECTED|REFUSED_LINKED_WORKTREE|REFUSED_REGISTERED_WORKTREE) HAS_REFUSAL=1 ;;
+                REFUSED_ENUMERATION_ERROR|REFUSED_HOST_UNRESOLVED) HAS_ENUM_ERROR=1 ;;
+                REFUSED_PROTECTED|REFUSED_LINKED_WORKTREE|REFUSED_REGISTERED_WORKTREE|REFUSED_LIVE_COMMISSION) HAS_REFUSAL=1 ;;
             esac
             printf '%s FENCE class=%s path=%s verdict=%s reason=%s\n' "$TS" "$CLASS_LABEL" "$cand" "$verdict" "$reason"
         fi

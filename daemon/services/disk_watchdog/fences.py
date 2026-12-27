@@ -111,8 +111,12 @@ escape is the path that can run the productive lane that lifts it.)
 from __future__ import annotations
 
 import logging
+import os
 import re
+import socket
+import sys
 import time
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -158,20 +162,253 @@ _KIND_TOKEN_RE = re.compile(r"kind=([a-z][a-z-]*)")
 #: there (anchored; a mid-line or backticked token does NOT match).
 _TRAILING_META_RE = re.compile(r"(?s)(?:\s*<meta>.*?</meta>)+\s*$")
 
-#: The never-reclaimable set + fence text — CARRIED VERBATIM in every
-#: commission (the class-admissibility contract the agent must honor).
-NEVER_RECLAIMABLE: tuple[str, ...] = (
-    "Android system.img images",
-    "AVD qcow2 images",
-    "/home/nea/reclaim-archive",
-)
+#: Host-facts source (shared with the sh fence) — single source of truth.
+def _host_facts_path() -> Path:
+    env = os.environ.get("DISK_SWEEP_FENCE_HOST_FACTS")
+    if env:
+        return Path(env)
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).parent / "scripts" / "maintenance" / "disk_sweep_host_facts"
+    # repo-root relative
+    here = Path(__file__).resolve()
+    # daemon/services/disk_watchdog/fences.py -> repo root
+    repo_root = here.parents[3]
+    return repo_root / "scripts" / "maintenance" / "disk_sweep_host_facts"
+
+
+def _resolve_host_key() -> str:
+    env = os.environ.get("DISK_SWEEP_FENCE_HOST")
+    if env:
+        return env
+    # Pure-Python resolution (no subprocess): os.uname().nodename / socket,
+    # reduced to the short form (strip the domain) to match `hostname -s`.
+    try:
+        node = os.uname().nodename
+        if node:
+            return node.split(".")[0]
+    except Exception:  # noqa: BLE001
+        # uname unavailable on some platforms → fall back to socket.gethostname(); an unresolved key still fails closed downstream
+        pass
+    try:
+        node = socket.gethostname()
+        if node:
+            return node.split(".")[0]
+    except Exception:  # noqa: BLE001
+        return ""
+    return ""
+
+
+#: The control characters a host-facts record may NEVER carry. TAB is the
+#: only allowed control character (it is a separator); the single trailing
+#: CR of a CRLF line is stripped BEFORE this check, so a SECOND CR is
+#: rejected here. DEL, NEL, U+2028 and U+2029 are rejected as well - they
+#: are not C0 controls, but they are never part of a path.
+_FACTS_CTRL_RE = re.compile("[\x00-\x08\x0b-\x1f\x7f\u0085\u2028\u2029]")
+
+#: The glob metacharacters a host-facts record may NEVER carry: a wildcard
+#: in a host key or a protected path would NARROW the protected set (the
+#: shell parser disables pathname expansion, so the two parsers would
+#: otherwise disagree about the very same file).
+_FACTS_GLOB_CHARS: tuple[str, ...] = ("*", "?", "[")
+
+#: The ASCII tokeniser: a host-facts record is split on SPACE/TAB ONLY.
+#: ``str.split()`` (the default) ALSO splits on the UNICODE whitespace
+#: (NBSP, U+2000-U+200A, U+202F, U+205F, U+3000), while the shell fence
+#: tokenises on IFS (SP/TAB) - so the daemon side used to NARROW a record
+#: the shell side read literally (one-directional: the protected set the
+#: daemon resolved was NOT the one the fence enforced). Both parsers now
+#: use the SAME ASCII rule, so a Unicode whitespace byte is PART of the
+#: token it appears in, never a separator.
+_FACTS_TOKEN_RE = re.compile(r"[ \t]+")
+
+
+def _facts_lines(text: str) -> list[str]:
+    """Split a host-facts file into records.
+
+    The file is split on ``"\\n"`` ONLY - ``str.splitlines()`` also splits
+    on \\x0b, \\x0c, \\u2028 ... and a record must never be split by a
+    control byte. AT MOST ONE trailing CR is stripped (CRLF) - NEVER
+    ``rstrip`` and NEVER ``splitlines``: a record that ends in a literal
+    "r" must KEEP it (the shell parser used to strip it, which silently
+    truncated every such record).
+    """
+    out = []
+    for raw in text.split("\n"):
+        if raw.endswith("\r"):
+            raw = raw[:-1]
+        out.append(raw)
+    return out
+
+
+def _parse_host_facts(host_key: str) -> tuple[tuple[str, ...], str]:
+    """Return (protected_tuple, status) where status in {ok, unresolved, empty, malformed}.
+
+    The RECORD RULES are identical to the shell fence's
+    (``scripts/maintenance/disk_sweep_fence.sh``) - the two parsers read the
+    SAME file and MUST agree, record for record:
+
+    * the file is split on ``"\\n"`` ONLY; AT MOST ONE trailing CR is
+      stripped (CRLF). A bare-CR line (a CR and nothing else) is BLANK;
+    * a record is tokenised on ASCII SPACE/TAB ONLY. A UNICODE whitespace
+      byte (NBSP, U+2000-U+200A, U+202F, U+205F, U+3000) is PART of the
+      token it appears in, NEVER a separator - the shell fence scopes IFS
+      to SP/TAB for the same reason, so the two parsers can never disagree
+      about where a record's tokens end;
+    * a NUL byte anywhere in the file makes it MALFORMED (the shell `read`
+      drops a NUL silently, so the shell side checks the file as a whole);
+    * the source must be a REGULAR READABLE FILE - a directory (or a
+      missing file) is MALFORMED, never an empty protected set;
+    * a control character (any C0 control except TAB, plus DEL, NEL,
+      U+2028 and U+2029) or a glob metacharacter (``*``, ``?``, ``[``)
+      anywhere in a record makes the file MALFORMED - a record that
+      cannot be evaluated literally must never narrow the protected set;
+    * host keys are SPACE separated - ONE KEY PER TOKEN. A comma is NOT a
+      separator: ``nea,mac`` is ONE (unknown) key => malformed;
+    * the host keys are validated against the WHOLE file, so a host key
+      declared AFTER the record that references it (a FORWARD reference)
+      is accepted: the key IS declared in the file.
+    """
+    path = _host_facts_path()
+    if not path.is_file():
+        return (), "malformed"
+    try:
+        # newline="" - NO universal-newline translation. The default text
+        # mode rewrites "\r\n" AND a lone "\r" into "\n", which would hide
+        # the very bytes this parser has to see (a bare CR, a second CR).
+        with path.open("r", newline="") as fh:
+            text = fh.read()
+    except (OSError, UnicodeDecodeError):
+        # a facts file that cannot be read or decoded is malformed - never
+        # a silently empty protected set.
+        return (), "malformed"
+    host_records = []
+    protected_records = []
+    root_records = []
+    malformed = False
+    for raw in _facts_lines(text):
+        # CONTROL CHARACTERS: rejected BEFORE the trim, so a trailing
+        # control byte can never be silently trimmed away.
+        if _FACTS_CTRL_RE.search(raw):
+            malformed = True
+            continue
+        # trim SP/TAB only - every other whitespace byte is a control
+        # character and was already rejected.
+        line = raw.strip(" \t")
+        if not line:
+            continue
+        if line.startswith("#"):
+            continue
+        # reject inline comments (fail-closed)
+        if "#" in line:
+            malformed = True
+            continue
+        # reject glob metacharacters (fail-closed)
+        if any(ch in line for ch in _FACTS_GLOB_CHARS):
+            malformed = True
+            continue
+        parts = [t for t in _FACTS_TOKEN_RE.split(line) if t]
+        if parts[0] == "host":
+            if len(parts) < 2:
+                malformed = True
+                continue
+            host_records.append(parts[1:])
+        elif parts[0] in ("protected", "root"):
+            # keys = leading tokens up to first /-prefixed token; path = remainder
+            kw = parts[0]
+            toks = parts[1:]
+            keys = []
+            path_tokens = []
+            in_path = False
+            for t in toks:
+                if not in_path and t.startswith("/"):
+                    in_path = True
+                if in_path:
+                    path_tokens.append(t)
+                else:
+                    keys.append(t)
+            if not keys or not path_tokens:
+                malformed = True
+                continue
+            path_val = " ".join(path_tokens)
+            if kw == "protected":
+                protected_records.append((keys, path_val))
+            else:
+                # the root records are not part of the daemon-side protected
+                # set, but their host keys are validated all the same (the
+                # shell parser validates both kinds).
+                root_records.append((keys, path_val))
+        else:
+            malformed = True
+    if malformed:
+        return (), "malformed"
+    # Validate that every host key referenced in protected/root records is
+    # declared - against the WHOLE file, so a FORWARD reference (a key
+    # declared later in the file) is accepted.
+    for records in (protected_records, root_records):
+        for keys, _pth in records:
+            for k in keys:
+                if not any(k == hr[0] or k in hr[1:] for hr in host_records):
+                    return (), "malformed"
+    # resolve canonical host
+    canonical = None
+    for hr in host_records:
+        primary = hr[0]
+        aliases = hr[1:]
+        if host_key == primary or host_key in aliases:
+            canonical = primary
+            break
+    if canonical is None:
+        return (), "unresolved"
+    # collect protected paths
+    protected = []
+    for hosts, pth in protected_records:
+        applies = False
+        for h in hosts:
+            prim = h
+            for hr in host_records:
+                if h == hr[0] or h in hr[1:]:
+                    prim = hr[0]
+                    break
+            if prim == canonical:
+                applies = True
+                break
+        if applies:
+            protected.append(pth)
+    if not protected:
+        return (), "empty"
+    return tuple(protected), "ok"
+
+
+def resolve_host_facts(host_key: str | None = None) -> tuple[bool, str]:
+    """Re-resolve host facts at call time (fresh). Returns (unresolved_bool, status)."""
+    hk = host_key if host_key is not None else _resolve_host_key()
+    _, status = _parse_host_facts(hk)
+    return (status != "ok"), status
+
+
+_HOST_KEY = _resolve_host_key()
+_HOST_PROTECTED, HOST_FACTS_STATUS = _parse_host_facts(_HOST_KEY)
+HOST_FACTS_UNRESOLVED = HOST_FACTS_STATUS != "ok"
+
+# Import-time snapshot (stale until restart); destructive gate re-resolves via resolve_host_facts() (M4).
+#: The never-reclaimable set + fence text — CARRIED VERBATIM in every commission (the class-admissibility contract the agent must honor).
+if HOST_FACTS_UNRESOLVED:
+    NEVER_RECLAIMABLE: tuple[str, ...] = ()
+else:
+    NEVER_RECLAIMABLE: tuple[str, ...] = _HOST_PROTECTED
+
 RECENCY_FLOOR_H = 48
 CLASS_RULINGS_DATE = "2026-12-05"
+
+if HOST_FACTS_UNRESOLVED:
+    _never_line = "PROTECTED SET UNRESOLVED - reclamation forbidden"
+else:
+    _never_line = "; ".join(NEVER_RECLAIMABLE)
 
 FENCE_TEXT = (
     "CLASS ADMISSIBILITY (binding fence — carry verbatim):\n"
     "- NEVER reclaimable (never delete, never compress, never move): "
-    + "; ".join(NEVER_RECLAIMABLE)
+    + _never_line
     + ".\n"
     f"- Recency floor: files newer than {RECENCY_FLOOR_H}h are OUT of "
     "scope for any reclaim decision.\n"
@@ -283,6 +520,13 @@ def extract_kind_token(text: str | None) -> str | None:
     if not text:
         return None
     stripped = _TRAILING_META_RE.sub("", text.rstrip())
+    # str.splitlines() is KEPT here on purpose: this is the kind-token
+    # grammar, NOT the host-facts record grammar. The token is defined as
+    # the final NON-EMPTY LINE of the commission, and a control byte
+    # (VT/FF/NEL/U+2028) IS a line separator in that grammar - so a
+    # commission whose final line is "kind=<token>" + a control byte still
+    # carries its token. The host-facts parser (::_parse_host_facts) uses
+    # the opposite rule ("\n" ONLY) and the two are separate contracts.
     lines = stripped.splitlines()
     while lines and not lines[-1].strip():
         lines.pop()
