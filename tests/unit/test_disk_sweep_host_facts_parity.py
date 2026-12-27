@@ -117,6 +117,26 @@ CASES = {
     # A bare-CR line (a CR and nothing else) is BLANK - the documented
     # choice, identical in both parsers.
     "bare_cr_line": "host nea\r\n\r\nprotected nea /p\r\n",
+    # --- FIX ROUND 2 (G2): a record this parser cannot evaluate literally
+    #     must never NARROW the protected set -> malformed, in BOTH parsers.
+    "glob_star": "host nea\nprotected nea /p/*\n",
+    "glob_question": "host nea\nprotected nea /p/?.txt\n",
+    "glob_bracket": "host nea\nprotected nea /p/[abc]\n",
+    "control_vtab": "host nea\nprotected nea /p\x0b\n",
+    "control_formfeed": "host nea\nprotected nea /p\x0c\n",
+    "control_line_separator": "host nea\nprotected nea /p\u2028\n",
+    "control_cr_inside": "host nea\nprotected nea /p\rmore\n",
+    "control_double_cr": "host nea\r\r\nprotected nea /p\n",
+    # A host key declared AFTER the record that references it (a FORWARD
+    # reference): the key IS declared in the file, so both parsers accept
+    # it (the keys are validated against the WHOLE file).
+    "forward_host_ref": "protected nea /p\nhost nea\n",
+    # Host keys are SPACE separated - ONE KEY PER TOKEN: a comma is NOT a
+    # separator, so "nea,other" is ONE unknown key => malformed.
+    "comma_joined_key": "host nea\nprotected nea,other /p\n",
+    # A ROOT record with an unknown host key is malformed in BOTH parsers
+    # (the daemon-side parser ignores the root PATHS, never their keys).
+    "root_unknown_key": "host nea\nprotected nea /p\nroot unknownhost /r\n",
 }
 
 

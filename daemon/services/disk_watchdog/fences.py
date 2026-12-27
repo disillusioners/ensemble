@@ -198,32 +198,93 @@ def _resolve_host_key() -> str:
     return ""
 
 
+#: The control characters a host-facts record may NEVER carry. TAB is the
+#: only allowed control character (it is a separator); the single trailing
+#: CR of a CRLF line is stripped BEFORE this check, so a SECOND CR is
+#: rejected here. DEL, NEL, U+2028 and U+2029 are rejected as well - they
+#: are not C0 controls, but they are never part of a path.
+_FACTS_CTRL_RE = re.compile("[\x00-\x08\x0b-\x1f\x7f\u0085\u2028\u2029]")
+
+#: The glob metacharacters a host-facts record may NEVER carry: a wildcard
+#: in a host key or a protected path would NARROW the protected set (the
+#: shell parser disables pathname expansion, so the two parsers would
+#: otherwise disagree about the very same file).
+_FACTS_GLOB_CHARS = ("*", "?", "[")
+
+
+def _facts_lines(text: str):
+    """Split a host-facts file into records.
+
+    The file is split on ``"\\n"`` ONLY - ``str.splitlines()`` also splits
+    on \\x0b, \\x0c, \\u2028 ... and a record must never be split by a
+    control byte. AT MOST ONE trailing CR is stripped (CRLF) - NEVER
+    ``rstrip`` and NEVER ``splitlines``: a record that ends in a literal
+    "r" must KEEP it (the shell parser used to strip it, which silently
+    truncated every such record).
+    """
+    out = []
+    for raw in text.split("\n"):
+        if raw.endswith("\r"):
+            raw = raw[:-1]
+        out.append(raw)
+    return out
+
+
 def _parse_host_facts(host_key: str):
-    """Return (protected_tuple, status) where status in {ok, unresolved, empty, malformed}."""
+    """Return (protected_tuple, status) where status in {ok, unresolved, empty, malformed}.
+
+    The RECORD RULES are identical to the shell fence's
+    (``scripts/maintenance/disk_sweep_fence.sh``) - the two parsers read the
+    SAME file and MUST agree, record for record:
+
+    * the file is split on ``"\\n"`` ONLY; AT MOST ONE trailing CR is
+      stripped (CRLF). A bare-CR line (a CR and nothing else) is BLANK;
+    * a control character (any C0 control except TAB, plus DEL, NEL,
+      U+2028 and U+2029) or a glob metacharacter (``*``, ``?``, ``[``)
+      anywhere in a record makes the file MALFORMED - a record that
+      cannot be evaluated literally must never narrow the protected set;
+    * host keys are SPACE separated - ONE KEY PER TOKEN. A comma is NOT a
+      separator: ``nea,mac`` is ONE (unknown) key => malformed;
+    * the host keys are validated against the WHOLE file, so a host key
+      declared AFTER the record that references it (a FORWARD reference)
+      is accepted: the key IS declared in the file.
+    """
     path = _host_facts_path()
     if not path.is_file():
         return (), "malformed"
     try:
-        text = path.read_text()
-    except OSError:
+        # newline="" - NO universal-newline translation. The default text
+        # mode rewrites "\r\n" AND a lone "\r" into "\n", which would hide
+        # the very bytes this parser has to see (a bare CR, a second CR).
+        with path.open("r", newline="") as fh:
+            text = fh.read()
+    except (OSError, UnicodeDecodeError):
+        # a facts file that cannot be read or decoded is malformed - never
+        # a silently empty protected set.
         return (), "malformed"
     host_records = []
     protected_records = []
+    root_records = []
     malformed = False
-    for raw in text.split("\n"):
-        # "\n" ONLY: str.splitlines() also splits on \x0b, \x0c, \u2028 ... and
-        # a record must never be split by a control byte. AT MOST ONE trailing
-        # CR is stripped (CRLF) - NEVER rstrip/splitlines: a record that ends
-        # in a literal "r" must KEEP it (the sh parser used to strip it).
-        if raw.endswith("\r"):
-            raw = raw[:-1]
-        line = raw.strip()
+    for raw in _facts_lines(text):
+        # CONTROL CHARACTERS: rejected BEFORE the trim, so a trailing
+        # control byte can never be silently trimmed away.
+        if _FACTS_CTRL_RE.search(raw):
+            malformed = True
+            continue
+        # trim SP/TAB only - every other whitespace byte is a control
+        # character and was already rejected.
+        line = raw.strip(" \t")
         if not line:
             continue
         if line.startswith("#"):
             continue
         # reject inline comments (fail-closed)
         if "#" in line:
+            malformed = True
+            continue
+        # reject glob metacharacters (fail-closed)
+        if any(ch in line for ch in _FACTS_GLOB_CHARS):
             malformed = True
             continue
         parts = line.split()
@@ -250,32 +311,25 @@ def _parse_host_facts(host_key: str):
                 malformed = True
                 continue
             path_val = " ".join(path_tokens)
-            # validate host keys declared
-            for k in keys:
-                known = False
-                for hr in host_records:
-                    if k == hr[0] or k in hr[1:]:
-                        known = True
-                        break
-                if not known:
-                    malformed = True
-                    break
-            if malformed:
-                continue
             if kw == "protected":
-                hosts = []
-                for k in keys:
-                    hosts.append(k)
-                # support comma-separated keys
-                split_hosts = []
-                for h in hosts:
-                    split_hosts.extend(h.split(","))
-                protected_records.append((split_hosts, path_val))
-            # root ignored for daemon protected set
+                protected_records.append((keys, path_val))
+            else:
+                # the root records are not part of the daemon-side protected
+                # set, but their host keys are validated all the same (the
+                # shell parser validates both kinds).
+                root_records.append((keys, path_val))
         else:
             malformed = True
     if malformed:
         return (), "malformed"
+    # Validate that every host key referenced in protected/root records is
+    # declared - against the WHOLE file, so a FORWARD reference (a key
+    # declared later in the file) is accepted.
+    for records in (protected_records, root_records):
+        for keys, _pth in records:
+            for k in keys:
+                if not any(k == hr[0] or k in hr[1:] for hr in host_records):
+                    return (), "malformed"
     # resolve canonical host
     canonical = None
     for hr in host_records:
@@ -448,6 +502,13 @@ def extract_kind_token(text: str | None) -> str | None:
     if not text:
         return None
     stripped = _TRAILING_META_RE.sub("", text.rstrip())
+    # str.splitlines() is KEPT here on purpose: this is the kind-token
+    # grammar, NOT the host-facts record grammar. The token is defined as
+    # the final NON-EMPTY LINE of the commission, and a control byte
+    # (VT/FF/NEL/U+2028) IS a line separator in that grammar - so a
+    # commission whose final line is "kind=<token>" + a control byte still
+    # carries its token. The host-facts parser (::_parse_host_facts) uses
+    # the opposite rule ("\n" ONLY) and the two are separate contracts.
     lines = stripped.splitlines()
     while lines and not lines[-1].strip():
         lines.pop()

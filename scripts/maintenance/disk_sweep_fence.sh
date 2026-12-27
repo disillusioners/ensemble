@@ -200,6 +200,12 @@ set -u
 # B4: a CR from a CRLF-encoded argument or candidate file must never ride
 # into a path. $_CR is produced by the printf BUILTIN (no fork).
 _CR=$(printf '\r')
+# The Unicode line separators and NEL are NEVER [[:cntrl:]] in the C
+# locale, so they need their own bytes to be rejected by the host-facts
+# parser (the daemon-side parser rejects the same characters).
+_U2028=$(printf '\342\200\250')
+_U2029=$(printf '\342\200\251')
+_NEL=$(printf '\302\205')
 # hoisted binary lookups (one fork each at startup; per-path calls then stay
 # off the fork path)
 RP_BIN=""
@@ -360,6 +366,26 @@ HOST-PROTECTED SET (host-keyed via scripts/maintenance/disk_sweep_host_facts):
   The protected paths are those listed for the resolved host in the facts
   file (e.g. /home/nea/... on nea, /Users/.../agents-ensemble on mac).
   --protected ADDS to this set; there is NO switch that turns it off.
+
+HOST-FACTS FILE FORMAT (scripts/maintenance/disk_sweep_host_facts). The
+SAME file is parsed by the daemon-side resolver
+(daemon/services/disk_watchdog/fences.py::_parse_host_facts) and the two
+parsers MUST agree - record for record, status for status:
+  host <primary> [alias...]
+  protected <hostkey> [<hostkey>...] <path>
+  root <hostkey> [<hostkey>...] <path>
+  * host keys are SPACE separated - ONE KEY PER TOKEN. A comma is NOT a
+    separator: "nea,mac" is ONE (unknown) key => the file is malformed.
+  * the host keys are validated against the WHOLE file, so a host key
+    declared AFTER the record that references it (a FORWARD reference) is
+    accepted: the key IS declared in the file.
+  * the file is split on "\n" ONLY; AT MOST ONE trailing CR is stripped
+    (CRLF). A bare-CR line (a CR and nothing else) is BLANK.
+  * a control character (any C0 control except TAB, plus DEL, NEL, U+2028
+    and U+2029) or a glob metacharacter ("*", "?", "[") anywhere in a
+    record makes the file MALFORMED. A record this parser cannot evaluate
+    literally must never NARROW the protected set (a narrowed protected
+    set is a FALSE CLEAR).
 
 Reason values (the COMPLETE emitted set - pinned by a test that compares this
 list, as a set, against every reason literal in the script):
@@ -906,27 +932,66 @@ ROOT_RECORDS=""
 # fully quoted list, so a path with a space survives the round trip).
 _hf_saved_args=$(for _hf_a in "$@"; do printf "'%s' " "$(printf '%s' "$_hf_a" | sed "s/'/'\\\\''/g")"; done)
 # parse
+# GLOBBING IS DISABLED for the whole facts block: every record is
+# tokenised with an UNQUOTED `set --`, so a host key or a protected path
+# that carries a wildcard would otherwise be PATHNAME-EXPANDED into
+# whatever the current directory happens to hold. The flag state is
+# restored on the way out (a fence must not change the caller's options).
+case "$-" in
+    *f*) _hf_noglob_was=1 ;;
+    *) _hf_noglob_was=0 ;;
+esac
+set -f
+# LC_ALL=C for the whole block: the control-character class and the
+# whitespace class must be the C-locale ones, so that this parser and the
+# daemon-side Python parser agree BYTE for BYTE.
+_hf_lc_was="${LC_ALL-}"
+_hf_lc_set="${LC_ALL+set}"
+LC_ALL=C
+export LC_ALL
 if [ ! -r "$HOST_FACTS_FILE" ]; then
     HOST_FACTS_STATUS="malformed"
 else
     _hf_malformed=0
     while IFS= read -r _hf_line || [ -n "$_hf_line" ]; do
-        # strip AT MOST ONE trailing CR (CRLF). The idiom is
-        # "${_hf_line%"$_CR"}" - NEVER "${_hf_line%\r}": inside a
+        # strip AT MOST ONE trailing CR (CRLF). NEVER use the "%" form
+        # with a backslash-escaped "r" as the pattern: inside a
         # parameter-expansion pattern a backslash escapes the next
-        # character, so "%\r" strips a LITERAL "r" and every record ending
-        # in "r" (a protected path, a host key) was silently truncated.
+        # character, so that form strips a LITERAL "r" and every record
+        # ending in "r" (a protected path, a host key) was silently
+        # truncated.
         _hf_line="${_hf_line%"$_CR"}"
-        # skip blanks/comments
+        # CONTROL CHARACTERS: rejected BEFORE the trim, so a trailing
+        # control byte can never be silently trimmed away. TAB is the only
+        # control character allowed (it is a separator). DEL, NEL, U+2028
+        # and U+2029 are never [[:cntrl:]] in the C locale, so they get
+        # their own test.
         case "$_hf_line" in
-            ''|*[![:space:]]*) ;;  # non-blank handled below
+            *[[:cntrl:]]*)
+                _hf_probe=$(printf '%s' "$_hf_line" | tr -d '\t')
+                case "$_hf_probe" in
+                    *[[:cntrl:]]*) _hf_malformed=1; continue ;;
+                esac
+                ;;
         esac
+        case "$_hf_line" in
+            *"$_U2028"*|*"$_U2029"*|*"$_NEL"*) _hf_malformed=1; continue ;;
+        esac
+        # trim (SP/TAB only - every other whitespace byte is a control
+        # character and was already rejected)
         _hf_trimmed=$(printf '%s' "$_hf_line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         [ -z "$_hf_trimmed" ] && continue
         case "$_hf_trimmed" in \#*) continue ;; esac
         # reject inline comments (fail-closed)
         case "$_hf_trimmed" in
             *\#*) _hf_malformed=1; continue ;;
+        esac
+        # reject GLOB METACHARACTERS (fail-closed): a host key or a
+        # protected path that carries a wildcard is a record this parser
+        # cannot evaluate literally, and a narrowed protected set is a
+        # FALSE CLEAR.
+        case "$_hf_trimmed" in
+            *'*'*|*'?'*|*'['*) _hf_malformed=1; continue ;;
         esac
         set -- $_hf_trimmed
         case "$1" in
@@ -1036,20 +1101,13 @@ if [ "$HOST_FACTS_STATUS" = "ok" ]; then
         done
         _path="$*"
         _hosts="${_hosts# }"
-        # hosts may be comma or space separated (already split by set); handle commas
+        # host keys are SPACE separated - ONE KEY PER TOKEN. A comma is NOT
+        # a separator: "nea,mac" is ONE (unknown) key and the key validation
+        # above rejects it, so the comma path was UNREACHABLE.
         _match=0
-        for _h in $(printf '%s' "$_hosts" | tr ',' ' '); do
+        for _h in $_hosts; do
             if [ "$_h" = "$HOST_CANONICAL" ]; then _match=1; break; fi
-            # alias resolution: check if _h shares a host record with canonical
-            while IFS= read -r _hr2; do
-                [ -n "$_hr2" ] || continue
-                case "$_hr2" in
-                    *" $HOST_CANONICAL "*|*" $HOST_CANONICAL") ;;
-                esac
-            done <<EOF
-$HOST_RECORDS
-EOF
-            # simpler: search host records
+            # alias resolution: the key is an ALIAS of the canonical host
             while IFS= read -r _hr2; do
                 [ -n "$_hr2" ] || continue
                 set -- $_hr2
@@ -1084,8 +1142,10 @@ EOF
         done
         _path="$*"
         _hosts="${_hosts# }"
+        # host keys are SPACE separated - ONE KEY PER TOKEN (see the
+        # protected-collection pass above).
         _match=0
-        for _h in $(printf '%s' "$_hosts" | tr ',' ' '); do
+        for _h in $_hosts; do
             if [ "$_h" = "$HOST_CANONICAL" ]; then _match=1; break; fi
             while IFS= read -r _hr2; do
                 [ -n "$_hr2" ] || continue
@@ -1109,6 +1169,16 @@ EOF
     done <<EOF
 $ROOT_RECORDS
 EOF
+fi
+
+# restore the shell state the facts block changed (the block above is the
+# only place that tokenises records, so the restore happens here)
+if [ "$_hf_noglob_was" -eq 0 ]; then set +f; fi
+if [ -n "$_hf_lc_set" ]; then
+    LC_ALL="$_hf_lc_was"
+    export LC_ALL
+else
+    unset LC_ALL
 fi
 
 # restore the positional parameters the facts parser consumed
