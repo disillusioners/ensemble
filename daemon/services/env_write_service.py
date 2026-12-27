@@ -33,7 +33,12 @@ file carries live keys. Here the tmp is created ``O_EXCL`` at 0600,
 explicitly ``chmod``-ed to 0600 (umask-independent), renamed, and the
 target's mode is re-asserted at 0600 after the rename. The directory
 is fsynced. On ANY failure BEFORE the rename the tmp is unlinked and
-the target is byte-identical.
+the target is byte-identical (``env-write-failed``). A failure AFTER
+the rename (the target's re-assert chmod or the directory fsync) is a
+DIFFERENT outcome, reported truthfully: the rename has already landed,
+so the target carries the NEW bytes — the outcome is
+``env-write-applied-cleanup-failed`` with ``ok=True``, and the audit
+still runs because the write happened.
 
 THE WHOLE FILE is rewritten: every other line is preserved
 byte-for-byte (order included), the first line matching ``KEY=`` (or
@@ -81,6 +86,13 @@ STATUS_ROOT_UNRESOLVED = "env-root-unresolved"
 STATUS_OUTSIDE_ROOT = "env-path-outside-install-root"
 STATUS_VALUE_INVALID = "env-value-invalid"
 STATUS_WRITE_FAILED = "env-write-failed"
+#: A failure AFTER the rename: the write LANDED (the target carries the
+#: new bytes, no tmp exists) but a post-write cleanup step failed — the
+#: target's re-assert ``chmod`` or the directory ``fsync``. ``ok=True``
+#: (the write happened) and the audit still runs; only the cleanup is
+#: unproven. NEVER reported as ``env-write-failed`` — that would claim
+#: the target is byte-identical, which is false here.
+STATUS_APPLIED_CLEANUP_FAILED = "env-write-applied-cleanup-failed"
 
 
 @dataclass(frozen=True)
@@ -93,7 +105,9 @@ class EnvWriteOutcome:
     value (``None`` when the key was absent). ``restart_required`` is
     True only for a completed write — an operational env key is read
     from the process environment at use time, so it needs a restart to
-    take effect.
+    take effect. A completed write includes
+    ``env-write-applied-cleanup-failed``: the content landed (the
+    rename completed); only a post-write chmod/fsync failed there.
     """
 
     ok: bool
@@ -191,6 +205,25 @@ def _rewrite_env_bytes(
     return b"".join(out), before
 
 
+class _PostRenameFailure(Exception):
+    """A failure AFTER the rename — the new content is ALREADY in place.
+
+    Raised by :func:`_atomic_write_0600` ONLY for the post-rename phase
+    (the target's re-assert ``chmod`` or the directory ``fsync``): at
+    that point ``os.replace`` has completed, so the target carries the
+    new bytes and the tmp no longer exists. The caller must NOT report
+    ``env-write-failed`` (its detail claims byte-identical, which is
+    FALSE here) — it reports ``env-write-applied-cleanup-failed`` with
+    ``ok=True``. The ORIGINAL exception is carried so the outcome detail
+    can name the real failure type (e.g. ``OSError``), not this wrapper.
+    """
+
+    def __init__(self, cause: BaseException) -> None:
+        super().__init__(f"post-rename cleanup failed: {cause}")
+        self.cause = cause
+        self.cause_type = type(cause).__name__
+
+
 def _atomic_write_0600(target: Path, payload: bytes, tmp: Path) -> None:
     """Write ``payload`` to ``target`` atomically, at mode 0600.
 
@@ -200,8 +233,12 @@ def _atomic_write_0600(target: Path, payload: bytes, tmp: Path) -> None:
     TARGET's mode is re-asserted after the rename. The directory is
     fsynced so the rename is durable.
 
-    Raises on any failure — the caller unlinks the tmp and leaves the
-    target byte-identical.
+    A failure BEFORE the rename raises as-is — the caller unlinks the
+    tmp and the target is byte-identical. A failure in the POST-RENAME
+    phase (the target chmod or the directory fsync) raises
+    :class:`_PostRenameFailure` — the rename has already landed, so the
+    target carries the NEW bytes and no tmp exists; the caller reports
+    ``env-write-applied-cleanup-failed``, never ``env-write-failed``.
     """
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
@@ -213,12 +250,16 @@ def _atomic_write_0600(target: Path, payload: bytes, tmp: Path) -> None:
         os.close(fd)
     os.chmod(str(tmp), 0o600)
     os.replace(str(tmp), str(target))
-    os.chmod(str(target), 0o600)
-    dir_fd = os.open(str(target.parent), os.O_RDONLY)
+    # ── the POST-RENAME phase: the target already carries the new bytes ──
     try:
-        os.fsync(dir_fd)
-    finally:
-        os.close(dir_fd)
+        os.chmod(str(target), 0o600)
+        dir_fd = os.open(str(target.parent), os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    except Exception as exc:  # noqa: BLE001 — every post-rename failure is typed
+        raise _PostRenameFailure(exc) from exc
 
 
 def _journal_audit(
@@ -354,6 +395,30 @@ def write_env_key(
     )
     try:
         _atomic_write_0600(env_file, payload, tmp)
+    except _PostRenameFailure as exc:
+        # The POST-RENAME phase failed — the rename LANDED: the target
+        # carries the new bytes and no tmp exists. Report the truthful
+        # outcome (ok=True), never the byte-identical wording. The audit
+        # below STILL runs, because the write happened.
+        logger.warning(
+            "[EnvWrite] post-write cleanup FAILED (%s) — the rename landed "
+            "and the target carries the new bytes; only the post-write "
+            "chmod/fsync failed",
+            exc.cause_type,
+        )
+        outcome: EnvWriteOutcome = EnvWriteOutcome(
+            ok=True,
+            status=STATUS_APPLIED_CLEANUP_FAILED,
+            key=key,
+            before=before,
+            after=value,
+            restart_required=True,
+            env_path=str(env_file),
+            detail=(
+                "the write landed; only the post-write chmod/fsync failed "
+                f"({exc.cause_type})"
+            ),
+        )
     except Exception as exc:  # noqa: BLE001 — every failure is typed
         try:
             os.unlink(str(tmp))
@@ -366,7 +431,20 @@ def write_env_key(
             before=before,
             env_path=str(env_file),
         )
-    # (7) the audit — one log line + one durable journal event.
+    else:
+        outcome = EnvWriteOutcome(
+            ok=True,
+            status=STATUS_OK,
+            key=key,
+            before=before,
+            after=value,
+            restart_required=True,
+            env_path=str(env_file),
+            detail="written",
+        )
+    # (7) the audit — one log line + one durable journal event. Runs for
+    # BOTH ok=True outcomes: a post-rename cleanup failure does not undo
+    # the write, so the landed write is audited exactly like a clean one.
     logger.warning(
         "[EnvWrite] key=%s before=%s after=%s agent=%s instance=%s "
         "reason=%s target_env=%s",
@@ -379,22 +457,14 @@ def write_env_key(
         target_env,
     )
     _journal_audit(root, key, before, value, actor, instance_id, reason, target_env)
-    return EnvWriteOutcome(
-        ok=True,
-        status=STATUS_OK,
-        key=key,
-        before=before,
-        after=value,
-        restart_required=True,
-        env_path=str(env_file),
-        detail="written",
-    )
+    return outcome
 
 
 __all__ = [
     "ALLOWLIST",
     "EnvWriteOutcome",
     "SECRET_NAME_RE",
+    "STATUS_APPLIED_CLEANUP_FAILED",
     "STATUS_NOT_ALLOWLISTED",
     "STATUS_OK",
     "STATUS_OUTSIDE_ROOT",

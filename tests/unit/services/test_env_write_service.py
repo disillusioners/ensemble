@@ -17,6 +17,10 @@ Coverage:
   collapses to one line, an absent key is appended;
 * the simulated failure BEFORE the rename: the original is byte-identical and
   no tmp file is left behind;
+* the simulated failure AFTER the rename (the target chmod, the directory
+  fsync): the NEW content is already in place — the truthful
+  ``env-write-applied-cleanup-failed`` outcome with ok=True, restart_required
+  True, no tmp left, and the audit still running;
 * the audit: the log line + the durable journal event.
 
 COUNTER-MUTATION: widening the allow-list without the secret-name filter
@@ -35,6 +39,7 @@ import pytest
 from daemon.services import empress_love
 from daemon.services.env_write_service import (
     ALLOWLIST,
+    STATUS_APPLIED_CLEANUP_FAILED,
     STATUS_NOT_ALLOWLISTED,
     STATUS_OK,
     STATUS_OUTSIDE_ROOT,
@@ -402,6 +407,139 @@ class TestFailureBeforeTheRename:
         assert env_file.read_text(encoding="utf-8") == original
         leftovers = [p.name for p in install_root.iterdir() if p.name.startswith(".env.tmp.")]
         assert leftovers == [], leftovers
+
+
+# ── the failure AFTER the rename — the truthful applied-cleanup outcome ───
+
+
+class TestFailureAfterTheRename:
+    """The rename LANDED — the target already carries the new bytes — so a
+    post-write chmod/fsync failure must NOT be reported as the byte-identical
+    ``env-write-failed``: the truthful outcome is
+    ``env-write-applied-cleanup-failed`` with ok=True, and the audit still
+    runs because the write happened."""
+
+    def _preexisting_env(self, install_root: Path) -> Path:
+        env_file = install_root / ".env"
+        env_file.write_text(
+            f"{ALLOWED_KEY}=old\nKEEP=1\n", encoding="utf-8"
+        )
+        return env_file
+
+    def _assert_landed_outcome(
+        self,
+        outcome: object,
+        env_file: Path,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """The shared assertions for BOTH post-rename failure modes."""
+        assert outcome.ok is True
+        assert outcome.status == STATUS_APPLIED_CLEANUP_FAILED
+        assert outcome.restart_required is True
+        assert outcome.before == "old"
+        assert outcome.after == "/tmp/new"
+        assert outcome.env_path == str(env_file.resolve())
+        # The detail names the REAL failure type (not a wrapper class).
+        assert "OSError" in outcome.detail
+        assert "the write landed" in outcome.detail
+        # The NEW content is in place — the write landed.
+        assert env_file.read_text(encoding="utf-8") == (
+            f"{ALLOWED_KEY}=/tmp/new\nKEEP=1\n"
+        )
+        # No tmp file is left behind.
+        leftovers = [
+            p.name
+            for p in env_file.parent.iterdir()
+            if p.name.startswith(".env.tmp.")
+        ]
+        assert leftovers == [], leftovers
+        # The audit STILL runs for a landed write (the standard log line).
+        text = "\n".join(r.getMessage() for r in caplog.records)
+        assert "[EnvWrite]" in text
+        assert f"key={ALLOWED_KEY}" in text
+        assert "after=/tmp/new" in text
+        # The renamed inode carries the tmp's explicitly-asserted 0600.
+        mode = stat.S_IMODE(env_file.stat().st_mode)
+        assert mode == 0o600, oct(mode)
+
+    def test_a_failed_target_chmod_reports_the_landed_write(
+        self,
+        install_root: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Patch the POST-RENAME target ``os.chmod`` (NOT the tmp chmod —
+        the tmp's name carries ``.env.tmp.``) to raise."""
+        env_file = self._preexisting_env(install_root)
+        real_chmod = os.chmod
+
+        def _boom_on_target_chmod(path, mode):
+            if ".env.tmp." not in str(path):
+                raise OSError("simulated post-rename target chmod failure")
+            return real_chmod(path, mode)
+
+        monkeypatch.setattr(os, "chmod", _boom_on_target_chmod)
+        with caplog.at_level("WARNING"):
+            outcome = _write(install_root, key=ALLOWED_KEY, value="/tmp/new")
+        monkeypatch.undo()
+        self._assert_landed_outcome(outcome, env_file, caplog)
+
+    def test_a_failed_directory_fsync_reports_the_landed_write(
+        self,
+        install_root: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Patch the DIRECTORY fsync (the fd opened on the target's parent)
+        to raise — the tmp file's fsync must NOT be affected."""
+        env_file = self._preexisting_env(install_root)
+        real_fsync = os.fsync
+
+        def _boom_on_dir_fsync(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError("simulated directory fsync failure")
+            return real_fsync(fd)
+
+        monkeypatch.setattr(os, "fsync", _boom_on_dir_fsync)
+        with caplog.at_level("WARNING"):
+            outcome = _write(install_root, key=ALLOWED_KEY, value="/tmp/new")
+        monkeypatch.undo()
+        self._assert_landed_outcome(outcome, env_file, caplog)
+
+    def test_the_journal_audit_still_runs_for_a_landed_write(
+        self,
+        install_root: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The durable half of the audit: the journal event is appended even
+        when the post-write cleanup failed — the write happened."""
+        from daemon.tools import upgrade_journal as uj
+
+        uj.journal_init(install_root)
+        uj.ensure_extensions(install_root)
+        self._preexisting_env(install_root)
+        real_fsync = os.fsync
+
+        def _boom_on_dir_fsync(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError("simulated directory fsync failure")
+            return real_fsync(fd)
+
+        monkeypatch.setattr(os, "fsync", _boom_on_dir_fsync)
+        outcome = _write(install_root, key=ALLOWED_KEY, value="/tmp/new")
+        monkeypatch.undo()
+        assert outcome.ok is True
+        assert outcome.status == STATUS_APPLIED_CLEANUP_FAILED
+        data = uj.journal_read(install_root)
+        events = [
+            h
+            for h in data.get("history", [])
+            if h.get("event") == "empress_love_env_write"
+        ]
+        assert len(events) == 1
+        detail = events[0]["detail"]
+        assert f"key={ALLOWED_KEY}" in detail
+        assert "after=/tmp/new" in detail
 
 
 # ── the audit ─────────────────────────────────────────────────────────────
