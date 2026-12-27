@@ -193,6 +193,21 @@ def render_off_text() -> str:
     )
 
 
+def render_unreadable_text() -> str:
+    """The UNREADABLE-state policy text — one line, no trailing newline.
+
+    DISTINCT from the OFF text ON PURPOSE: the OFF text says the
+    OPERATOR disarmed the switch, the unreadable text says the switch
+    could not be READ (a fault, not an act). Both supersede the ON
+    block — the authorizations do not apply either way — but the
+    consumer must be able to tell them apart.
+    """
+    return (
+        "Empress_Love could not be read — treated as OFF until it "
+        "resolves; none of its authorizations apply."
+    )
+
+
 # ── the resolution ───────────────────────────────────────────────────────
 
 
@@ -589,6 +604,7 @@ __all__ = [
     "register_state_callback",
     "render_off_text",
     "render_on_text",
+    "render_unreadable_text",
     "reset_for_tests",
     "reverify_at_boot",
 ]

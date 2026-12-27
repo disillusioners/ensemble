@@ -180,6 +180,136 @@ async def test_empress_love_block_state_in_detection():
     assert empress_love_block_state_in([HumanMessage(content="hi")]) is None
 
 
+# ── the byte cap is ENFORCED (item 3) ──────────────────────────────────────
+#
+# The cap was declared but enforced NOWHERE: the builder rendered the
+# policy text and shipped it, whatever its size. The builder now
+# measures the WRAPPED block and, when it is over the cap, drops whole
+# trailing AUTHORIZED bullets (the ``This never authorizes me`` fences
+# are never touched, a line is never cut in half) until it fits.
+#
+# The NORMAL text is byte-identical to the pre-enforcement shape: the
+# measured values at this tip are the ON body = 1135 bytes and the
+# WRAPPED ON block = 1167 bytes (decisions.md D16) — the existing
+# ``test_byte_cap_on_block`` pins the 1167 and stays green.
+
+
+def test_the_normal_block_is_byte_identical():
+    """The measured values: ON body 1135 bytes, wrapped block 1167."""
+    assert len(empress_love.render_on_text().encode("utf-8")) == 1135
+    msg = build_empress_love_context_message(_on_state(), "inst-1")
+    assert len(msg.content.encode("utf-8")) == 1167
+    assert msg.content == (
+        "[SYSTEM CONTEXT: " + EMPRESS_LOVE_TITLE + "]\n\n"
+        + empress_love.render_on_text()
+    )
+
+
+def test_an_oversized_block_is_trimmed_to_the_cap(monkeypatch, caplog):
+    """An oversized policy text ⇒ the block is trimmed to the cap."""
+    oversized = (
+        "## Empress_Love",
+        "Empress_Love is ON — my Emperor armed it.",
+        "This authorizes me to:",
+        "- Promote a STAGED release — " + ("x" * 1100),
+        "- Change one allow-listed operational environment key — " + ("y" * 1100),
+        "- Read the hourly futurer sweep's advice — " + ("z" * 1100),
+        "This never authorizes me. For these I stop and ask the Emperor:",
+        "- destructive data operations, or deleting data or releases;",
+        "I never arm Empress_Love myself; arming is the Emperor's act.",
+    )
+    monkeypatch.setattr(empress_love, "POLICY_BLOCKS", oversized)
+    with caplog.at_level("WARNING", logger=LOGGER_NAME):
+        msg = build_empress_love_context_message(_on_state(), "inst-1")
+    size = len(msg.content.encode("utf-8"))
+    assert size <= EMPRESS_LOVE_BLOCK_MAX_BYTES, size
+    # EXACTLY ONE warning.
+    trimmed = [
+        r.getMessage()
+        for r in caplog.records
+        if "block trimmed" in r.getMessage()
+    ]
+    assert len(trimmed) == 1, trimmed
+    assert trimmed[0] == (
+        f"[Empress_Love] block trimmed to {size} bytes "
+        f"(cap {EMPRESS_LOVE_BLOCK_MAX_BYTES})"
+    )
+    # The fences are NEVER trimmed, and the dropped bullets are GONE
+    # (whole bullets — never a mid-line cut).
+    assert (
+        "- destructive data operations, or deleting data or releases;"
+        in msg.content
+    )
+    assert "This never authorizes me" in msg.content
+    assert ("y" * 1100) not in msg.content
+    assert ("z" * 1100) not in msg.content
+    assert ("x" * 1100) in msg.content
+
+
+def test_an_oversized_block_with_nothing_droppable_is_reported_once(
+    monkeypatch, caplog
+):
+    """The RESIDUAL: nothing is droppable ⇒ the block is returned AS
+    MEASURED (over the cap) with ONE warning — never a silent cut,
+    never an exception."""
+    oversized = (
+        "## Empress_Love",
+        "Empress_Love is ON — " + ("q" * 4000),
+        "This authorizes me to:",
+        "I never arm Empress_Love myself; arming is the Emperor's act.",
+    )
+    monkeypatch.setattr(empress_love, "POLICY_BLOCKS", oversized)
+    with caplog.at_level("WARNING", logger=LOGGER_NAME):
+        msg = build_empress_love_context_message(_on_state(), "inst-1")
+    size = len(msg.content.encode("utf-8"))
+    assert size > EMPRESS_LOVE_BLOCK_MAX_BYTES, size
+    trimmed = [
+        r.getMessage()
+        for r in caplog.records
+        if "block trimmed" in r.getMessage()
+    ]
+    assert len(trimmed) == 1, trimmed
+    # The body is returned as measured — nothing was silently dropped.
+    assert ("q" * 4000) in msg.content
+
+
+# ── the distinct supersede wording (item 6) ───────────────────────────────
+#
+# The OFF body ("the operator disarmed it") and the UNREADABLE body
+# ("could not be read") are DIFFERENT facts: a fault is not an act. Both
+# SUPERSEDE the ON block, and the consumer's detection helper maps
+# either of them to "off" (a delivered supersede).
+
+
+async def test_a_prior_on_block_is_superseded_by_the_unreadable_body():
+    """Prior ON + an unreadable state ⇒ the UNREADABLE line (not the
+    disarm line)."""
+    on_msg = build_empress_love_context_message(_on_state(), "inst-1")
+    assert empress_love_block_state_in([on_msg]) == "on"
+    unreadable_msg = build_empress_love_context_message(
+        _unreadable_state(), "inst-1"
+    )
+    # The same stable id ⇒ the supersede lands IN PLACE.
+    assert unreadable_msg.id == on_msg.id
+    assert empress_love.render_unreadable_text() in unreadable_msg.content
+    assert empress_love.render_off_text() not in unreadable_msg.content
+    assert empress_love.render_on_text() not in unreadable_msg.content
+    # A delivered supersede ⇒ "off" (never "on").
+    assert empress_love_block_state_in([unreadable_msg]) == "off"
+
+
+async def test_a_confident_off_block_carries_the_disarm_line():
+    """Prior ON + a confident OFF ⇒ the disarm line (not the unreadable
+    line)."""
+    on_msg = build_empress_love_context_message(_on_state(), "inst-1")
+    assert empress_love_block_state_in([on_msg]) == "on"
+    off_msg = build_empress_love_context_message(_off_state(), "inst-1")
+    assert off_msg.id == on_msg.id
+    assert empress_love.render_off_text() in off_msg.content
+    assert empress_love.render_unreadable_text() not in off_msg.content
+    assert empress_love_block_state_in([off_msg]) == "off"
+
+
 # ── the data-driven-text pin (plan R3) ─────────────────────────────────────
 #
 # The policy text is DATA-DRIVEN from ``empress_love.POLICY_BLOCKS``: no

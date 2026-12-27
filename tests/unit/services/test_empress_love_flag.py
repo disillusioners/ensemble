@@ -79,6 +79,13 @@ OFF_TEXT = (
     "authorizations apply."
 )
 
+#: The EXACT UNREADABLE-state text (DISTINCT from the OFF text: a
+#: fault, not an operator act).
+UNREADABLE_TEXT = (
+    "Empress_Love could not be read — treated as OFF until it resolves; "
+    "none of its authorizations apply."
+)
+
 
 # ── fixtures ─────────────────────────────────────────────────────────────
 
@@ -684,6 +691,17 @@ class TestPolicy:
 
     def test_render_off_text_is_byte_exact(self) -> None:
         assert empress_love.render_off_text() == OFF_TEXT
+
+    def test_render_unreadable_text_is_byte_exact(self) -> None:
+        """The UNREADABLE body is DISTINCT from the OFF body."""
+        assert empress_love.render_unreadable_text() == UNREADABLE_TEXT
+        # One line, no trailing newline.
+        assert not empress_love.render_unreadable_text().endswith("\n")
+        assert "\n" not in empress_love.render_unreadable_text()
+        # The two supersede bodies never overlap.
+        assert empress_love.render_off_text() not in UNREADABLE_TEXT
+        assert UNREADABLE_TEXT not in empress_love.render_off_text()
+        assert "render_unreadable_text" in empress_love.__all__
 
     def test_the_rendered_numbers_come_from_the_constants(self) -> None:
         """The prose is rendered FROM the constants — a constant change
