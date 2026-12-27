@@ -243,10 +243,65 @@ class TestSuccessPath:
         assert payload["applies_at"] == "next daemon restart"
         assert payload["live"] is False
         assert "system_restart" in payload["note"]
+        # The FIRST sentence of the note is STATUS-CONDITIONAL: a clean
+        # write may claim the 0600 atomic rewrite; the landed-but-
+        # cleanup-failed write may NOT (that is the exact claim the
+        # operator must be able to check).
+        assert "rewritten atomically at mode 0600" in payload["note"]
+        assert "the write landed" not in payload["note"]
         env_file = fake_install / ".env"
         assert env_file.read_text(encoding="utf-8") == (
             f"{ALLOWED_KEY}=/home/nea/ensemble-src\n"
         )
+
+    async def test_a_cleanup_failed_write_does_not_claim_the_file_was_rewritten(
+        self, fake_install: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A write that LANDED but whose post-write chmod/fsync failed is
+        NOT a clean success (``env-write-applied-cleanup-failed``): the
+        note must NOT claim the 0600 atomic rewrite, and the marker line
+        must LEAD the rendered output."""
+        from daemon.services import env_write_service
+        from daemon.services.env_write_service import EnvWriteOutcome
+
+        monkeypatch.setenv("ENSEMBLE_SELF_ENV", "live")
+        _arm(monkeypatch)
+
+        def _cleanup_failed(*_args, **_kwargs):
+            return EnvWriteOutcome(
+                ok=True,
+                status=env_write_service.STATUS_APPLIED_CLEANUP_FAILED,
+                key=ALLOWED_KEY,
+                before=None,
+                after="/home/nea/ensemble-src",
+                restart_required=True,
+                env_path=str(fake_install / ".env"),
+                detail="chmod failed after replace",
+            )
+
+        monkeypatch.setattr(
+            env_write_service, "write_env_key", _cleanup_failed
+        )
+        out = await _call()
+        marker = (
+            "NOTE: env-write-applied-cleanup-failed — "
+            "chmod failed after replace\n"
+        )
+        assert out.startswith(marker)
+        payload = json.loads(out[len(marker):])
+        note = payload["note"]
+        # The reviewed wording is quoted in lower case in the review
+        # notes; the note's sentence is capitalized — compare the
+        # case-insensitively so the assertion pins the WORDING, not the
+        # sentence-initial capitalization.
+        assert (
+            "the write landed; the post-write chmod/fsync failed — "
+            "verify the .env mode (expected 0600)"
+        ) in note.lower()
+        assert "rewritten atomically" not in note
+        assert payload["status"] == "env-write-applied-cleanup-failed"
+        assert payload["detail"] == "chmod failed after replace"
+        assert payload["ok"] is True
 
     async def test_a_non_allow_listed_key_is_refused_by_the_write_path(
         self, fake_install: Path, monkeypatch: pytest.MonkeyPatch

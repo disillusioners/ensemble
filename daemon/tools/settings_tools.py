@@ -766,6 +766,22 @@ Use tool_help("settings_env_set") for details."""
                     f"{outcome.env_path or 'unresolved'}) — nothing was "
                     "written.",
                 )
+            # The FIRST sentence of the note is STATUS-CONDITIONAL. An
+            # ``env-write-applied-cleanup-failed`` write LANDED (the
+            # rename completed) but its post-write chmod/fsync did not —
+            # claiming "the env file was rewritten atomically at mode
+            # 0600" there would be FALSE (the mode is exactly what the
+            # operator has to check), so the note asks for that check.
+            if outcome.status == "ok":
+                write_sentence = (
+                    "The env file was rewritten atomically at mode 0600 "
+                    "(every other line preserved byte-for-byte)."
+                )
+            else:
+                write_sentence = (
+                    "The write landed; the post-write chmod/fsync failed "
+                    "— verify the .env mode (expected 0600)."
+                )
             payload = {
                 "ok": True,
                 "status": outcome.status,
@@ -780,13 +796,11 @@ Use tool_help("settings_env_set") for details."""
                 "actor": actor,
                 "target_env": target_env,
                 "note": (
-                    "The env file was rewritten atomically at mode 0600 "
-                    "(every other line preserved byte-for-byte). The key "
-                    "is read from the process environment at use time, so "
-                    "it takes effect at the next daemon restart — the "
-                    "restart is a SEPARATE, separately bounded verb "
-                    "(system_restart with authorize_by=\"empress_love\" "
-                    "under the same flag)."
+                    f"{write_sentence} The key is read from the process "
+                    "environment at use time, so it takes effect at the "
+                    "next daemon restart — the restart is a SEPARATE, "
+                    "separately bounded verb (system_restart with "
+                    "authorize_by=\"empress_love\" under the same flag)."
                 ),
             }
             # A write that LANDED but whose post-write cleanup failed is
