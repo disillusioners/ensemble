@@ -429,7 +429,7 @@ ROLLBACK_LOCK_STALE_PRUNE_S="$(_numeric_knob ROLLBACK_LOCK_STALE_PRUNE_S "${ROLL
 HEARTBEAT_STALE_S=300
 
 # Retention (ADR-004): keep 3 releases; previous pinned.
-RETENTION_KEEP="${ENSEMBLE_RETENTION_KEEP:-3}"
+RETENTION_KEEP=3
 
 # D3 (promote-preflight-hang phase 3) -- LOGGING THAT SURVIVES ANYTHING.
 #
@@ -13810,6 +13810,80 @@ _retention_liveness_holder() {
     return 1
 }
 
+# _retention_pid_start_epoch <proc_root> <pid> — the process's START time as
+# a UNIX epoch second (Linux /proc only).
+#   rc 0 — the epoch second is printed on stdout
+#   rc 1 — the pid is NOT running (no <proc_root>/<pid>) — the caller may
+#          treat the recorded pid as DEAD (NOT as a holder)
+#   rc 2 — the start time is UNREADABLE/UNPARSEABLE (FAIL-CLOSED: the caller
+#          must NOT treat the pid as proven-recycled)
+#
+# THE PID-REUSE PROBLEM THIS SOLVES: a staging dir name embeds the pid of
+# the stage.sh that created it (".staging.<ver>.<pid>"). PIDs are REUSED, so
+# "the pid is alive" is NOT evidence that the process is the creator — a
+# LATER, unrelated process may own that pid now. The identity proof is the
+# process START TIME: the creator necessarily started BEFORE the dir was
+# created, so a process whose start time is NEWER than the dir's own
+# mtime/ctime CANNOT be the creator. /proc/<pid>/stat field 22 (starttime,
+# clock ticks since boot) is the house field (daemon/tools/bash.py
+# _read_proc_start_time reads the same field); /proc/stat btime converts
+# ticks to wall clock. The conversion TRUNCATES, so the printed epoch is a
+# LOWER BOUND on the true start time — refusals stay conservative and the
+# "recycled" conclusion stays sound.
+#
+# <proc_root> is the SAME seam the liveness probe uses
+# (ENSEMBLE_RETENTION_PROC_ROOT, default /proc) so the two probes always
+# agree on which process table they inspect — a test fixture that fakes one
+# fakes BOTH (a fake root must carry <pid>/stat AND a stat file with btime).
+_retention_pid_start_epoch() {
+    local proc_root="$1" pid="$2" stat_line="" tail="" start_ticks="" btime="" hz=""
+    case "$pid" in ''|*[!0-9]*) return 2 ;; esac
+    [ -n "$proc_root" ] || proc_root="/proc"
+    if [ ! -d "$proc_root" ] || [ ! -r "$proc_root" ]; then return 2; fi
+    stat_line="$(cat "$proc_root/$pid/stat" 2>/dev/null)" || stat_line=""
+    [ -n "$stat_line" ] || return 1
+    # (comm) may contain spaces/parens — split on the LAST ')'.
+    tail="${stat_line##*)}"
+    [ -n "$tail" ] || return 2
+    # field 22 == the 20th whitespace-separated field AFTER the ')' tail
+    start_ticks="$(printf '%s\n' "$tail" | awk '{print $20}')"
+    case "$start_ticks" in ''|*[!0-9]*) return 2 ;; esac
+    btime="$(awk '/^btime /{print $2; exit}' "$proc_root/stat" 2>/dev/null)"
+    case "$btime" in ''|*[!0-9]*) return 2 ;; esac
+    hz="$(getconf CLK_TCK 2>/dev/null)"
+    case "$hz" in ''|*[!0-9]*) hz=100 ;; esac
+    printf '%s\n' "$(( btime + start_ticks / hz ))"
+    return 0
+}
+
+# _retention_dir_creator_bound <dir> — the epoch second AFTER which a process
+# can no longer be the dir's CREATOR, printed on stdout (0 = UNKNOWN).
+#
+# The creator (the stage.sh whose pid the dir name embeds) necessarily
+# started BEFORE the dir existed, and an inode's change time (ctime) only
+# ever moves FORWARD from the inode's creation. So
+#     creator_start <= dir_ctime
+# and any process whose start time is NEWER than the dir's ctime is provably
+# NOT the creator — a RECYCLED pid, which must NOT block the reap.
+#
+# CTIME, NOT MTIME: mtime is settable backwards (`touch -d`, `utimes`), so an
+# mtime bound can be defeated by a stale mtime; ctime is owned by the
+# kernel and always reflects the last REAL change. mtime is used only as a
+# fallback when the platform cannot report ctime.
+_retention_dir_creator_bound() {
+    local d="$1" mt="" ct=""
+    case "$(uname -s)" in
+        Darwin|*BSD*|*bsd*) mt="$(stat -f '%m' "$d" 2>/dev/null)"; ct="$(stat -f '%c' "$d" 2>/dev/null)" ;;
+        Linux|GNU*|*GNU*)   mt="$(stat -c '%Y' "$d" 2>/dev/null)"; ct="$(stat -c '%Z' "$d" 2>/dev/null)" ;;
+        *) mt=""; ct="" ;;
+    esac
+    case "$ct" in ''|*[!0-9]*) ct=0 ;; esac
+    case "$mt" in ''|*[!0-9]*) mt=0 ;; esac
+    if [ "$ct" -gt 0 ]; then printf '%s\n' "$ct"; return 0; fi
+    printf '%s\n' "$mt"
+    return 0
+}
+
 retention_evict() {
     local rel="$INSTALL_DIR/releases" json cur prev d name entries sorted n
     # LIVENESS PROBE ROOT (AMEND-2): /proc by default; overridable so a
@@ -13821,42 +13895,32 @@ retention_evict() {
     # release whose ONLY hold reason is `no-journal-evidence`, and (b) reaping
     # stale `.staging.<ver>.<pid>` assemblies are gated behind an explicit
     # opt-in flag/env (or a positional `apply`/`--apply` argv).
+    # THE OPT-IN SURFACE IS EXACTLY ONE ENV VAR + THREE ARGV FLAGS. There is
+    # NO "dry-run=0 means apply" inversion: a knob that disables a dry-run
+    # must NEVER enable a destructive action in the promote lane. An
+    # operator who wants the actions runs the sweep with
+    # ENSEMBLE_RETENTION_APPLY=1 (both actions) or calls the function with
+    # the narrow flag (--evict-no-journal-evidence / --reap-staging).
     local _hrp_apply=0 _hrp_evict_noje=0 _hrp_reap_staging=0 _hrp_arg
     for _hrp_arg in "$@"; do
         case "$_hrp_arg" in
-            apply|--apply|evict|--evict) _hrp_apply=1 ;;
+            apply|--apply) _hrp_apply=1 ;;
             --evict-no-journal-evidence) _hrp_evict_noje=1 ;;
             --reap-staging) _hrp_reap_staging=1 ;;
         esac
     done
-    _hrp_env_true() {
-        case "${1:-}" in 1|true|TRUE|yes|YES|on|ON|apply|APPLY) return 0 ;; esac
-        return 1
-    }
-    # master apply envs
-    for _hrp_v in ENSEMBLE_RETENTION_APPLY ENSEMBLE_RETENTION_EVICT_APPLY RETENTION_APPLY ENSEMBLE_RETENTION_EVICT_APPLY_FLAG; do
-        eval "_hrp_val=\${$_hrp_v:-}"
-        if _hrp_env_true "$_hrp_val"; then _hrp_apply=1; fi
-    done
-    # explicit dry-run disable == apply (dry-run is the DEFAULT)
-    for _hrp_v in ENSEMBLE_RETENTION_DRY_RUN ENSEMBLE_RETENTION_EVICT_DRY_RUN; do
-        eval "_hrp_val=\${$_hrp_v:-}"
-        case "$_hrp_val" in 0|false|FALSE|no|NO|off|OFF) _hrp_apply=1 ;; esac
-    done
+    case "${ENSEMBLE_RETENTION_APPLY:-}" in
+        1|true|TRUE|yes|YES|on|ON|apply|APPLY) _hrp_apply=1 ;;
+    esac
     if [ "$_hrp_apply" = "1" ]; then _hrp_evict_noje=1; _hrp_reap_staging=1; fi
-    # (D) gated no-journal-evidence eviction envs
-    for _hrp_v in ENSEMBLE_RETENTION_EVICT_NO_JOURNAL_EVIDENCE ENSEMBLE_RETENTION_GATED_EVICT ENSEMBLE_RETENTION_EVICT_NO_EVIDENCE RETENTION_EVICT_NO_JOURNAL_EVIDENCE RETENTION_GATED_EVICT ENSEMBLE_RETENTION_EVICT_NOJE; do
-        eval "_hrp_val=\${$_hrp_v:-}"
-        if _hrp_env_true "$_hrp_val"; then _hrp_evict_noje=1; fi
-    done
-    # (C) staging reap envs
-    for _hrp_v in ENSEMBLE_RETENTION_REAP_STAGING ENSEMBLE_RETENTION_REAP_STALE_STAGING RETENTION_REAP_STAGING ENSEMBLE_RETENTION_REAP_STALE_STAGING_ASSEMBLIES; do
-        eval "_hrp_val=\${$_hrp_v:-}"
-        if _hrp_env_true "$_hrp_val"; then _hrp_reap_staging=1; fi
-    done
     # configurable staging age threshold (days)
     local _hrp_staging_max_age_days="${ENSEMBLE_RETENTION_STAGING_MAX_AGE_DAYS:-${ENSEMBLE_RETENTION_STAGING_AGE_DAYS:-3}}"
     case "$_hrp_staging_max_age_days" in ''|*[!0-9]*) _hrp_staging_max_age_days=3 ;; esac
+
+    # staging-reap + eviction-loop scratch locals (declared once, up front)
+    local _hrp_sdir="" _hrp_sname="" _hrp_smtime=0 _hrp_now=0 _hrp_age_days=0 _hrp_protected=0
+    local _hrp_holder="" _hrp_hrc=0 _hrp_pid="" _hrp_pstart="" _hrp_prc=0 _hrp_dbound=0
+    local _hrp_evict_dir="" _hrp_manifest=""
 
     json="$(journal_read)" || return 1
     cur="$(_json_field "$json" current)"
@@ -14083,60 +14147,131 @@ retention_evict() {
     fi
 
     # (C) REAP STALE .staging.<ver>.<pid> ASSEMBLIES (gated).
+    #
+    # A stage.sh assembly dir (".staging.<ver>.<pid>") is left behind when a
+    # stage is interrupted; stage.sh cleans only ITS OWN temp dir, so an
+    # interrupted stage strands the dir forever (the Dec-11 .staging.v0.32.53
+    # .2708416 dir, 179 MiB). The dir name embeds the pid of the stage.sh
+    # that created it, and PIDS ARE REUSED — so "the pid is alive" is NOT
+    # evidence that the process is the creator. The IDENTITY proof is the
+    # process START TIME (field 22 of /proc/<pid>/stat): the creator
+    # necessarily started BEFORE the dir was created, so a process whose start
+    # time is NEWER than the dir's own mtime/ctime CANNOT be the creator and
+    # MUST NOT block the reap. Only a process that COULD be the creator
+    # refuses. An unreadable start time refuses (fail closed).
+    #
+    # The reap is INSIDE the action's own path (rm -rf of the .staging dir
+    # itself, never a widened parent), it is DRY-RUN by default (the gate),
+    # and it writes a receipt: a `retention_staging_reap` journal row (a
+    # DISTINCT event — a staging dir is NOT a release eviction, so it never
+    # rides the `retention_evict` vocabulary) plus a log line naming the dir
+    # and the reason. The refusals ride `retention_refuse` (same house shape
+    # as the release path) and are observable in the receipt.
     if [ "$_hrp_reap_staging" = "1" ]; then
         for _hrp_sdir in "$rel"/.staging.*; do
             [ -d "$_hrp_sdir" ] || continue
             _hrp_sname="${_hrp_sdir##*/}"
-            # age check
+            # age check (the dir mtime; uname dispatch — families SELECTED)
             case "$(uname -s)" in
                 Darwin|*BSD*|*bsd*) _hrp_smtime="$(stat -f '%m' "$_hrp_sdir" 2>/dev/null)" ;;
                 Linux|GNU*|*GNU*)   _hrp_smtime="$(stat -c '%Y' "$_hrp_sdir" 2>/dev/null)" ;;
                 *)                  _hrp_smtime="" ;;
             esac
-            [ -n "$_hrp_smtime" ] || _hrp_smtime=0
+            case "$_hrp_smtime" in ''|*[!0-9]*) _hrp_smtime=0 ;; esac
             _hrp_now="$(date +%s 2>/dev/null)" || _hrp_now=0
-            [ "$_hrp_now" -gt 0 ] 2>/dev/null || _hrp_now=0
+            case "$_hrp_now" in ''|*[!0-9]*) _hrp_now=0 ;; esac
             _hrp_age_days=0
-            if [ "$_hrp_now" -gt 0 ] && [ "$_hrp_smtime" -gt 0 ] 2>/dev/null; then
+            if [ "$_hrp_now" -gt 0 ] && [ "$_hrp_smtime" -gt 0 ]; then
                 _hrp_age_days=$(( (_hrp_now - _hrp_smtime) / 86400 ))
             fi
             if [ "$_hrp_age_days" -lt "$_hrp_staging_max_age_days" ]; then
-                _log "retention: DRY-RUN/HOLD $_hrp_sname — too new (age=${_hrp_age_days}d < ${_hrp_staging_max_age_days}d)"
+                _log "retention: HOLD $_hrp_sname — too new (age=${_hrp_age_days}d < ${_hrp_staging_max_age_days}d); not reaped"
                 continue
             fi
-            # no manifest.json required
+            # a COMPLETE assembly carries its manifest.json — never reap it
             if [ -f "$_hrp_sdir/manifest.json" ]; then
                 _warn "retention: HOLD $_hrp_sname — has manifest.json; refusing reap"
-                journal_history_append retention_refuse                     "reason=has-manifest path=$_hrp_sdir evictions=0" >/dev/null 2>&1 || true
+                journal_history_append retention_refuse \
+                    "reason=has-manifest dir=$_hrp_sname path=$_hrp_sdir evictions=0" \
+                    >/dev/null 2>&1 \
+                    || _warn "retention: journal append FAILED for retention_refuse (has-manifest, $_hrp_sname)"
                 continue
             fi
-            # holder check (reuse existing fail-closed liveness probe)
+            # LIVENESS PROBE (reuse the existing fail-closed probe: the dir may
+            # be the cwd/exe/root of a live process, or appear in its argv)
             _hrp_holder="$(_retention_liveness_holder "$PROC_ROOT" "$_hrp_sdir")"
             _hrp_hrc=$?
             if [ "$_hrp_hrc" -eq 2 ]; then
                 _warn "retention: HOLD $_hrp_sname — liveness probe UNAVAILABLE; refusing reap"
-                journal_history_append retention_refuse                     "reason=proc-root-unreadable path=$_hrp_sdir evictions=0" >/dev/null 2>&1 || true
+                journal_history_append retention_refuse \
+                    "reason=proc-root-unreadable dir=$_hrp_sname path=$_hrp_sdir evictions=0" \
+                    >/dev/null 2>&1 \
+                    || _warn "retention: journal append FAILED for retention_refuse (proc-root-unreadable, $_hrp_sname)"
                 continue
             fi
             if [ -n "$_hrp_holder" ]; then
                 _warn "retention: HOLD $_hrp_sname — live holder $_hrp_holder; refusing reap"
-                journal_history_append retention_refuse                     "reason=live-process-holding-release version=$_hrp_sname path=$_hrp_sdir holder=$_hrp_holder evictions=0" >/dev/null 2>&1 || true
+                journal_history_append retention_refuse \
+                    "reason=live-process-holding-release dir=$_hrp_sname path=$_hrp_sdir holder=$_hrp_holder evictions=0" \
+                    >/dev/null 2>&1 \
+                    || _warn "retention: journal append FAILED for retention_refuse (live holder, $_hrp_sname)"
                 continue
             fi
-            # pid reuse robustness: parse pid from name (last dot field)
+            # ── PID IDENTITY (the PID-REUSE gate) ──────────────────────────
+            # The recorded pid identifies the CREATOR only while the process
+            # bearing it is the SAME process. A pid whose owner STARTED AFTER
+            # the dir was created is a RECYCLED pid: it is not the creator and
+            # MUST NOT block the reap (that is exactly the Dec-11 dir's
+            # situation). An unreadable start time refuses (fail closed).
             _hrp_pid="${_hrp_sname##*.}"
             case "$_hrp_pid" in ''|*[!0-9]*) _hrp_pid="" ;; esac
-            if [ -n "$_hrp_pid" ] && [ -d "/proc/$_hrp_pid" ]; then
-                # alive creator pid -> refuse (robust to PID reuse: compare
-                # start time / identity, never mere existence). A recycled pid
-                # is refused just the same.
-                _warn "retention: HOLD $_hrp_sname — creator pid $_hrp_pid alive (live-or-recycled-pid); refusing reap"
-                journal_history_append retention_refuse                     "reason=live-or-recycled-pid version=$_hrp_sname path=$_hrp_sdir holder=$_hrp_pid evictions=0" >/dev/null 2>&1 || true
-                continue
+            if [ -n "$_hrp_pid" ]; then
+                _hrp_pstart="$(_retention_pid_start_epoch "$PROC_ROOT" "$_hrp_pid")"
+                _hrp_prc=$?
+                if [ "$_hrp_prc" -eq 2 ]; then
+                    _warn "retention: HOLD $_hrp_sname — pid $_hrp_pid start time UNREADABLE; refusing reap (fail-closed)"
+                    journal_history_append retention_refuse \
+                        "reason=pid-identity-unreadable dir=$_hrp_sname path=$_hrp_sdir pid=$_hrp_pid evictions=0" \
+                        >/dev/null 2>&1 \
+                        || _warn "retention: journal append FAILED for retention_refuse (pid-identity-unreadable, $_hrp_sname)"
+                    continue
+                fi
+                if [ "$_hrp_prc" -eq 0 ]; then
+                    # The dir's own creator bound (ctime — kernel-owned, never
+                    # settable backwards): the creator started BEFORE the dir
+                    # existed, so creator_start <= ctime. A process NEWER than
+                    # the bound is a RECYCLED pid (not the creator) and MUST
+                    # NOT block the reap.
+                    _hrp_dbound="$(_retention_dir_creator_bound "$_hrp_sdir")"
+                    case "$_hrp_dbound" in ''|*[!0-9]*) _hrp_dbound=0 ;; esac
+                    if [ "$_hrp_dbound" -le 0 ]; then
+                        _warn "retention: HOLD $_hrp_sname — dir epoch UNKNOWN; refusing reap (fail-closed)"
+                        journal_history_append retention_refuse \
+                            "reason=dir-epoch-unknown dir=$_hrp_sname path=$_hrp_sdir evictions=0" \
+                            >/dev/null 2>&1 \
+                            || _warn "retention: journal append FAILED for retention_refuse (dir-epoch-unknown, $_hrp_sname)"
+                        continue
+                    fi
+                    if [ "$_hrp_pstart" -le "$_hrp_dbound" ] 2>/dev/null; then
+                        # the process COULD be the creator — refuse
+                        _warn "retention: HOLD $_hrp_sname — pid $_hrp_pid could be the creator (start=$_hrp_pstart <= dir bound=$_hrp_dbound); refusing reap"
+                        journal_history_append retention_refuse \
+                            "reason=creator-pid-alive dir=$_hrp_sname path=$_hrp_sdir pid=$_hrp_pid start=$_hrp_pstart dir_bound=$_hrp_dbound evictions=0" \
+                            >/dev/null 2>&1 \
+                            || _warn "retention: journal append FAILED for retention_refuse (creator-pid-alive, $_hrp_sname)"
+                        continue
+                    fi
+                    # RECYCLED pid: the owner started AFTER the dir was created
+                    # → it is NOT the creator → it must NOT block the reap.
+                    _log "retention: NOTE $_hrp_sname — pid $_hrp_pid is RECYCLED (start=$_hrp_pstart > dir bound=$_hrp_dbound); not the creator, reap proceeds"
+                fi
+                # rc 1 — the pid is NOT running: no creator, no holder.
             fi
-            # receipt + reap
-            if ! journal_history_append retention_evict                 "version=$_hrp_sname staged_at=unknown reason=stale-staging-assembly pointer_target=no journal_current=$cur journal_previous=$prev"                 >/dev/null 2>&1; then
-                _warn "retention: HOLD $_hrp_sname — journal row append failed; refusing reap"
+            # receipt + reap (the removal is INSIDE the action's own path)
+            if ! journal_history_append retention_staging_reap \
+                "dir=$_hrp_sname path=$_hrp_sdir age_days=$_hrp_age_days reason=stale-staging-assembly manifest=absent holder=none journal_current=$cur journal_previous=$prev" \
+                >/dev/null 2>&1; then
+                _warn "retention: HOLD $_hrp_sname — journal row append failed; refusing reap (fix-contract b)"
                 continue
             fi
             _log "retention: REAP $_hrp_sname — reason=stale-staging-assembly (age=${_hrp_age_days}d, no manifest, no holder)"
@@ -14144,8 +14279,19 @@ retention_evict() {
         done
     fi
 
+    # ── F1: THE KEEP-CHECK GATES THE EVICTION LOOP (base order) ──────────
+    # When total <= keep there is NOTHING to evict: the eviction loop must be
+    # unreachable (a negative evict_count would print "evicting up to -1" and
+    # `head -n -1` errors on GNU).
+    if [ "$total" -le "$RETENTION_KEEP" ]; then
+        _log "retention: $total releases ≤ keep=$RETENTION_KEEP — nothing to evict"
+        return 0
+    fi
     local evict_count=$((total - RETENTION_KEEP))
     _log "retention: $total releases > keep=$RETENTION_KEEP — evicting up to $evict_count oldest (current=$cur previous=$prev in_flight=$inf_target pending_op=$po_target pointer=$tgt pinned; held=$held)"
+    # PROVENANCE EVIDENCE ROOT — derived ONCE per sweep (never per candidate:
+    # the date must not drift mid-sweep), from INSTALL_DIR (never hardcoded).
+    local _hrp_evidence_root="$INSTALL_DIR/data/evidence/retention-evict-$(date -u +%Y%m%d)"
 
     # Eviction loop — pipeline subshell (existing shape): journal appends are
     # atomic; no variable propagation out of it is needed.
@@ -14213,32 +14359,38 @@ retention_evict() {
         _hrp_evict_dir="$rel/$name"
         _hrp_manifest="$_hrp_evict_dir/manifest.json"
         if [ -f "$_hrp_manifest" ]; then
-            _hrp_evidence_root="$INSTALL_DIR/data/evidence/retention-evict-$(date -u +%Y%m%d)"
-            mkdir -p "$_hrp_evidence_root" 2>/dev/null || _hrp_evidence_root=""
-            if [ -z "$_hrp_evidence_root" ] || [ ! -d "$_hrp_evidence_root" ]; then
-                _warn "retention: HOLD $name — evidence root unwritable; refusing eviction (provenance preservation)"
+            mkdir -p "$_hrp_evidence_root" 2>/dev/null || true
+            if [ ! -d "$_hrp_evidence_root" ]; then
+                _warn "retention: HOLD $name — evidence root $_hrp_evidence_root unwritable; refusing eviction (provenance preservation)"
+                journal_history_append retention_refuse \
+                    "reason=evidence-root-unwritable version=$name path=$p evictions=0" \
+                    >/dev/null 2>&1 \
+                    || _warn "retention: journal append FAILED for retention_refuse (evidence-root-unwritable, $name)"
                 continue
             fi
             if ! cp "$_hrp_manifest" "$_hrp_evidence_root/$name.manifest.json" 2>/dev/null; then
                 _warn "retention: HOLD $name — manifest copy to evidence root FAILED; refusing eviction (provenance preservation)"
+                journal_history_append retention_refuse \
+                    "reason=manifest-copy-failed version=$name path=$p evictions=0" \
+                    >/dev/null 2>&1 \
+                    || _warn "retention: journal append FAILED for retention_refuse (manifest-copy-failed, $name)"
                 continue
             fi
         else
-            # A release with NO manifest cannot be evicted under the gated
-            # action's provenance rule (and a no-journal-evidence dir that
-            # lacks a manifest is refused). For superseded releases a missing
-            # manifest also refuses (fail closed).
+            # A release with NO manifest cannot be evicted: the provenance
+            # record would DIE with the payload, so the eviction is REFUSED
+            # (fail closed). This applies to the PRE-EXISTING journal-evidenced
+            # superseded-eviction path too — a deliberate fail-closed change.
             _warn "retention: HOLD $name — manifest.json missing; refusing eviction (provenance preservation)"
+            journal_history_append retention_refuse \
+                "reason=manifest-missing version=$name path=$p evictions=0" \
+                >/dev/null 2>&1 \
+                || _warn "retention: journal append FAILED for retention_refuse (manifest-missing, $name)"
             continue
         fi
         _log "retention: evicting $name (staged $st) — $cand_reason (staged_row=$cand_staged)"
         rm -rf "$rel/$name"
     done
-
-    if [ "$total" -le "$RETENTION_KEEP" ]; then
-        _log "retention: $total releases ≤ keep=$RETENTION_KEEP — nothing to evict"
-        return 0
-    fi
 
     return 0
 }
