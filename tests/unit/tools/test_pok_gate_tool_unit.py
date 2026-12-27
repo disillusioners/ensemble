@@ -1899,12 +1899,10 @@ class TestToolRegistration:
         # merged truth, not any single module branch's projection.
         # +1 `settings_env_set` (2026-12-26, the Empress_Love env-write path
         # — Part 3b: one allow-listed operational env key) => 284.
-        # +1 `futurer_history_read` (2026-12-26): the wave-0 cherry-pick
-        # (f374202af) added the tool to the DYNAMIC block + the category
-        # map but NOT to this frozen-binary fallback — the bidirectional
-        # drift pin was RED at the wave-0 tip. Closed in the same commit
-        # that closes it => 285.
-        assert len(KNOWN_TOOL_NAMES) == 285
+        # +1 `futurer_history_read` (2026-12-26): ... => 285.
+        # +1 `futurer_sweep_tick` (Empress_Love wave 3 Part 4): the ari-only
+        # sweep tick lands in the DYNAMIC + KNOWN blocks => 286.
+        assert len(KNOWN_TOOL_NAMES) == 286
 
     def test_the_registry_has_no_drift(self) -> None:
         from daemon.tools._tool_registry import (

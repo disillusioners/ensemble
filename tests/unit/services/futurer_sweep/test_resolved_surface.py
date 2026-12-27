@@ -410,3 +410,62 @@ def test_real_closure_consult_constructs_reads(manager_with_board):
     assert "board_update" not in names
     # plane tools absent in this construction (no MCP server) — disclosed
     assert not any(n.startswith("plane_") for n in names)
+
+
+# ---------------------------------------------------------------------------
+# Empress_Love wave 3 Part 4 — futurer_sweep_tick resolved-surface pins
+# ---------------------------------------------------------------------------
+
+
+def test_consult_does_not_resolve_futurer_sweep_tick(consult_meta, real_categories, plane_universe):
+    all_names = set()
+    for tools in real_categories.values():
+        all_names.update(tools)
+    all_names |= plane_universe
+    all_names.add("futurer_sweep_tick")
+    resolved = _resolved(consult_meta, real_categories, all_names)
+    assert "futurer_sweep_tick" not in resolved, (
+        "futurer_sweep_tick must NOT be on the consult resolved surface"
+    )
+
+
+def test_ari_resolves_futurer_sweep_tick_on_real_closure(manager_with_board):
+    import daemon.registry as regmod
+    from daemon.registry import AgentRegistry
+    from daemon.tools.instance import create_instance_tools
+
+    reg = AgentRegistry(AGENTS_DIR)
+    reg.discover()
+    regmod._registry = reg
+
+    tools = create_instance_tools(
+        manager_with_board, "inst-ari", "ari", version_tag=None
+    )
+    names = {t.name for t in tools}
+    assert "futurer_sweep_tick" in names, (
+        "ari's resolved surface must contain futurer_sweep_tick"
+    )
+
+
+def test_board_write_arms_absent_from_consult_present_for_ari(
+    consult_meta, real_categories, plane_universe, manager_with_board
+):
+    all_names = set()
+    for tools in real_categories.values():
+        all_names.update(tools)
+    all_names |= plane_universe
+    resolved_consult = _resolved(consult_meta, real_categories, all_names)
+    assert "board_create" not in resolved_consult
+    assert "board_update" not in resolved_consult
+
+    import daemon.registry as regmod
+    from daemon.registry import AgentRegistry
+    from daemon.tools.instance import create_instance_tools
+
+    reg = AgentRegistry(AGENTS_DIR)
+    reg.discover()
+    regmod._registry = reg
+    tools = create_instance_tools(manager_with_board, "inst-ari2", "ari", version_tag=None)
+    names = {t.name for t in tools}
+    assert "board_create" in names
+    assert "board_update" in names

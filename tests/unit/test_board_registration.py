@@ -334,7 +334,7 @@ class TestAllowLists:
             # keep-both): the "disk-watchdog" category appended AFTER
             # "supersession-census" — landing order == meta.json order.
             # The pin's INTENT is unchanged.
-            "ari": ["self-alarm", "view-write", "board-link", "mcp_rpc", "wedge-capture", "notify-user", "pok", "nest-report", "memoir", "prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill", "supersession-census", "disk-watchdog"],
+            "ari": ["self-alarm", "view-write", "board-link", "mcp_rpc", "wedge-capture", "notify-user", "futurer_sweep_tick", "pok", "nest-report", "memoir", "prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill", "supersession-census", "disk-watchdog"],
         }
         for agent_id in BOARD_ALLOW_AGENTS:
             allow = self._allow(agent_id)

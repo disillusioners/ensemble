@@ -323,6 +323,7 @@ from .context_tools import create_context_tools
 from .shared_meta_kv_tools import create_shared_meta_kv_tools
 from .board_tools import create_board_tools
 from .futurer_history import create_futurer_history_tools
+from .futurer_sweep_tools import create_futurer_sweep_tools
 from .self_alarm import create_self_alarm_tools
 from .instance_read import create_instance_read_tools
 from .instance_ops import create_instance_ops_tools, create_instance_retire_tools
@@ -3036,6 +3037,22 @@ def create_futurer_history_tools_if_available(
         return []
     return create_futurer_history_tools(
         board_service,
+        current_instance_id=current_instance_id,
+        agent_id=agent_id,
+        agent_tag=agent_tag,
+    )
+
+def create_futurer_sweep_tools_if_available(
+    manager, current_instance_id: str, agent_id: str, agent_tag: str | None = None
+) -> list:
+    """Create the futurer sweep tick tool when it applies.
+
+    futurer-sweep (Empress_Love wave 3 Part 4) — one ari-only tool
+    ``futurer_sweep_tick``. The FACTORY GATE builds it ONLY for
+    ``agent_id == "ari"``.
+    """
+    return create_futurer_sweep_tools(
+        manager,
         current_instance_id=current_instance_id,
         agent_id=agent_id,
         agent_tag=agent_tag,
@@ -7259,6 +7276,12 @@ Returns:
         manager, current_instance_id, agent_id, agent_tag=version_tag
     )
     tools.extend(futurer_history_tool_list)
+
+    # ── Futurer sweep tick (Empress_Love wave 3 Part 4) ─────────────
+    futurer_sweep_tool_list = create_futurer_sweep_tools_if_available(
+        manager, current_instance_id, agent_id, agent_tag=version_tag
+    )
+    tools.extend(futurer_sweep_tool_list)
 
     # ── Self-alarm tools (ari-tools Phase 2 — the alarm/timer wrapper) ──
     # Same critical list-append pattern as job_tools / scheduling_tool_list

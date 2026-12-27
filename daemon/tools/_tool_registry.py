@@ -92,6 +92,8 @@ DYNAMIC_TOOL_NAMES: frozenset[str] = frozenset({
     # profile names the LITERAL tool name.  Listed here so startup
     # validation knows the name before an instance is built.
     "futurer_history_read",
+    # futurer-sweep (Empress_Love wave 3 Part 4): the ari-only sweep tick.
+    "futurer_sweep_tick",
     # ari-tools Phase 2 (the self-alarm wrapper) — the self_alarm tool is
     # created by the create_self_alarm_tools() factory
     # (daemon/tools/self_alarm.py). The ``self-alarm`` category is
@@ -1494,6 +1496,7 @@ CATEGORY_MODULES: dict[str, str | list[str]] = {
     # (``_tool_registry.py:504-506``); a ``daemon.services.*`` value is
     # NEVER discovered and the exact-equality drift pin fails at boot.
     "futurer-history": "daemon.tools.futurer_history",
+    "futurer-sweep": "daemon.tools.futurer_sweep_tools",
     # ari-tools Phase 2 (the self-alarm wrapper) — the alarm/timer
     # category. PRIVILEGED category (entry #9 of
     # PRIVILEGED_TOOL_CATEGORIES): the empty-allow inherit universe must
@@ -2193,6 +2196,7 @@ KNOWN_TOOL_NAMES: frozenset[str] = frozenset({
     # drift pin was RED at the wave-0 tip. Closed here (the frozen
     # fallback must cover EVERY source-discovered tool).
     "futurer_history_read",
+    "futurer_sweep_tick",
     "settings_get",
     "settings_set",
     "shared_meta_kv",

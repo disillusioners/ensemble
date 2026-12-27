@@ -196,11 +196,8 @@ async def test_empress_love_block_state_in_detection():
 # The "This never authorizes me" list is EXEMPT: those entries name
 # REFUSALS, not verbs.
 #
-# The sweep bullet's verb (``futurer_sweep_tick``) lands in WAVE 3 — that
-# ONE bullet carries a strict xfail, so wave 3's landing turns it into an
-# XPASS => strict => ERROR (the mark must be removed then). The other two
-# bullets are green NOW (wave 2 landed the promote arm, the env-write path
-# and the restart branch).
+# All three authorized bullets are green now (wave 3 landed the sweep
+# tick). The xfail for the sweep bullet has been removed.
 #
 # COUNTER-MUTATION (documented): drop ``authorize_by`` from the restart
 # gate's schema => the env bullet's param-presence assertion REDs (the
@@ -226,10 +223,6 @@ _AUTHORIZED_BULLETS = [
         "Read the hourly futurer sweep",
         ("futurer_sweep_tick",),
         id="sweep",
-        marks=pytest.mark.xfail(
-            strict=True,
-            reason="futurer_sweep_tick lands in wave 3 (Part 4)",
-        ),
     ),
 ]
 
@@ -268,13 +261,15 @@ def _tool_by_name(name: str):
     """The built tool object (the REAL factory closure, not a declaration)."""
     from unittest.mock import MagicMock
 
+    from daemon.tools.futurer_sweep_tools import create_futurer_sweep_tools
     from daemon.tools.settings_tools import create_settings_tools
     from daemon.tools.upgrade_tools import create_upgrade_tools
 
-    # The two factories have different signatures (the upgrade factory
+    # The factories have different signatures (the upgrade factory
     # takes an agent_id; the settings factory does not).
     built = list(create_upgrade_tools(MagicMock(), "inst-pin-1", agent_id="ari"))
     built += list(create_settings_tools(MagicMock(), "inst-pin-1"))
+    built += list(create_futurer_sweep_tools(MagicMock(), agent_id="ari"))
     for tool in built:
         if tool.name == name:
             return tool
@@ -350,6 +345,15 @@ def test_no_authorized_bullet_names_a_refused_verb(bullet_marker, tool_names):
             assert "empress_love" in source, (
                 f"{name!r} does not read the Empress_Love flag — its gate "
                 "must be flag-driven"
+            )
+        elif name == "futurer_sweep_tick":
+            # The sweep tick is authorized by being ari-only; it re-reads
+            # the flag at tick time (UNARMED => zero side effects).
+            import inspect
+
+            source = inspect.getsource(tool.coroutine or tool.func)
+            assert "run_tick" in source, (
+                f"{name!r} must drive the sweep tick"
             )
         else:
             # Every OTHER verb must carry the basis PARAM — a tool whose

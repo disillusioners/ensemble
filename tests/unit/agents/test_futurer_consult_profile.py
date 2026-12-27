@@ -392,6 +392,43 @@ def _check_base_grant_untouched(fx: ProfileFixture) -> None:
     )
 
 
+import re as _re
+
+_READ_PREFIXES = ("get_", "list_", "retrieve_", "count_", "search_", "read_")
+_WRITE_PREFIXES = ("create_", "update_", "delete_", "complete_", "attach_", "add_", "remove_")
+
+
+def _check_plane_verbs_match_catalog(fx: ProfileFixture) -> None:
+    """Y7 — the profile's plane_* verbs are read-only and catalog-backed.
+
+    Every ``plane_*`` name in the profile exists in the captured Plane
+    catalog (``tests/fixtures/plane_catalog.json`` ``sorted_names``) after
+    stripping the ``plane_`` prefix; every name matches a read prefix;
+    NO name matches a write prefix. The profile does NOT carry
+    ``futurer_sweep_tick``.
+    """
+    import json
+
+    catalog = json.loads(PLANE_CATALOG_PATH.read_text(encoding="utf-8"))
+    sorted_names = set(catalog["sorted_names"])
+
+    plane_names = [n for n in fx.allow if n.startswith("plane_")]
+    for name in plane_names:
+        raw = name[len("plane_"):]
+        assert raw in sorted_names, (
+            f"plane verb {name!r} is not in the captured Plane catalog"
+        )
+        assert any(raw.startswith(p) for p in _READ_PREFIXES), (
+            f"plane verb {raw!r} does not match a read prefix"
+        )
+        assert not any(raw.startswith(p) for p in _WRITE_PREFIXES), (
+            f"plane verb {raw!r} matches a write prefix"
+        )
+    assert "futurer_sweep_tick" not in fx.allow, (
+        "the consult profile must not carry futurer_sweep_tick"
+    )
+
+
 def _check_profile_is_the_whole_grant(fx: ProfileFixture) -> None:
     """PIN 7 — the profile carries EXACTLY the three deltas and nothing else.
 
@@ -670,6 +707,10 @@ class TestTheProfileGrant:
     def test_no_delegation_tool_at_all(self) -> None:
         _check_no_delegation_tool_at_all(_real_fixture())
 
+    def test_y7_plane_verbs_match_catalog(self) -> None:
+        fx = _real_fixture()
+        _check_plane_verbs_match_catalog(fx)
+
     def test_the_base_grant_is_untouched(self) -> None:
         _check_base_grant_untouched(_real_fixture())
 
@@ -832,4 +873,19 @@ class TestTheMutationMatrix:
         raise AssertionError(
             "M8: the base grant did NOT red the reads check — the "
             "no-silent-short pin is a tautology"
+        )
+
+    def test_m_y7_adding_a_plane_write_verb_reds(self) -> None:
+        fx = _real_fixture()
+
+        def _add(meta):
+            meta["tools"]["allow"].append("plane_create_label")
+
+        broken = _mutate_allow(fx, _add)
+        try:
+            _check_plane_verbs_match_catalog(broken)
+        except AssertionError:
+            return
+        raise AssertionError(
+            "Y7: adding plane_create_label did NOT red the verb pin"
         )
