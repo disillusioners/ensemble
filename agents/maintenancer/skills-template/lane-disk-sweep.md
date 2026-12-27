@@ -1,5 +1,5 @@
 ---
-version: 1.12.0
+version: 1.13.0
 category: maintenance
 auto_load: false
 ---
@@ -148,7 +148,7 @@ Evidence base: the Emperor's stage-tree rule (Discord, 2026-12-21) - "we have gi
 
 The 2026-12-01 sweep deleted `/tmp/wt-base-c2`, a REGISTERED and DIRTY worktree, because the class rule `base-extract-clone` carried **no git-worktree-registration membership check**. Three uncommitted tester RESULTS edits were unrecoverable (no commits lost; the tip survives in `feature/sonic-sonic-integration`).
 
-**RULE 0 - the registration fence, BEFORE any delete verdict.** For every candidate path, before it can receive a `DELETE_CANDIDATE` verdict, the shell fence (`scripts/maintenance/disk_sweep_fence.sh`) runs and returns one of `REFUSED_PROTECTED` / `REFUSED_ENUMERATION_ERROR` / `REFUSED_LINKED_WORKTREE` / `REFUSED_REGISTERED_WORKTREE` / `FENCE_OK`. A candidate receives a delete verdict ONLY if the fence returns `FENCE_OK`.
+**RULE 0 - the registration fence, BEFORE any delete verdict.** For every candidate path, before it can receive a `DELETE_CANDIDATE` verdict, the shell fence (`scripts/maintenance/disk_sweep_fence.sh`) runs and returns one of `REFUSED_PROTECTED` / `REFUSED_ENUMERATION_ERROR` / `REFUSED_HOST_UNRESOLVED` / `REFUSED_LINKED_WORKTREE` / `REFUSED_REGISTERED_WORKTREE` / `REFUSED_LIVE_COMMISSION` / `FENCE_OK`. A candidate receives a delete verdict ONLY if the fence returns `FENCE_OK`.
 
 **Necessary but not sufficient.** `FENCE_OK` is a verdict about the fence's gates only — protected, enumeration error, linked worktree, registered worktree. It is NOT an authorisation to delete. Passing the fence is necessary; it is never sufficient. A candidate that clears the fence still has to clear every other gate in this skill (recency, liveness, cleanliness, protected set, dirty-tree policy, archive-first) before any deletion. Do not treat `FENCE_OK` as a deletion licence.
 
@@ -201,11 +201,13 @@ Post-B1 (implemented this round, with receipt): the fence refuses on EQUALITY OR
 
 The fence is READ-ONLY BY CONSTRUCTION and FAILS CLOSED: any error while deriving the repo set or listing a repo REFUSES the affected candidates rather than narrowing the set. The code is the authority — if this prose and the fence's behaviour ever disagree, the code wins and the prose is the defect to fix — and **a destructive rule enforced only in prose is not a rule**: that is why the refusal lives in `scripts/maintenance/disk_sweep_fence.sh` and not only here.
 
-- **(0) REFUSED_PROTECTED** - if the candidate is (or is under) a protected path, or its basename is `system.img` or matches `*.qcow2`, refuse with `REFUSED_PROTECTED` / reason `protected_path` (exit 4). The protected set is pinned (no off switch): `/home/nea/reclaim-archive`; the Android `system.img` (4,306,501,632 B = 4.31 GB decimal); the AVD `*.qcow2` (2,082,471,936 B = 2.08 GB decimal); plus the name-pattern backstop and additive `--protected`.
+- **(0) REFUSED_PROTECTED** - if the candidate is (or is under) a protected path, or its basename is `system.img` or matches `*.qcow2`, refuse with `REFUSED_PROTECTED` / reason `protected_path` (exit 4). The protected set is host-keyed via `scripts/maintenance/disk_sweep_host_facts` (no off switch): on the `nea` host it is `/home/nea/reclaim-archive`, the Android `system.img`, the AVD `*.qcow2`, and `/home/nea/opt/vkey-signing`; on this Mac host it is the live install/demo/cache/mod trees; plus the universal basename backstop (`system.img`, `*.qcow2`) and additive `--protected`. The sh fence and the daemon-side fence resolver resolve from the SAME source (one shared facts file).
 - **(2) REFUSED_LINKED_WORKTREE** - a `.git` that is a FILE means a linked worktree; refuse the candidate. (`git worktree add` writes a `.git` FILE pointing at the admin dir; a standalone clone has a `.git` DIRECTORY.)
 - **(3) REFUSED_REGISTERED_WORKTREE** - if the candidate is EQUAL TO or a COMPONENT-WISE DESCENDANT of a path in `git worktree list --porcelain` across the derived house repos, refuse the candidate - REGARDLESS of class match.
 - **(4) FENCE_OK** - otherwise.
 - A class rule is NEVER sufficient on its own. No class may approve a candidate that a registration check refuses.
+
+**Name-mate stem rule (fence 4(b)):** the stem is the candidate basename with its LAST hyphen token removed (e.g. `cs-live-qa` -> `cs-live`); a candidate whose basename has no `-live-` token keeps its full basename as stem, so `cs-build` is NOT a name-mate of `cs-live-qa` by design (different stems). Family matching is substring-per-component and over-keeps (fail-safe): a window applies when the candidate path contains the declared family token, and declared families are matched as substrings of path components.
 
 **The house-repo set is DERIVED, never hardcoded.** It is not only the ensemble repo: `/home/nea/ensemble-src` AND `/home/nea/Code/vkey` (18 registered worktrees as of 2026-12-01, per `git -C /home/nea/Code/vkey worktree list --porcelain` — this 18 is the POST-removal count after the 07:02:45Z-07:10:27Z window; the 72 is the PRE-removal count at 05:14Z; the live value is measured at run time) plus the other Code repos. Derive the set at run time.
 
@@ -213,9 +215,9 @@ The fence is READ-ONLY BY CONSTRUCTION and FAILS CLOSED: any error while derivin
 
 **No worktree may ever be registered under `/tmp`.** `/tmp` scratch is an approved regenerable class, so a `/tmp` cleaner can take a registered worktree.
 
-## PROTECTED SET - extended, never reclaimable
+## PROTECTED SET - extended, never reclaimable (host-keyed)
 
-The protected set above (`9router*`, `v0*sidecars-preserved`, systemd/snap-private, `.X11-unix`) is extended by three entries:
+The protected set is resolved from `scripts/maintenance/disk_sweep_host_facts` (single source of truth shared by the sh fence and the daemon). On an unresolved host key, an empty protected list, or a malformed facts source the fence REFUSES EVERY candidate (fail-closed) and never falls through to an empty set. The protected set above (`9router*`, `v0*sidecars-preserved`, systemd/snap-private, `.X11-unix`) is extended by the host-keyed entries:
 
 | Protected path | Size | Why |
 |---|---|---|
@@ -270,7 +272,7 @@ scripts/ to integrity_verify would widen the promote's integrity gate,
 which is the Emperor's ceremony surface, and is outside this commission's
 scope.
 
-The fence FAILS CLOSED. It returns one of five verdicts per candidate — `REFUSED_PROTECTED`, `REFUSED_ENUMERATION_ERROR`, `REFUSED_LINKED_WORKTREE`, `REFUSED_REGISTERED_WORKTREE`, `FENCE_OK` — and any error while deriving the repo set or listing a repo REFUSES the affected candidates rather than narrowing the set. A fence that quietly drops a repo is the failure this artifact exists to prevent.
+The fence FAILS CLOSED. It returns one of seven verdicts per candidate — `REFUSED_PROTECTED`, `REFUSED_ENUMERATION_ERROR`, `REFUSED_HOST_UNRESOLVED`, `REFUSED_LINKED_WORKTREE`, `REFUSED_REGISTERED_WORKTREE`, `REFUSED_LIVE_COMMISSION`, `FENCE_OK` — and any error while deriving the repo set or listing a repo REFUSES the affected candidates rather than narrowing the set. A fence that quietly drops a repo is the failure this artifact exists to prevent.
 
 The house-repo set is DERIVED at run time and MUST include `/home/nea/Code/vkey` (18 registered worktrees as of 2026-12-01 — POST-removal count after the 07:02:45Z-07:10:27Z window; 72 is the PRE-removal count at 05:14Z; measure live at run time) — the projects table does NOT contain it. The fence prints the derived repo set and each repo's registration count so the receipt shows what was consulted.
 
@@ -280,7 +282,7 @@ The ported 1.0.0 body still carries, in the `### Fence recipe (all four fences a
 
 > 4. **Worktree disposition — REPORT ONLY** — a worktree qualifies as a removal candidate only when its HEAD is an ancestor of the current upstream tip AND its porcelain is clean AND nothing running holds a path inside it AND it is not part of a live commission. Dirt means sidecar-rescue (a durable copy with a sha manifest) or keep+flag. I never delete a worktree from this lane; I report the drift and route it.
 
-That sentence is hereby marked **VOID for worktree qualification**: it no longer authorises anything. A registered worktree NEVER qualifies as a removal candidate, regardless of HEAD ancestry, cleanliness, or commission status. The shell fence (`scripts/maintenance/disk_sweep_fence.sh`) is the authority: if this prose and the fence's behaviour ever disagree, the code wins and the prose is the defect to fix.
+That sentence's worktree-qualification claim is hereby marked **VOID**: a registered worktree NEVER qualifies as a removal candidate, regardless of HEAD ancestry, cleanliness, or commission status. The live-commission hard-keep above applies to EVERY deletion (worktree or not) — there is NO "no live-commission check for non-worktree paths". The shell fence (`scripts/maintenance/disk_sweep_fence.sh`) is the authority: if this prose and the fence's behaviour ever disagree, the code wins and the prose is the defect to fix. On an unresolved host key, an empty protected list, or a malformed host-facts source the fence refuses EVERY candidate (fail-closed) and never falls through to an empty set.
 
 ## DISPATCH GRAMMAR - the commission text ends with the token
 
@@ -355,7 +357,7 @@ The canonical PD-4a result block with status `ok|degraded|failed` and a one-line
 1. **Recency subtree scan** — `find <p> -newermt <now-48h> -print -quit` over the candidate subtree; delete only zero-hit candidates. The top-level mtime is insufficient — the scan is per-ENTRY inside the subtree.
 2. **Open-by-process sweep** — walk the running processes' open file descriptors plus their working-directory, executable, and root links; run it IMMEDIATELY BEFORE each rm batch, and skip any candidate a live process still holds open. A file held open by a live process is never deleted.
 3. **Evidence-pointer protect-list** — grep the candidate path across the evidence directories, the shared planning directories, and the documentation directories; every hit adds the candidate to the protect-list and it is kept.
-4. **Worktree disposition — REPORT ONLY** — a worktree qualifies as a removal candidate only when its HEAD is an ancestor of the current upstream tip AND its porcelain is clean AND nothing running holds a path inside it AND it is not part of a live commission. Dirt means sidecar-rescue (a durable copy with a sha manifest) or keep+flag. I never delete a worktree from this lane; I report the drift and route it.
+4. **Live-commission hard-keep (applies to EVERY deletion, not only worktrees)** — a candidate is KEPT (refused) when ANY of: (a) it belongs to a live commission's family (default name convention `*-live-*` on any path component/basename, always on, plus families declared via `--live-commission`/`--live-commissions-file`/`DISK_SWEEP_FENCE_LIVE_COMMISSIONS`); (b) a name-mate sibling under the same parent is held open by a running process (cwd, fd, executable, or root link) — the `cs-live-build` ↔ `cs-live-qa` shape; if process inspection (lsof) is unavailable or fails, (b) FAILS CLOSED (treat as held → keep) and the verdict says so; (c) any entry inside the candidate subtree was written/modified inside a live commission's active window [start, end=now or declared end] — per-ENTRY scan, top-level mtime is not sufficient. Malformed live-commission input is a usage error (exit 2): nothing is classified OK. The existing open-handle check still applies on top.
 
 Always on top of the four: never operate from the canonical checkout (it is never a sweep target); a mktemp-fenced dry-run before any real deletion; explicit-class pathspecs only, never a glob-wide removal; bytes AND inodes measured before AND after.
 

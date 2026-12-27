@@ -1,0 +1,33 @@
+# disk-sweep host facts v1
+# host <primary> [alias...]
+# protected <hostkeys> <path>
+# root <hostkeys> <path>
+# hostkeys are SPACE separated - ONE KEY PER TOKEN. A comma is NOT a
+# separator: "nea,mac" is ONE (unknown) key and the file is then malformed.
+# aliases resolve to primary.
+# Records are tokenised on ASCII SPACE/TAB ONLY: a UNICODE whitespace byte
+# (NBSP, U+2000-U+200A, U+202F, U+205F, U+3000) is PART of the token it
+# appears in, NEVER a separator. The shell fence (scripts/maintenance/
+# disk_sweep_fence.sh) and the daemon-side resolver (daemon/services/
+# disk_watchdog/fences.py::_parse_host_facts) BOTH use this rule, so the
+# two parsers agree token for token.
+# A NUL byte anywhere in this file makes it MALFORMED, and the file must be
+# a REGULAR READABLE FILE (a directory is malformed, not an empty set).
+
+host nea
+protected nea /home/nea/reclaim-archive
+protected nea /home/nea/opt/android-build/sdk/system-images/android-34/google_apis/x86_64/system.img
+protected nea /home/nea/.android/avd/vkey36.avd/userdata-qemu.img.qcow2
+protected nea /home/nea/opt/vkey-signing
+root nea /home/nea
+root nea /home/nea/Code
+
+# PROPOSED for operator confirmation; ships active at the next release — Mac host record.
+host Nguyens-MacBook-Air mac
+protected mac /Users/nguyenminhkha/agents-ensemble
+protected mac /Users/nguyenminhkha/agents-ensemble-demo
+protected mac /Users/nguyenminhkha/.cache/ari-patrol-evidence
+protected mac /Users/nguyenminhkha/.cache/trivy-db
+protected mac /Users/nguyenminhkha/.cache/osv-go-db
+protected mac /Users/nguyenminhkha/go/pkg/mod
+root mac /Users/nguyenminhkha/All/Code/opensource-projects

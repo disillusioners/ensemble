@@ -342,7 +342,7 @@ def test_repo_file_export_pin():
     # simpler: relative to cwd
     path = "agents/maintenancer/skills-template/lane-disk-sweep.md"
     text = open(path).read()
-    assert hl.parse_frontmatter_version(text) == "1.12.0"
+    assert hl.parse_frontmatter_version(text) == "1.13.0"
     assert text.count("<!-- BEGIN ADDED") >= 25
 
 
