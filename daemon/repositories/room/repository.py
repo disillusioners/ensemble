@@ -733,13 +733,17 @@ def _advance_cursor_in_session(
     UPDATE only fires when it actually advances. Returns True iff it
     advanced.
 
-    WHY IT IS IN-SESSION: the append path advances the AUTHOR's own
-    read cursor in the SAME transaction as the INSERT ("you have read
-    what you wrote"), so the cursor advance and the message row commit
-    or roll back together — a rolled-back append must not leave a
-    cursor pointing past a message that does not exist. The public
-    :meth:`RoomRepository._advance_cursor` delegates here so the two
-    paths cannot drift.
+    WHY IT IS IN-SESSION: the public
+    :meth:`RoomRepository._advance_cursor` delegates here so the read
+    ACK and the delivery ACK cannot drift (both are the monotonic
+    "advance to at most this seq" statement).
+
+    NOT the AUTHOR-CURSOR ADVANCE: the append's author-cursor advance
+    is a DIFFERENT statement with the CAUGHT-UP GUARD
+    (:func:`_advance_author_read_cursor_in_session`) — the author's own
+    cursor must not swallow OTHER seats' unread rows — and it runs in
+    its OWN transaction, AFTER the post committed (a cursor fault may
+    never roll back the durable post).
     """
     if column not in ("last_read_seq", "last_delivered_seq"):
         raise ValueError(f"unknown cursor column: {column}")
@@ -748,6 +752,57 @@ def _advance_cursor_in_session(
         " WHERE room_id = :room_id AND instance_id = :instance_id"
         f" AND {column} < :seq"
     ).bindparams(seq=int(seq), room_id=room_id, instance_id=instance_id)
+    result = session.execute(stmt)
+    return bool(result.rowcount and result.rowcount > 0)
+
+
+#: THE AUTHOR-CURSOR ADVANCE (F1 / D-ARR-1) — the author's OWN read
+#: cursor, with the CAUGHT-UP GUARD.
+#:
+#: The advance fires ONLY when the author was ALREADY CAUGHT UP: the
+#: ``last_read_seq >= :seq - 1`` conjunct says "nothing unread below
+#: the new seq" (unread IS ``seq > last_read_seq``). The monotonic
+#: guard (``last_read_seq < :seq``) stays beside it — a cursor that is
+#: already ahead stays ahead.
+#:
+#: WHY THE GUARD IS LOAD-BEARING: the cursor feeds FOUR consumers —
+#: the nudge snapshot (``unread = seq > last_read_seq``), the digest's
+#: ``_UNREAD_EXCLUDING_SELF_SQL``, the FOR-YOU derivation
+#: ``_DERIVE_PENDING_FOR_MEMBER_SQL`` and the boot tag re-derivation
+#: ``derive_undelivered_tagged``. An UNGUARDED advance therefore marks
+#: EVERY OTHER-AUTHORED ROW BELOW THE NEW SEQ AS READ FOR THEMELVES:
+#: a member who posts SILENTLY DROPS another seat's message from all
+#: four surfaces. The substrate's own rule ("under-inclusion would
+#: silently drop deliverables") is the reason for the guard.
+#:
+#: The self-exclusion predicates (the nudge's own-post filter, the
+#: digest's excluding-self count, the FOR-YOU author conjunct) are what
+#: keep an author's OWN post out of "unread" — the advance was never
+#: the thing that made that true.
+_AUTHOR_CURSOR_ADVANCE_SQL = (
+    "UPDATE chatroom_members SET last_read_seq = :seq"
+    " WHERE room_id = :room_id AND instance_id = :instance_id"
+    " AND last_read_seq < :seq"
+    " AND last_read_seq >= :seq - 1"
+)
+
+
+def _advance_author_read_cursor_in_session(
+    session: Session,
+    *,
+    room_id: str,
+    instance_id: str,
+    seq: int,
+) -> bool:
+    """Advance the AUTHOR's own read cursor — the CAUGHT-UP GUARD.
+
+    Returns True iff the cursor advanced. A non-member author (a
+    system producer, e.g. the sweep's producer id) matches no row ⇒
+    0 rows updated ⇒ harmless.
+    """
+    stmt = sql_text(_AUTHOR_CURSOR_ADVANCE_SQL).bindparams(
+        seq=int(seq), room_id=room_id, instance_id=instance_id
+    )
     result = session.execute(stmt)
     return bool(result.rowcount and result.rowcount > 0)
 
@@ -1750,11 +1805,16 @@ class RoomRepository:
         the append (the append is the commit point) and hands the
         per-name reasons over here.
 
-        THE AUTHOR'S OWN CURSOR ADVANCES (defect A / D-ARR-1): the
-        append moves the author's ``last_read_seq`` to the new seq, in
-        the SAME transaction, with the monotonic guard — "you have read
-        what you wrote". A non-member author (a system producer) matches
-        no row and is unaffected.
+        THE AUTHOR'S OWN CURSOR ADVANCES (F1 / D-ARR-1): the append moves
+        the author's ``last_read_seq`` to the new seq — but ONLY when the
+        author was already CAUGHT UP (the ``last_read_seq >= :seq - 1``
+        conjunct, beside the monotonic guard), and ONLY AFTER the post
+        committed, in its OWN best-effort transaction: a cursor fault may
+        never roll back the durable post, and an UNGUARDED advance would
+        silently mark OTHER seats' unread rows as read (the cursor feeds
+        the nudge count, the digest's unread count, the FOR-YOU
+        derivation and the boot tag re-derivation). A non-member author
+        (a system producer) matches no row and is unaffected.
         """
         now = _utc_now_iso()
         try:
@@ -1794,25 +1854,30 @@ class RoomRepository:
                     )
                 new_id, new_seq = int(result[0]), int(result[1])
                 self._bump_room_counters(session, room_id, now)
-                # THE AUTHOR'S OWN READ CURSOR ADVANCES (defect A / D-ARR-1):
-                # "you have read what you wrote" — the author's own post
-                # is NEVER "unread" for them (in the nudge, in the
-                # digest, in room_read's unread echo). SAME transaction as
-                # the INSERT, with the monotonic guard (``WHERE
-                # last_read_seq < :seq``) — so the cursor and the message
-                # commit or roll back together. A NON-MEMBER author (a
-                # system producer, e.g. the sweep's producer id) simply
-                # matches no row ⇒ 0 rows updated ⇒ harmless.
-                _advance_cursor_in_session(
-                    session,
-                    room_id=room_id,
-                    instance_id=author_instance_id,
-                    column="last_read_seq",
-                    seq=new_seq,
-                )
+                # THE POST IS THE COMMIT POINT: the durable row (and the
+                # room's denormalized counters) commit HERE. The author's
+                # own read cursor does NOT ride this transaction any more
+                # (F1): a cursor fault may never roll back the durable
+                # post — the advance runs AFTER the commit, in its OWN
+                # transaction, best-effort.
                 session.commit()
         except IntegrityError as exc:
             self._raise_typed_append_integrity(exc, room_id)
+        # THE AUTHOR'S OWN READ CURSOR ADVANCES (F1 / D-ARR-1) — AFTER
+        # the post committed, in its OWN transaction, and ONLY when the
+        # author was already CAUGHT UP ("you have read what you wrote"
+        # must not swallow OTHER seats' unread rows — the cursor feeds
+        # the nudge count, the digest's unread count, the FOR-YOU
+        # derivation and the boot tag re-derivation). The advance stays
+        # inside the caller's per-room write lock (the caller holds it
+        # across this whole call). A NON-MEMBER author (a system
+        # producer, e.g. the sweep's producer id) simply matches no row
+        # ⇒ 0 rows updated ⇒ harmless.
+        self._advance_author_cursor_best_effort(
+            room_id=room_id,
+            instance_id=author_instance_id,
+            seq=new_seq,
+        )
         return {
             "id": new_id,
             "room_id": room_id,
@@ -1830,6 +1895,47 @@ class RoomRepository:
             "tags": list(tags) if tags is not None else None,
             "created_at": now,
         }
+
+    def _advance_author_cursor_best_effort(
+        self, room_id: str, instance_id: str, seq: int
+    ) -> bool:
+        """Advance the author's own read cursor — BEST-EFFORT, own tx.
+
+        Called AFTER the post committed, still under the caller's
+        per-room write lock. The advance carries the CAUGHT-UP GUARD
+        (:func:`_advance_author_read_cursor_in_session`): it fires ONLY
+        when the author had nothing unread below the new seq, so the
+        author's post never marks ANOTHER seat's row as read.
+
+        A fault here is logged and swallowed: the post is ALREADY
+        durable, so a cursor fault may never fail the append nor roll
+        the post back. The cursor is a best-effort witness, not part of
+        the post's durability.
+
+        Returns True iff the cursor advanced.
+        """
+        try:
+            with Session(self._engine) as session:
+                advanced = _advance_author_read_cursor_in_session(
+                    session,
+                    room_id=room_id,
+                    instance_id=instance_id,
+                    seq=seq,
+                )
+                session.commit()
+            return advanced
+        except Exception as exc:  # noqa: BLE001 — the post is already durable
+            logger.warning(
+                "[RoomRepo] the author cursor advance failed "
+                "(room=%s instance=%s seq=%s): %s: %s — the cursor stays "
+                "where it is (the post is durable)",
+                room_id,
+                instance_id,
+                seq,
+                type(exc).__name__,
+                exc,
+            )
+            return False
 
     @staticmethod
     def _bump_room_counters(session: Session, room_id: str, now: str) -> None:

@@ -58,6 +58,7 @@ from daemon.repositories.room.models import (
 )
 from daemon.repositories.room.repository import RoomRepository
 from daemon.repositories.room.service import RoomChatService
+from daemon.routers import rooms as rooms_module
 from daemon.routers.rooms import router as rooms_router
 from daemon.services.room_feature import resolve_room_feature_enabled
 from daemon.services.room_revive import (
@@ -209,6 +210,61 @@ def _liveness_of(body: dict[str, Any], instance_id: str) -> str:
         for seat in body["seats"]
         if seat["instance_id"] == instance_id
     )
+
+
+# ── the breadth knob (F2) ───────────────────────────────────────────
+
+
+@pytest.fixture(autouse=True)
+def _pin_knob_default():
+    """Pin the F-3 breadth knob to its SHIPPED wide default for every leg.
+
+    The knob's default is env-resolved at IMPORT time
+    (``ENSEMBLE_ALLOW_ANCHORLESS_GLOBAL_LIST``), so an operator who
+    tightens it would otherwise flip this whole suite's ambient posture
+    — the census would start 404ing for a reason that has nothing to do
+    with what it tests. The suite pins the knob to the shipped default;
+    the knob's OFF behaviour is pinned by the flip leg below.
+    """
+    original = rooms_module._ALLOW_ANCHORLESS_GLOBAL_LIST
+    rooms_module._ALLOW_ANCHORLESS_GLOBAL_LIST = (
+        rooms_module._ALLOW_ANCHORLESS_GLOBAL_LIST_DEFAULT
+    )
+    try:
+        yield
+    finally:
+        rooms_module._ALLOW_ANCHORLESS_GLOBAL_LIST = original
+
+
+@pytest.mark.no_xdist
+def test_the_census_obeys_the_same_breadth_knob_as_the_room_list(
+    client, engine, repo, monkeypatch
+):
+    """F2: the census is anchor-less breadth ⇒ the SAME knob, the SAME
+    refusal shape.
+
+    The census answers a NEST-WIDE, CROSS-TREE breadth (every Ari
+    instance id in the daemon) — exactly the breadth the knob exists to
+    gate — so it consults ``_ALLOW_ANCHORLESS_GLOBAL_LIST`` and answers
+    the room list's knob-OFF shape (``404 instance_not_found``). With
+    the knob ON the census still answers.
+    """
+    room_id = _default_channel(repo)
+    _seed(engine, "ari-1", status="idle")
+    join_member(engine, room_id, "ari-1", "ari-1")
+
+    # Knob ON: the census answers.
+    allowed = client.get(PATH)
+    assert allowed.status_code == 200, allowed.text
+    assert set(allowed.json()) == TOP_FIELDS
+
+    # Knob OFF: the SAME refusal the room list's anchor-less path gives.
+    monkeypatch.setattr(rooms_module, "_ALLOW_ANCHORLESS_GLOBAL_LIST", False)
+    refused = client.get(PATH)
+    assert refused.status_code == 404, refused.text
+    detail = refused.json()["detail"]
+    assert detail["error"] == "instance_not_found"
+    assert detail["message"] == "Instance not found"
 
 
 # ── registration, scope, the production mount ──────────────────────

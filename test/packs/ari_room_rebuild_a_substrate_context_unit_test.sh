@@ -6,13 +6,13 @@
 #
 # WHAT IT PINS (per-file node counts = mechanical `--collect-only` census at
 # the measured sha, under the repo addopts)
-#   tests/unit/repositories/test_room_default_channel_substrate.py      32
+#   tests/unit/repositories/test_room_default_channel_substrate.py      35
 #   tests/unit/services/test_ari_room_default_channel_silence.py       13
 #   tests/unit/services/test_joined_room_context.py                  (all)
 #   tests/unit/services/test_joined_room_for_you.py                  (all)
 #   tests/unit/services/test_room_nudge.py                           (all)
 #   tests/unit/services/test_ari_room_seat_recovery.py                (all)
-#   Total: 139 nodes.
+#   Total: 142 nodes.
 #
 # CONTRACT (house shape — mirrors the engine-arc lane packs + the brief's
 # required additions: import guard, ENSEMBLE_RAM_GUARD=0, PYTHONPATH=$PWD,
@@ -26,7 +26,7 @@
 #     shell, kills live processes — see the boot-sweep / ram-guard fences).
 #   - Repo addopts KEPT.
 #   - SLICING PROOF: the pack re-derives its own node count with
-#     `--collect-only` and FAILS if it drifts from the declared 139.
+#     `--collect-only` and FAILS if it drifts from the declared 142.
 #   - VACUOUS-VERDICT GUARD: zero passed tests or no summary line = FAIL.
 #   - Output: header, pytest body, `RESULT: PASS|FAIL|TIMEOUT`.
 #   - Exit: 0 PASS / 1 FAIL / 124 TIMEOUT.
@@ -34,7 +34,7 @@
 set -u
 
 PACK_NAME="ari_room_rebuild_a_substrate_context_unit_test"
-EXPECTED_NODES=139
+EXPECTED_NODES=142
 
 echo "=== Test Pack: ${PACK_NAME} ==="
 

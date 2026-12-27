@@ -420,12 +420,12 @@ class TestANamedChannel:
         assert audit[0]["room_name"] == "scene-3", audit
         assert len(_events(engine, "room_join")) == events_before + 1
         # ── the SSE lifecycle broadcast: the SAME producer every other
-        # create uses (the service's ``_notify_lifecycle``). NOTE: the
-        # broadcast's payload ids read EMPTY today — a PRE-EXISTING defect
-        # in ``RoomChatService.create_room`` (it reads ``room_id`` off the
-        # repository's ``{"room": ..., "owner_member": ...}`` PAIR instead
-        # of the inner payload; service.py is M1's file — reported, out of
-        # this module's set). The KIND is what this leg can pin honestly.
+        # create uses (the service's ``_notify_lifecycle``). The
+        # ``room_created`` broadcast's payload ids are REAL — the fix
+        # landed (the ``create_room`` broadcast reads the nested ``room``
+        # payload) and the ids are pinned by
+        # ``tests/unit/repositories/test_room_created_broadcast.py``. The
+        # KIND is what this leg can pin honestly.
         assert [kind for kind, _rid in broadcasts].count("room_created") == 1, broadcasts
 
     def test_an_existing_channel_is_joined_not_created(self, tree):
