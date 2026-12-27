@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -24,8 +25,21 @@ from .writer import DaemonSweepWriter, Advice
 
 __all__ = ["SweepStatus", "run_tick"]
 
+logger = logging.getLogger(__name__)
+
+try:
+    from daemon.repositories.job_queue.repository import (
+        JobRepository as _JOB_REPOSITORY_ORIGINAL,
+    )
+except Exception:  # pragma: no cover
+    _JOB_REPOSITORY_ORIGINAL = None
+JobRepository = _JOB_REPOSITORY_ORIGINAL
+
 # In-memory dedupe of ingested batches (best-effort within process).
 _INGESTED_BATCHES: set[str] = set()
+
+# Bounded scan limit for DONE consult batches (newest-completed first).
+INGEST_SCAN_LIMIT = 500
 
 
 @dataclass(frozen=True)
@@ -126,30 +140,50 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
         # find finished consults
         finished_rows: list[Any] = []
         try:
-            from sqlmodel import Session, select  # noqa: PLC0415
+            import sys as _sys
 
-            from daemon.repositories.job_queue.models import (  # noqa: PLC0415
-                AdmissionState,
-                JobItem,
-            )
+            def _resolve_job_repository():
+                sweep_attr = globals().get("JobRepository", None)
+                repo_mod = _sys.modules.get(
+                    "daemon.repositories.job_queue.repository"
+                )
+                repo_attr = (
+                    getattr(repo_mod, "JobRepository", None)
+                    if repo_mod is not None
+                    else None
+                )
+                if (
+                    sweep_attr is not None
+                    and sweep_attr is not _JOB_REPOSITORY_ORIGINAL
+                ):
+                    return sweep_attr
+                if (
+                    repo_attr is not None
+                    and repo_attr is not _JOB_REPOSITORY_ORIGINAL
+                ):
+                    return repo_attr
+                if repo_attr is not None:
+                    return repo_attr
+                if sweep_attr is not None:
+                    return sweep_attr
+                from daemon.repositories.job_queue.repository import (
+                    JobRepository as _JR,
+                )
+                return _JR
 
-            with Session(engine) as session:
-                rows = session.exec(
-                    select(JobItem).where(
-                        JobItem.project_id == project_id,
-                    )
-                ).all()
+            RepoCls = _resolve_job_repository()
+            repo = RepoCls(engine)
+            rows = repo.list_done_by_project(project_id, limit=INGEST_SCAN_LIMIT)
             for row in rows or []:
                 metadata = dict(getattr(row, "job_metadata", None) or {})
                 if metadata.get("trigger") != CONSULT_TRIGGER:
-                    continue
-                if str(row.admission_state or "") != AdmissionState.DONE.value:
                     continue
                 b = str(metadata.get("batch_id") or "")
                 if not b or b in _INGESTED_BATCHES:
                     continue
                 finished_rows.append((row, b, metadata))
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("futurer-sweep ingest scan failed (%s)", type(exc).__name__)
             finished_rows = []
 
         staged_root = getattr(manager, "_staged_root", None) or getattr(manager, "staged_root", None)
@@ -210,9 +244,7 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
                             content = None
 
                 if not content:
-                    import logging
-
-                    logging.getLogger(__name__).warning(
+                    logger.warning(
                         "futurer-sweep ingest: no content for batch %s; will retry next tick",
                         b,
                     )
@@ -272,7 +304,9 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
                     delivery_status = "DELIVERY_APPEND_REFUSED"
                 _INGESTED_BATCHES.add(b)
             except Exception as exc:  # noqa: BLE001
-                pass
+                logger.warning(
+                    "futurer-sweep ingest failed for batch %s (%s)", b, type(exc).__name__
+                )
 
     # 4. SELECT subjects.
     sources = []

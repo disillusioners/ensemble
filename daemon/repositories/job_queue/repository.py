@@ -2106,6 +2106,32 @@ class JobRepository:
             jobs = list(db_session.exec(stmt))
             return jobs
 
+    def list_done_by_project(self, project_id: str, limit: int = 500) -> list[JobItem]:
+        """List DONE-admission jobs for a specific project, newest-completed first.
+
+        Added for the futurer sweep's bounded ingest scan (Empress Love wave 5):
+        pushes ``admission_state == 'done'`` into the SQL predicate instead
+        of scanning every JobItem for the project in Python. No soft-delete
+        filtering is applied (kept to the scan's original semantics).
+
+        Args:
+            project_id: Project identifier.
+            limit: Maximum number of rows to return (default 500).
+
+        Returns:
+            List of JobItem objects in ``done`` admission state.
+        """
+        with SQLModelSession(self.engine) as db_session:
+            stmt = (
+                select(JobItem)
+                .where(JobItem.project_id == project_id)
+                .where(JobItem.admission_state == AdmissionState.DONE.value)
+                .order_by(col(JobItem.created_at).desc())
+                .limit(limit)
+            )
+            jobs = list(db_session.exec(stmt))
+            return jobs
+
     def list_all_pending(self) -> list[JobItem]:
         """List all pending jobs (for jobs without project_id).
 
