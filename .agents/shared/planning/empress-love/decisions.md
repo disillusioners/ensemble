@@ -93,5 +93,12 @@ implementation-time corrections.
 - **D18 — Review terminal state.** Cap spent: c1 REVISE folded, c2 REVISE folded; council
   C1–C6 AWC; open objections 2, both dispositioned FOLDED. Evidence: plan §0 (REV-3 status);
   leader report.
-EOF
-echo "written"; wc -l .agents/shared/planning/empress-love/decisions.md
+
+- **D19 — Room delivery uses the public append_message API.** The sweep's room delivery calls the PUBLIC `RoomChatService.append_message(..., tagged_members=[…])` (`daemon/repositories/room/service.py:272`) and reads `svc._repo` for room resolution — the exact `rag_health_delivery` precedent; no room file edited.
+  Evidence: `daemon/services/futurer_sweep/delivery.py`; `daemon/repositories/room/service.py:272`.
+
+- **D20 — Subject universe is board-items only in this landing.** The sweep's SUBJECT universe is board-items only in this landing (`MissionSource`/`AnomalySource`/`LaneSource` are wired to empty readers — the slimmer re-derive); the futurer's own INPUTS still include plane tickets + board + own history via its tools.
+  Evidence: `daemon/services/futurer_sweep/sweep.py` (sources list); `daemon/services/futurer_sweep/subjects.py`.
+
+- **D21 — Review delta (wave 5).** The reconcile chain fix (transition-gated notify + single-flight reconcile), the post-rename truthfulness outcome (`env-write-applied-cleanup-failed`), the enforced block byte cap (trailing authorized bullets dropped, one warning), the ingest logging + DONE-filtered bounded SQL scan (LIMIT 500, newest-completed first), the unreadable supersede wording.
+  Evidence: `daemon/services/futurer_sweep/sweep.py` (ingest logging + `list_done_by_project`); `daemon/repositories/job_queue/repository.py` (`JobRepository.list_done_by_project`).
