@@ -2187,6 +2187,7 @@
     "room": [
       "room_close",
       "room_create",
+      "room_join",
       "room_post",
       "room_read",
       "room_rejoin",
@@ -2530,6 +2531,7 @@
     "resume_instance",
     "room_close",
     "room_create",
+    "room_join",
     "room_post",
     "room_read",
     "room_rejoin",
@@ -2644,14 +2646,14 @@
     "inputs": {
       "agents": {
         "content_sha256": "5f9abc47643e07af831c3f899e8c5b895451e26ede0f53afdbc6cd3c2f3aac84",
-        "last_commit": "613e9d78358cf897b08a058b408e010e651fda49"
+        "last_commit": "bb76910f959f9dc66ce5780bab3646ce4c33cccd"
       },
       "taxonomy": {
-        "content_sha256": "f72827a09fa66c1261f5379067a1ec69501be990042d9d82c7610e8065c05b44",
-        "last_commit": "613e9d78358cf897b08a058b408e010e651fda49"
+        "content_sha256": "7cb0a37799aa0980a1c164df5e2329652a078616c9315f5e496fe5aaaf7965e2",
+        "last_commit": "fe9d2dabd6b313c1142b47ffe101ea5a4b957008"
       }
     },
-    "tree_commit": "92d7bd063fd0271416cea86746ee3669f5cca3dd"
+    "tree_commit": "3eb888c17e1abd443d6bcf2d9ff39abf459986c3"
   },
   "runtime_only_categories": [
     "mcp",

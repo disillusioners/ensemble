@@ -22,7 +22,7 @@
 set -u
 
 PACK_NAME="ari_room_rebuild_c_consumer_integration_unit_test"
-EXPECTED_NODES=243
+EXPECTED_NODES=244
 
 echo "=== Test Pack: ${PACK_NAME} ==="
 

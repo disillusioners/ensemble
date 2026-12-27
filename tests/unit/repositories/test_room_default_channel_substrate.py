@@ -514,12 +514,17 @@ def test_the_nudge_counts_another_seats_post_and_names_who(
 def test_the_nudge_max_seq_excludes_the_members_own_row(
     repo: RoomRepository, engine: Engine
 ) -> None:
-    """M3 (the watermark): ``max_seq`` is the max over OTHER-authored rows.
+    """M3 (the watermark) + M4 (the re-pointed pin): the member's own
+    post is the room's highest seq, but the watermark's meaning is
+    "new messages since the last nudge", i.e. OTHER seats' messages.
 
-    The member's own post is the room's highest seq — but the
-    watermark's meaning is "new messages since the last nudge", i.e.
-    OTHER seats' messages. A room whose only new row is the member's
-    own must not report that row's seq.
+    THE RE-POINTED EXPECTATION (F1): the member's own post does NOT
+    swallow the OTHER seat's row. The member posts WITHOUT having
+    read ari-2's row ⇒ the author's cursor does NOT advance (the
+    caught-up guard) ⇒ ari-2's row stays UNREAD for the member: the
+    count is 1 and the WHO list names ari-2. (The old expectation —
+    ``unread == 0`` — WAS the defect: an unguarded cursor advance
+    marked another seat's row as read for the member who posted.)
     """
     topic = make_room(
         repo,
@@ -546,8 +551,9 @@ def test_the_nudge_max_seq_excludes_the_members_own_row(
     snapshot = repo.nudge_snapshot_for_instance(iid)
     assert len(snapshot) == 1
     assert snapshot[0]["max_seq"] == 1  # NOT 2 — the own row never counts
-    assert snapshot[0]["unread"] == 0
-    assert snapshot[0]["unread_authors"] == []
+    # The OTHER seat's row is still unread for this member (F1).
+    assert snapshot[0]["unread"] == 1
+    assert snapshot[0]["unread_authors"] == ["ari-2"]
 
 
 # ---------------------------------------------------------------------------
@@ -621,6 +627,202 @@ def test_the_append_cursor_advance_is_monotonic(
     with Session(engine) as s:
         row = s.get(ChatRoomMember, (topic, author))
         assert row.last_read_seq == 99
+
+
+def test_the_caught_up_author_cursor_advances_to_the_posted_seq(
+    repo: RoomRepository, engine: Engine
+) -> None:
+    """M4 (the caught-up case): the author's cursor DOES advance.
+
+    "You have read what you wrote" stays TRUE when the author was
+    already CAUGHT UP (nothing unread below the new seq): the advance
+    fires and the author's ``last_read_seq`` EQUALS the posted seq.
+    Two legs — the first post (cursor 0 ⇒ seq 1) and the post after a
+    READ ACK (the author read the other seat's row ⇒ caught up again
+    ⇒ cursor 2 ⇒ seq 3).
+
+    The author has NO self-unread either way: the excluding-self count
+    (the digest's surface), the nudge's unread count and the WHO list
+    are empty — the SELF-EXCLUSION predicates are what keep an
+    author's own post out of "unread", not the cursor advance.
+    """
+    topic = make_room(
+        repo,
+        tree_root="root-1",
+        owner="owner-1",
+        name="topic",
+        owner_member_name="owner",
+    )
+    author = _seed(engine, "ari-1")
+    other = _seed(engine, "ari-2")
+    join_member(engine, topic, author, "ari-1")
+    join_member(engine, topic, other, "ari-2")
+
+    first = repo.append_message(
+        room_id=topic,
+        author_instance_id=author,
+        author_name="ari-1",
+        text_body="mine",
+    )
+    with Session(engine) as s:
+        row = s.get(ChatRoomMember, (topic, author))
+        assert row.last_read_seq == first["seq"]
+
+    # The other seat posts; the author READS it (the read ACK) ⇒ the
+    # author is caught up again.
+    repo.append_message(
+        room_id=topic,
+        author_instance_id=other,
+        author_name="ari-2",
+        text_body="theirs",
+    )
+    repo.advance_read_cursor(topic, author, 2)
+    second = repo.append_message(
+        room_id=topic,
+        author_instance_id=author,
+        author_name="ari-1",
+        text_body="mine again",
+    )
+    with Session(engine) as s:
+        row = s.get(ChatRoomMember, (topic, author))
+        assert row.last_read_seq == second["seq"]
+
+    # No self-unread: the author's own rows never count.
+    assert repo.unread_count_excluding_self(topic, instance_id=author) == 0
+    snapshot = repo.nudge_snapshot_for_instance(author)
+    assert len(snapshot) == 1
+    assert snapshot[0]["unread"] == 0
+    assert snapshot[0]["unread_authors"] == []
+
+
+def test_the_gapped_author_cursor_does_not_advance_and_the_row_stays_unread(
+    repo: RoomRepository, engine: Engine
+) -> None:
+    """M4 (the re-pointed MUTANT): the caught-up GUARD.
+
+    ari-2's row lands at seq 1 and is UNREAD for ari-1; ari-1 then
+    posts seq 2 ⇒ ari-1's cursor is UNCHANGED (the author was NOT
+    caught up — seq 1 is still unread), and ari-2's row stays UNREAD
+    on EVERY surface that reads the cursor:
+
+    * the nudge snapshot: ``unread == 1`` and the WHO list names
+      ``ari-2``;
+    * the digest's unread count (excluding self): ``1``;
+    * the FOR-YOU derivation: ari-2's TAGGED row is still pending;
+    * the boot tag re-derivation (``derive_undelivered_tagged``):
+      ari-2's row is still UNDELIVERED for ari-1.
+
+    WITHOUT the ``last_read_seq >= :seq - 1`` conjunct the advance
+    fires, the cursor jumps to seq 2, and ari-2's row is marked read
+    for ari-1 — it vanishes from ALL FOUR surfaces (the defect: a
+    member who posts SILENTLY DROPS another seat's message).
+    """
+    topic = make_room(
+        repo,
+        tree_root="root-1",
+        owner="owner-1",
+        name="topic",
+        owner_member_name="owner",
+    )
+    author = _seed(engine, "ari-1")
+    other = _seed(engine, "ari-2")
+    join_member(engine, topic, author, "ari-1")
+    join_member(engine, topic, other, "ari-2")
+
+    theirs = repo.append_message(
+        room_id=topic,
+        author_instance_id=other,
+        author_name="ari-2",
+        text_body="theirs",
+        tagged_members=["ari-1"],
+    )
+    assert theirs["seq"] == 1
+
+    mine = repo.append_message(
+        room_id=topic,
+        author_instance_id=author,
+        author_name="ari-1",
+        text_body="mine",
+    )
+    assert mine["seq"] == 2
+
+    # The cursor did NOT move (the author was not caught up).
+    with Session(engine) as s:
+        row = s.get(ChatRoomMember, (topic, author))
+        assert row.last_read_seq == 0
+
+    # The nudge: the count and the WHO.
+    snapshot = repo.nudge_snapshot_for_instance(author)
+    assert len(snapshot) == 1
+    assert snapshot[0]["unread"] == 1
+    assert snapshot[0]["unread_authors"] == ["ari-2"]
+
+    # The digest's unread count (the excluding-self surface).
+    assert repo.unread_count_excluding_self(topic, instance_id=author) == 1
+
+    # The FOR-YOU derivation: ari-2's TAGGED row is still pending.
+    for_you = repo.derive_pending_for_member(
+        topic, instance_id=author, member_name="ari-1"
+    )
+    assert [row["seq"] for row in for_you] == [1]
+    assert for_you[0]["author_instance_id"] == other
+    assert for_you[0]["is_interrupt"] is True
+
+    # The boot tag re-derivation: still UNDELIVERED for ari-1.
+    pairs = {
+        (row["instance_id"], row["seq"])
+        for row in repo.derive_undelivered_tagged()
+        if row["room_id"] == topic
+    }
+    assert (author, 1) in pairs
+
+
+def test_a_faulty_cursor_advance_never_rolls_back_the_durable_post(
+    repo: RoomRepository, engine: Engine, monkeypatch
+) -> None:
+    """M4 (the durability half): the cursor advance does NOT ride the
+    post's transaction.
+
+    A cursor fault may NEVER fail the append nor roll the durable post
+    back: the post commits FIRST and the cursor advance then runs in
+    its OWN best-effort transaction (a fault there is logged and
+    swallowed). The row is durable and the cursor simply stays put.
+    """
+    import daemon.repositories.room.repository as repo_module
+
+    topic = make_room(
+        repo,
+        tree_root="root-1",
+        owner="owner-1",
+        name="topic",
+        owner_member_name="owner",
+    )
+    author = _seed(engine, "ari-1")
+    join_member(engine, topic, author, "ari-1")
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("cursor advance fault")
+
+    monkeypatch.setattr(
+        repo_module, "_advance_author_read_cursor_in_session", _boom
+    )
+
+    posted = repo.append_message(
+        room_id=topic,
+        author_instance_id=author,
+        author_name="ari-1",
+        text_body="mine",
+    )
+
+    # The post is DURABLE.
+    messages = repo.list_messages(
+        topic, caller_instance_id=author, after_seq=0, limit=10
+    )
+    assert [row["seq"] for row in messages] == [posted["seq"]]
+    # The cursor stayed put — the fault was swallowed.
+    with Session(engine) as s:
+        row = s.get(ChatRoomMember, (topic, author))
+        assert row.last_read_seq == 0
 
 
 # ---------------------------------------------------------------------------

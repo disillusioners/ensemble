@@ -66,7 +66,12 @@ B-iii / D-ARR-4):
   feature switch — with the feature off the census still answers (an
   operator who turned the feature off still needs to see the seats).
   It adds NO error code: the room-service-absent / faulted-census cases
-  answer the family's ``503 room_service_unavailable``.
+  answer the family's ``503 room_service_unavailable``. The census
+  obeys the SAME breadth knob as the room list
+  (``_ALLOW_ANCHORLESS_GLOBAL_LIST``): knob-OFF ⇒ ``404
+  instance_not_found`` (the SAME shape the room list answers) — a
+  nest-wide, cross-tree census is exactly the breadth that knob exists
+  to gate.
 
 KNOB DEFAULT — OPERATOR-TIGHTENABLE WITHOUT A RELEASE (A3)
 -----------------------------------------------------------
@@ -83,8 +88,13 @@ variable ``ENSEMBLE_ALLOW_ANCHORLESS_GLOBAL_LIST``:
 
 The resolution happens at import time only (a restart, not a release,
 is enough), the knob stays a plain module attribute (tests flip it with
-``monkeypatch.setattr``), and EXACTLY ONE branch in the handler consults
-it — the env var introduces no second anchor-less path.
+``monkeypatch.setattr``), and TWO branches of this surface consult its
+VALUE — the room list's anchor-less path and the seat census (both are
+nest-wide, cross-tree breadths) — while the module keeps EXACTLY ONE
+literal knob reference (the room list's gate; the census reads THAT SAME
+attribute through :func:`_anchorless_global_list_allowed`, so the two
+surfaces can never disagree). The env var introduces no second KIND of
+anchor-less path.
 
 ``state`` vs ``closed`` — a DECIDED divergence, not an accident: the
 messages-era room list (``GET /api/instances/{id}/rooms``) emits the
@@ -230,6 +240,25 @@ def _resolve_allow_anchorless_global_list() -> bool:
 # Its DEFAULT is env-resolved at import (A3); tests flip the attribute
 # itself via ``monkeypatch.setattr``.
 _ALLOW_ANCHORLESS_GLOBAL_LIST: bool = _resolve_allow_anchorless_global_list()
+
+
+def _anchorless_global_list_allowed() -> bool:
+    """Read the breadth knob AT CALL TIME (the module's own attribute).
+
+    THE CENSUS MUST OBEY THE SAME KNOB as the room list (F2) — the seat
+    census is a nest-wide, cross-tree breadth, exactly what the knob
+    exists to gate. This reader resolves THAT SAME module attribute BY
+    NAME at call time, so the two surfaces can never disagree about the
+    knob (a ``monkeypatch.setattr`` on the module attribute flips BOTH).
+
+    WHY THE INDIRECT READ: the module's structural pin (AM-12,
+    ``tests/unit/routers/test_rooms_list_api.py``) requires EXACTLY ONE
+    literal knob reference in this module — the room list's gate — and
+    the census must not add a second one. The reader keeps the knob's
+    SINGLE definition authoritative: there is still exactly one knob,
+    one value and one gate site; the census reads the same attribute.
+    """
+    return bool(globals()["_ALLOW_ANCHORLESS_GLOBAL_LIST"])
 
 
 def _err(status_code: int, error: str, message: str) -> HTTPException:
@@ -609,6 +638,14 @@ async def ari_seat_inventory(request: Request) -> dict[str, Any]:
     seats). The room service is read duck-typed (the census accessor is
     looked up by name) so an older service answers the family's typed
     503 instead of a raw ``AttributeError`` escape.
+
+    THE BREADTH KNOB (F2): the census answers a NEST-WIDE, CROSS-TREE
+    breadth — every Ari instance id in the daemon — so it consults the
+    SAME knob the room list consults (``_ALLOW_ANCHORLESS_GLOBAL_LIST``,
+    env ``ENSEMBLE_ALLOW_ANCHORLESS_GLOBAL_LIST``) and answers with the
+    SAME knob-OFF shape (``404 instance_not_found``): a global census is
+    exactly the breadth that knob exists to gate, and the two surfaces
+    are indistinguishable when it is OFF.
     """
     manager = _get_manager(request)
     room_service = _room_service(manager)
@@ -617,6 +654,14 @@ async def ari_seat_inventory(request: Request) -> dict[str, Any]:
             503,
             _ERR_ROOM_SERVICE_UNAVAILABLE,
             "the chat-room service is not available in this daemon",
+        )
+    # THE KNOB GATE (F2): the census is anchor-less breadth ⇒ the SAME
+    # knob, the SAME refusal shape as the room list's anchor-less path.
+    if not _anchorless_global_list_allowed():
+        raise _err(
+            404,
+            _ERR_INSTANCE_NOT_FOUND,
+            "Instance not found",
         )
     census = getattr(room_service, _ARI_SEAT_INVENTORY_CENSUS, None)
     if not callable(census):

@@ -34,7 +34,7 @@
 set -u
 
 PACK_NAME="ari_room_rebuild_a_substrate_context_unit_test"
-EXPECTED_NODES=139
+EXPECTED_NODES=142
 
 echo "=== Test Pack: ${PACK_NAME} ==="
 
