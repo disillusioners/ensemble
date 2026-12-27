@@ -7,7 +7,7 @@ push stands** (the front door opens the landing window).
 **Code tip (round 2): `1b692482f97f9896768029fd357085ddc8e9f3ce`** (the FIX ROUND 2 merge; the docs/handoff commit sits on top — the
 branch tip is the commit that carries this file) · **Round-1 code tip:** `07528267a` ·
 **Branch:** `feature/ari-room-rebuild` · **Worktree:** `/home/nea/ensemble-src-wt-ari-room-rebuild` (LEFT OPEN per the commission) ·
-**25 commits** base..code-tip (7 merges + the docs) · **55 files, +10 761 / −347** base..code-tip.
+**21 commits** base..code-tip (7 `--no-ff` merges + the docs/brief commits) · **52 files, +10 937 / −286** base..code-tip (measured `git diff --stat cccfeb009..1b692482f`); the branch tip adds the round-2 docs commits ⇒ **54 files, +11 218 / −286**.
 **Design of record:** `.agents/shared/planning/ari-room-rebuild/design.md` + `decisions.md` (D-ARR-1…14, §9 amendments, mutants M1–M15);
 the five module briefs sit beside them.
 **origin/latest at round-2 report time:** `7f6cc0b253e4071c75303bd572fb56bc8a316f6a` — **moved 5 commits past the base** (the v0.33.0 cut
