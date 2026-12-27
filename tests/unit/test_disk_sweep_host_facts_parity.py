@@ -16,14 +16,25 @@ RECORD RULES (the two parsers implement them identically):
     MALFORMED - never a silently narrowed protected set;
   * host keys are SPACE separated - ONE KEY PER TOKEN. A comma is NOT a
     separator: ``nea,mac`` is ONE unknown key => malformed;
+  * records are tokenised on ASCII SPACE/TAB ONLY - a UNICODE whitespace
+    byte (NBSP, U+2000-U+200A, U+202F, U+205F, U+3000) is PART of the
+    token it appears in, never a separator (BOTH parsers use this rule);
+  * a NUL byte anywhere in the file makes it MALFORMED (the shell ``read``
+    drops a NUL silently, so the file is checked as a whole);
   * the host keys are validated against the WHOLE file, so a host key
     declared AFTER the record that references it (a FORWARD reference) is
     accepted - the key IS declared in the file.
+
+INTERPRETER LEG. The sh fence declares ``#!/bin/sh`` and is exercised under
+BOTH ``sh`` AND ``dash`` (the dash leg is skipped when dash is not
+installed), so the shebang interpreter is pinned BY TEST rather than by
+hand-verification.
 """
 
 from __future__ import annotations
 
 import contextlib
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -33,10 +44,17 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 FENCE = REPO_ROOT / "scripts" / "maintenance" / "disk_sweep_fence.sh"
 FACTS_DEFAULT = REPO_ROOT / "scripts" / "maintenance" / "disk_sweep_host_facts"
 
+#: The interpreters the sh fence is exercised under. The script declares
+#: ``#!/bin/sh``; running it under BOTH ``sh`` AND ``dash`` pins that it is
+#: POSIX-sh clean (dash is a STRICTER shell than the shebang's ``sh``), so
+#: the shebang interpreter is proven BY TEST instead of by hand-verification.
+#: The dash leg is SKIPPED when dash is not installed on the host.
+SH_INTERPRETERS = ["sh"] + (["dash"] if shutil.which("dash") else [])
 
-def _run_sh(facts: Path, host: str):
+
+def _run_sh(facts: Path, host: str, interp: str = "sh"):
     r = subprocess.run(
-        ["bash", str(FENCE), "--print-host-facts", host, "--host-facts", str(facts)],
+        [interp, str(FENCE), "--print-host-facts", host, "--host-facts", str(facts)],
         capture_output=True, text=True, cwd=str(REPO_ROOT),
     )
     status = ""
@@ -137,16 +155,32 @@ CASES = {
     # A ROOT record with an unknown host key is malformed in BOTH parsers
     # (the daemon-side parser ignores the root PATHS, never their keys).
     "root_unknown_key": "host nea\nprotected nea /p\nroot unknownhost /r\n",
+    # --- POLISH ROUND (N1): the tokeniser is ASCII-ONLY in BOTH parsers ---
+    # A UNICODE whitespace byte (here NBSP, U+00A0) inside a protected path.
+    # `str.split()` (the daemon side) split on it, the shell side (IFS) did
+    # NOT - so the daemon NARROWED the record the shell read literally:
+    # "/tmp/a<NBSP>b" became "/tmp/a b" daemon-side, and BOTH parsers said
+    # "ok". The two parsers now tokenise on ASCII SP/TAB only, so the byte
+    # is PART of the token on BOTH sides and the protected paths match.
+    "unicode_nbsp_in_path": "host nea\nprotected nea /tmp/a\u00a0b\n",
+    # --- POLISH ROUND (N5): a NUL byte is malformed in BOTH parsers ------
+    # The shell `read` DROPS a NUL byte silently, so the record would be
+    # tokenised as if the byte were not there (a FALSE CLEAR the daemon
+    # side - which rejects \x00 - would never make). The sh side checks
+    # the file as a WHOLE for NUL bytes; the daemon side rejects the
+    # control byte in the record. Both say malformed.
+    "nul_byte_in_record": "host nea\nprotected nea /p\x00x\n",
 }
 
 
+@pytest.mark.parametrize("interp", SH_INTERPRETERS)
 @pytest.mark.parametrize("name,body", list(CASES.items()))
-def test_dual_parse_parity(tmp_path, monkeypatch, name, body):
+def test_dual_parse_parity(tmp_path, monkeypatch, interp, name, body):
     facts = tmp_path / f"{name}.facts"
     facts.write_bytes(body.encode())
     # normalize CRLF written as bytes already
     for host in ("nea", "mac", "unknownhost"):
-        sh_status, sh_prot, sh_roots, sh_r = _run_sh(facts, host)
+        sh_status, sh_prot, sh_roots, sh_r = _run_sh(facts, host, interp)
         py_status, py_prot, _ = _run_py(facts, host, monkeypatch)
         assert sh_status == py_status, (name, host, sh_status, py_status)
         assert sh_prot == py_prot, (name, host, sh_prot, py_prot)
@@ -182,7 +216,8 @@ def test_daemon_resolves_nea_record(monkeypatch):
     assert len(protected) >= 1
 
 
-def test_negative_control_sibling_not_held_is_fence_ok(tmp_path):
+@pytest.mark.parametrize("interp", SH_INTERPRETERS)
+def test_negative_control_sibling_not_held_is_fence_ok(tmp_path, interp):
     # (b) negative control: sibling present but NOT held open -> not kept by (b),
     # and not by (a)/(c) -> FENCE_OK
     import subprocess, shutil, os
@@ -203,7 +238,7 @@ def test_negative_control_sibling_not_held_is_fence_ok(tmp_path):
     facts.write_text("host testhost\nprotected testhost /tmp/protected-dummy\n")
     # no commissions file
     r = subprocess.run(
-        ["bash", str(FENCE), "--classify", "--candidates", str(cands),
+        [interp, str(FENCE), "--classify", "--candidates", str(cands),
          "--root", str(root), "--host", "testhost", "--host-facts", str(facts)],
         capture_output=True, text=True, cwd=str(REPO_ROOT),
     )
