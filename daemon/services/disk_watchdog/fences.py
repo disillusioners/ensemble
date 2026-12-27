@@ -211,6 +211,16 @@ _FACTS_CTRL_RE = re.compile("[\x00-\x08\x0b-\x1f\x7f\u0085\u2028\u2029]")
 #: otherwise disagree about the very same file).
 _FACTS_GLOB_CHARS = ("*", "?", "[")
 
+#: The ASCII tokeniser: a host-facts record is split on SPACE/TAB ONLY.
+#: ``str.split()`` (the default) ALSO splits on the UNICODE whitespace
+#: (NBSP, U+2000-U+200A, U+202F, U+205F, U+3000), while the shell fence
+#: tokenises on IFS (SP/TAB) - so the daemon side used to NARROW a record
+#: the shell side read literally (one-directional: the protected set the
+#: daemon resolved was NOT the one the fence enforced). Both parsers now
+#: use the SAME ASCII rule, so a Unicode whitespace byte is PART of the
+#: token it appears in, never a separator.
+_FACTS_TOKEN_RE = re.compile(r"[ \t]+")
+
 
 def _facts_lines(text: str):
     """Split a host-facts file into records.
@@ -239,6 +249,15 @@ def _parse_host_facts(host_key: str):
 
     * the file is split on ``"\\n"`` ONLY; AT MOST ONE trailing CR is
       stripped (CRLF). A bare-CR line (a CR and nothing else) is BLANK;
+    * a record is tokenised on ASCII SPACE/TAB ONLY. A UNICODE whitespace
+      byte (NBSP, U+2000-U+200A, U+202F, U+205F, U+3000) is PART of the
+      token it appears in, NEVER a separator - the shell fence scopes IFS
+      to SP/TAB for the same reason, so the two parsers can never disagree
+      about where a record's tokens end;
+    * a NUL byte anywhere in the file makes it MALFORMED (the shell `read`
+      drops a NUL silently, so the shell side checks the file as a whole);
+    * the source must be a REGULAR READABLE FILE - a directory (or a
+      missing file) is MALFORMED, never an empty protected set;
     * a control character (any C0 control except TAB, plus DEL, NEL,
       U+2028 and U+2029) or a glob metacharacter (``*``, ``?``, ``[``)
       anywhere in a record makes the file MALFORMED - a record that
@@ -287,7 +306,7 @@ def _parse_host_facts(host_key: str):
         if any(ch in line for ch in _FACTS_GLOB_CHARS):
             malformed = True
             continue
-        parts = line.split()
+        parts = [t for t in _FACTS_TOKEN_RE.split(line) if t]
         if parts[0] == "host":
             if len(parts) < 2:
                 malformed = True

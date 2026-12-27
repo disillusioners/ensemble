@@ -200,6 +200,10 @@ set -u
 # B4: a CR from a CRLF-encoded argument or candidate file must never ride
 # into a path. $_CR is produced by the printf BUILTIN (no fork).
 _CR=$(printf '\r')
+# A TAB is the only ALLOWED control character in a host-facts record (it is
+# a separator). The facts block scopes IFS to SP/TAB ONLY, so the shell
+# tokeniser and the daemon-side parser split a record the SAME way.
+_TAB=$(printf '\t')
 # The Unicode line separators and NEL are NEVER [[:cntrl:]] in the C
 # locale, so they need their own bytes to be rejected by the host-facts
 # parser (the daemon-side parser rejects the same characters).
@@ -318,6 +322,15 @@ Options:
                         DISK_SWEEP_FENCE_HOST and hostname -s).
   --host-facts <file>   Host-facts source file (overrides the default
                         location). Empty/malformed still fail closed.
+                        A path that is NOT a regular readable file (a
+                        DIRECTORY, a missing file) is MALFORMED: the fence
+                        fails closed (exit 3) and refuses EVERY candidate.
+  --print-host-facts <key>
+                        Dump the host-facts resolution for <key> (status, the
+                        protected paths, the roots, the canonical host) and
+                        exit 0 when the facts resolved, 3 when they did not.
+                        It is a MODE: it cannot be combined with
+                        --classify / --actions-lines / --repos.
   --live-commission <f>  Declare an additional live-commission family (repeatable).
   --live-commissions-file <file>
                         File of live-commission records: family<TAB>start<TAB>end.
@@ -376,6 +389,14 @@ parsers MUST agree - record for record, status for status:
   root <hostkey> [<hostkey>...] <path>
   * host keys are SPACE separated - ONE KEY PER TOKEN. A comma is NOT a
     separator: "nea,mac" is ONE (unknown) key => the file is malformed.
+  * records are tokenised on ASCII SPACE/TAB ONLY. A UNICODE whitespace
+    byte (NBSP, U+2000-U+200A, U+202F, U+205F, U+3000) is PART of the
+    token it appears in, never a separator - BOTH parsers use this rule.
+  * a NUL byte anywhere in the file makes it MALFORMED (the shell `read`
+    drops a NUL silently, so the file is checked as a whole).
+  * the source must be a REGULAR READABLE FILE; a directory (or a missing
+    file) is MALFORMED - the fence fails closed and refuses every
+    candidate.
   * the host keys are validated against the WHOLE file, so a host key
     declared AFTER the record that references it (a FORWARD reference) is
     accepted: the key IS declared in the file.
@@ -849,7 +870,7 @@ while [ $# -gt 0 ]; do
             ;;
         --live-commissions-file)
             [ $# -ge 2 ] || { printf 'disk_sweep_fence: --live-commissions-file requires a file\n' >&2; exit 2; }
-            LIVE_COMMISSIONS_FILE="${2%$_CR}"
+            LIVE_COMMISSIONS_FILE="${2%"$_CR"}"
             shift 2
             ;;
         *)
@@ -955,10 +976,50 @@ _hf_lc_was="${LC_ALL-}"
 _hf_lc_set="${LC_ALL+set}"
 LC_ALL=C
 export LC_ALL
-if [ ! -r "$HOST_FACTS_FILE" ]; then
+# IFS is scoped to the facts block and set to SP/TAB ONLY. Every `set --`
+# inside the block tokenises a record on ASCII SPACE/TAB and NEVER on a
+# UNICODE whitespace byte (NBSP, U+2000-U+200A, U+202F, U+205F, U+3000):
+# such a byte is PART of the token it appears in, never a separator. The
+# daemon-side parser tokenises with the SAME rule, so the two parsers can
+# never disagree about where a record's tokens end - the daemon side used
+# to NARROW a record the shell side read literally (a one-directional
+# divergence in the protected set). The IFS state is restored on the way
+# out (a fence must not change the caller's options).
+_hf_ifs_was="${IFS-}"
+_hf_ifs_set="${IFS+set}"
+IFS=" $_TAB"
+# The host-facts source MUST be a REGULAR READABLE FILE. A DIRECTORY (or a
+# missing file) is MALFORMED: the fence fails closed and refuses every
+# candidate. It used to be read as if it were a file, which aborted the
+# script mid-parse on an UNBOUND read variable (rc 1, no receipt, and the
+# set -f / IFS / positional-argument restores never ran).
+if [ ! -f "$HOST_FACTS_FILE" ] || [ ! -r "$HOST_FACTS_FILE" ]; then
     HOST_FACTS_STATUS="malformed"
 else
     _hf_malformed=0
+    # A NUL BYTE is malformed in BOTH parsers. The shell's `read` DROPS a
+    # NUL byte SILENTLY, so a record carrying one would be tokenised as if
+    # the byte were not there - a FALSE CLEAR the daemon-side parser
+    # (which rejects \x00) would never make. The file is therefore checked
+    # as a WHOLE: any NUL byte anywhere => malformed.
+    # `tr` is the only byte filter this script has; if it is unavailable the
+    # file CANNOT be proven NUL-free, so it is MALFORMED (fail closed) -
+    # never "assumed clean".
+    _hf_tr_bin=""
+    _hf_tr_probe=$(command -v tr 2>&1) && _hf_tr_bin="$_hf_tr_probe"
+    if [ -z "$_hf_tr_bin" ]; then
+        _hf_malformed=1
+    else
+        _hf_nul=$("$_hf_tr_bin" -dc '\000' < "$HOST_FACTS_FILE" | wc -c | tr -d ' \t')
+        [ -n "$_hf_nul" ] || _hf_nul=0
+        if [ "$_hf_nul" -gt 0 ]; then
+            _hf_malformed=1
+        fi
+    fi
+    # the read variable is INITIALISED: a read error on the FIRST record
+    # must not leave it unbound (an unbound variable aborted the script
+    # mid-block, skipping the set -f / IFS / positional-arg restores).
+    _hf_line=""
     while IFS= read -r _hf_line || [ -n "$_hf_line" ]; do
         # strip AT MOST ONE trailing CR (CRLF). NEVER use the "%" form
         # with a backslash-escaped "r" as the pattern: inside a
@@ -967,7 +1028,7 @@ else
         # ending in "r" (a protected path, a host key) was silently
         # truncated.
         _hf_line="${_hf_line%"$_CR"}"
-        # CONTROL CHARACTERS: rejected BEFORE the trim, so a trailing
+        # CONTROL CHARACTERS: rejected BEFORE the SP/TAB trim, so a trailing
         # control byte can never be silently trimmed away. TAB is the only
         # control character allowed (it is a separator). DEL, NEL, U+2028
         # and U+2029 are never [[:cntrl:]] in the C locale, so they get
@@ -983,9 +1044,11 @@ else
         case "$_hf_line" in
             *"$_U2028"*|*"$_U2029"*|*"$_NEL"*) _hf_malformed=1; continue ;;
         esac
-        # trim (SP/TAB only - every other whitespace byte is a control
-        # character and was already rejected)
-        _hf_trimmed=$(printf '%s' "$_hf_line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+        # trim SP/TAB ONLY ([[:blank:]] in the C locale = space + tab) -
+        # every other whitespace byte is a control character and was
+        # already rejected, and the daemon-side parser strips exactly
+        # " \t" (the SAME rule, so the two parsers agree token for token).
+        _hf_trimmed=$(printf '%s' "$_hf_line" | sed 's/^[[:blank:]]*//;s/[[:blank:]]*$//')
         [ -z "$_hf_trimmed" ] && continue
         case "$_hf_trimmed" in \#*) continue ;; esac
         # reject inline comments (fail-closed)
@@ -1180,6 +1243,11 @@ fi
 # restore the shell state the facts block changed (the block above is the
 # only place that tokenises records, so the restore happens here)
 if [ "$_hf_noglob_was" -eq 0 ]; then set +f; fi
+if [ -n "$_hf_ifs_set" ]; then
+    IFS="$_hf_ifs_was"
+else
+    unset IFS
+fi
 if [ -n "$_hf_lc_set" ]; then
     LC_ALL="$_hf_lc_was"
     export LC_ALL
