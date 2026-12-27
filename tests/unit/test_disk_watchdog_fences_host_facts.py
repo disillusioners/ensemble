@@ -1,3 +1,5 @@
+import contextlib
+import importlib
 import os
 import socket
 import sys
@@ -9,28 +11,45 @@ sys.path.insert(0, str(REPO_ROOT))
 from daemon.services.disk_watchdog import fences as F
 
 
+@contextlib.contextmanager
+def _fences_under_env(monkeypatch):
+    """The fences module, RELOADED under the CURRENT env - and RESTORED after.
+
+    The module resolves its host facts at IMPORT time, so a test that
+    points it at a synthetic facts file must reload it. Without the
+    restore the session's module state LEAKS: a stale ``_HOST_KEY`` /
+    ``NEVER_RECLAIMABLE`` survives for every later test in the session.
+    The restore lives in a ``finally`` - it runs even when the test
+    FAILS. Same pattern as
+    ``tests/unit/services/disk_watchdog/test_reclaim_same_fs_retired.py``.
+    """
+    importlib.reload(F)
+    try:
+        yield F
+    finally:
+        monkeypatch.undo()
+        importlib.reload(F)
+
+
 def test_resolved_host_never_reclaimable_from_facts(monkeypatch, tmp_path):
     # point at the real facts file
     facts = REPO_ROOT / "scripts" / "maintenance" / "disk_sweep_host_facts"
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", socket.gethostname().split(".")[0])
-    # reload module
-    import importlib
-    importlib.reload(F)
-    assert F.HOST_FACTS_STATUS == "ok"
-    assert len(F.NEVER_RECLAIMABLE) > 0
-    assert F.HOST_FACTS_UNRESOLVED is False
+    with _fences_under_env(monkeypatch):
+        assert F.HOST_FACTS_STATUS == "ok"
+        assert len(F.NEVER_RECLAIMABLE) > 0
+        assert F.HOST_FACTS_UNRESOLVED is False
 
 
 def test_unresolved_host_fence_text_unresolved(monkeypatch):
     facts = REPO_ROOT / "scripts" / "maintenance" / "disk_sweep_host_facts"
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", "no-such-host-xyz-999")
-    import importlib
-    importlib.reload(F)
-    assert F.HOST_FACTS_UNRESOLVED is True
-    assert "UNRESOLVED" in F.FENCE_TEXT
-    assert "forbidden" in F.FENCE_TEXT.lower() or "forbid" in F.FENCE_TEXT.lower()
+    with _fences_under_env(monkeypatch):
+        assert F.HOST_FACTS_UNRESOLVED is True
+        assert "UNRESOLVED" in F.FENCE_TEXT
+        assert "forbidden" in F.FENCE_TEXT.lower() or "forbid" in F.FENCE_TEXT.lower()
 
 
 def test_empty_protected_list_fence_text_unresolved(monkeypatch, tmp_path):
@@ -38,10 +57,9 @@ def test_empty_protected_list_fence_text_unresolved(monkeypatch, tmp_path):
     facts.write_text("host emptyhost\n")
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", "emptyhost")
-    import importlib
-    importlib.reload(F)
-    assert F.HOST_FACTS_UNRESOLVED is True
-    assert "UNRESOLVED" in F.FENCE_TEXT
+    with _fences_under_env(monkeypatch):
+        assert F.HOST_FACTS_UNRESOLVED is True
+        assert "UNRESOLVED" in F.FENCE_TEXT
 
 
 def test_malformed_facts_fence_text_unresolved(monkeypatch, tmp_path):
@@ -49,10 +67,9 @@ def test_malformed_facts_fence_text_unresolved(monkeypatch, tmp_path):
     facts.write_text("garbage line\n")
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", "nea")
-    import importlib
-    importlib.reload(F)
-    assert F.HOST_FACTS_UNRESOLVED is True
-    assert "UNRESOLVED" in F.FENCE_TEXT
+    with _fences_under_env(monkeypatch):
+        assert F.HOST_FACTS_UNRESOLVED is True
+        assert "UNRESOLVED" in F.FENCE_TEXT
 
 
 def test_actuation_skips_dispatch_when_unresolved(monkeypatch):
@@ -78,25 +95,25 @@ def test_actuation_skips_dispatch_when_unresolved(monkeypatch):
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST_FACTS", str(facts))
     monkeypatch.setenv("DISK_SWEEP_FENCE_HOST", "emptyhost")
 
-    import importlib, daemon.services.disk_watchdog.fences as fmod
-    importlib.reload(fmod)
+    import daemon.services.disk_watchdog.fences as fmod
 
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine)
-    cfg = watchdog_config()
-    ev = Evaluator(cfg)
-    fences = Fences(engine, cfg)
-    act = Actuator(engine, cfg, evaluator=ev, fences=fences, job_queue_service_provider=lambda: None, agent_exists=lambda _a: True)
+    with _fences_under_env(monkeypatch):
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        SQLModel.metadata.create_all(engine)
+        cfg = watchdog_config()
+        ev = Evaluator(cfg)
+        fences = Fences(engine, cfg)
+        act = Actuator(engine, cfg, evaluator=ev, fences=fences, job_queue_service_provider=lambda: None, agent_exists=lambda _a: True)
 
-    # make resolve_host_facts report unresolved
-    monkeypatch.setattr(fmod, "resolve_host_facts", lambda *a, **k: (True, "unresolved"), raising=False)
+        # make resolve_host_facts report unresolved
+        monkeypatch.setattr(fmod, "resolve_host_facts", lambda *a, **k: (True, "unresolved"), raising=False)
 
-    verdict = ev.evaluate([make_sample(used_ratio=0.99, offset_s=0.0), make_sample(used_ratio=0.99, offset_s=300.0)])
-    async def run():
-        return await act.dispatch_reclaim_lane(verdict, mode="manual")
-    res = asyncio.run(run())
-    assert res.dispatched is False
-    assert "host facts unresolved" in (res.refused_reason or "")
+        verdict = ev.evaluate([make_sample(used_ratio=0.99, offset_s=0.0), make_sample(used_ratio=0.99, offset_s=300.0)])
+        async def run():
+            return await act.dispatch_reclaim_lane(verdict, mode="manual")
+        res = asyncio.run(run())
+        assert res.dispatched is False
+        assert "host facts unresolved" in (res.refused_reason or "")
 
 
 
@@ -116,18 +133,19 @@ def test_actuation_guard_fail_closed_on_import_error(monkeypatch):
     from daemon.repositories.source.models import SourceConfig  # noqa: F401
     from tests.unit.services.disk_watchdog.conftest import make_sample
 
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine)
-    from tests.unit.services.disk_watchdog.conftest import watchdog_config
-    cfg = watchdog_config()
-    ev = Evaluator(cfg)
-    fences = Fences(engine, cfg)
-    act = Actuator(engine, cfg, evaluator=ev, fences=fences, job_queue_service_provider=lambda: None, agent_exists=lambda _a: True)
-    # Make the fences module import fail inside the guard (hermetic restore)
-    monkeypatch.setitem(sys.modules, "daemon.services.disk_watchdog.fences", None)
-    verdict = ev.evaluate([make_sample(used_ratio=0.99, offset_s=0.0), make_sample(used_ratio=0.99, offset_s=300.0)])
-    async def run():
-        return await act.dispatch_reclaim_lane(verdict, mode="manual")
-    res = asyncio.run(run())
-    assert res.dispatched is False
-    assert "host-facts guard unavailable" in (res.refused_reason or "")
+    with _fences_under_env(monkeypatch):
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        SQLModel.metadata.create_all(engine)
+        from tests.unit.services.disk_watchdog.conftest import watchdog_config
+        cfg = watchdog_config()
+        ev = Evaluator(cfg)
+        fences = Fences(engine, cfg)
+        act = Actuator(engine, cfg, evaluator=ev, fences=fences, job_queue_service_provider=lambda: None, agent_exists=lambda _a: True)
+        # Make the fences module import fail inside the guard (hermetic restore)
+        monkeypatch.setitem(sys.modules, "daemon.services.disk_watchdog.fences", None)
+        verdict = ev.evaluate([make_sample(used_ratio=0.99, offset_s=0.0), make_sample(used_ratio=0.99, offset_s=300.0)])
+        async def run():
+            return await act.dispatch_reclaim_lane(verdict, mode="manual")
+        res = asyncio.run(run())
+        assert res.dispatched is False
+        assert "host-facts guard unavailable" in (res.refused_reason or "")

@@ -63,7 +63,11 @@ def _actuator(engine, job_service, *, evaluator=None, fences=None):
     )
 
 
-def test_dispatch_refuses_absent_verdict(engine):
+def test_dispatch_refuses_absent_verdict(engine, synthetic_host_facts):
+    # HOST-INDEPENDENT (H1): the host facts are SYNTHETIC - the AMBIENT
+    # host never decides whether this dispatch is refused.
+    _fences_mod, _protected = synthetic_host_facts
+
     jobs = FakeJobQueueService()
     act = _actuator(engine, jobs)
     result = _dispatch(act, None)
@@ -72,7 +76,11 @@ def test_dispatch_refuses_absent_verdict(engine):
     assert jobs.calls == []
 
 
-def test_dispatch_refuses_forged_verdict(engine):
+def test_dispatch_refuses_forged_verdict(engine, synthetic_host_facts):
+    # HOST-INDEPENDENT (H1): the host facts are SYNTHETIC - the AMBIENT
+    # host never decides whether this dispatch is refused.
+    _fences_mod, _protected = synthetic_host_facts
+
     jobs = FakeJobQueueService()
     ev = Evaluator(_cfg())
     verdict = _sustained_verdict(ev)
@@ -84,7 +92,11 @@ def test_dispatch_refuses_forged_verdict(engine):
     assert jobs.calls == []
 
 
-def test_dispatch_refuses_not_sustained(engine):
+def test_dispatch_refuses_not_sustained(engine, synthetic_host_facts):
+    # HOST-INDEPENDENT (H1): without the synthetic host facts this pin
+    # could pass for the WRONG reason (the host-facts refusal), not
+    # because the verdict was not sustained.
+    _fences_mod, _protected = synthetic_host_facts
     jobs = FakeJobQueueService()
     ev = Evaluator(_cfg())
     spike = ev.evaluate([make_sample(used_ratio=0.99, offset_s=0.0)])
@@ -94,7 +106,11 @@ def test_dispatch_refuses_not_sustained(engine):
     assert jobs.calls == []
 
 
-def test_dispatch_refuses_stale_verdict(engine):
+def test_dispatch_refuses_stale_verdict(engine, synthetic_host_facts):
+    # HOST-INDEPENDENT (H1): without the synthetic host facts this pin
+    # could pass for the WRONG reason (the host-facts refusal), not
+    # because the verdict was stale.
+    _fences_mod, _protected = synthetic_host_facts
     jobs = FakeJobQueueService()
     ev = Evaluator(_cfg())
     verdict = _sustained_verdict(ev)
@@ -105,7 +121,11 @@ def test_dispatch_refuses_stale_verdict(engine):
     assert jobs.calls == []
 
 
-def test_dispatch_refuses_when_fences_refuse(engine):
+def test_dispatch_refuses_when_fences_refuse(engine, synthetic_host_facts):
+    # HOST-INDEPENDENT (H1): the host facts are SYNTHETIC - the AMBIENT
+    # host never decides whether this dispatch is refused.
+    _fences_mod, _protected = synthetic_host_facts
+
     jobs = FakeJobQueueService()
     ev = Evaluator(_cfg())
     verdict = _sustained_verdict(ev)
@@ -118,7 +138,11 @@ def test_dispatch_refuses_when_fences_refuse(engine):
     assert jobs.calls == []
 
 
-def test_valid_verdict_dispatches_and_anchors(engine):
+def test_valid_verdict_dispatches_and_anchors(engine, synthetic_host_facts):
+    # HOST-INDEPENDENT (H1): the host facts are SYNTHETIC - the AMBIENT
+    # host never decides whether this dispatch is admitted.
+    _fences_mod, _protected = synthetic_host_facts
+
     jobs = FakeJobQueueService()
     ev = Evaluator(_cfg())
     verdict = _sustained_verdict(ev)
@@ -182,12 +206,16 @@ def test_commission_ends_with_bare_kind_token(engine, synthetic_host_facts):
     assert extract_kind_token(message) == KIND_DISK_CLEANUP
 
 
-def test_worktree_reclaim_targets_giter(engine):
+def test_worktree_reclaim_targets_giter(engine, synthetic_host_facts):
     """FIX-ROUND 1 (nit 7): the token is BOUND to (kind, population).
 
     A plain ``replace(verdict, kind=...)`` keeps the disk-cleanup-BOUND
     token and is now REFUSED — a different-kind dispatch needs a token
     the evaluator minted FOR that kind (it is the only authoriser)."""
+    # HOST-INDEPENDENT (H1): the host facts are SYNTHETIC - the AMBIENT
+    # host never decides whether this dispatch is admitted.
+    _fences_mod, _protected = synthetic_host_facts
+
     jobs = FakeJobQueueService()
     ev = Evaluator(_cfg())
     verdict = _sustained_verdict(ev)
@@ -218,8 +246,13 @@ def test_worktree_reclaim_targets_giter(engine):
     assert jobs.calls[0]["message"].rstrip().endswith("kind=worktree-reclaim")
 
 
-def test_dispatch_failure_leaves_no_live_anchor(engine):
+def test_dispatch_failure_leaves_no_live_anchor(engine, synthetic_host_facts):
     """A dispatch exception leaves NO live anchor (the void contract)."""
+    # HOST-INDEPENDENT (H1): without the synthetic host facts this pin
+    # passes for the WRONG reason - the dispatch is refused by the
+    # host-facts gate and never reaches the queue, so the void contract
+    # is never exercised at all.
+    _fences_mod, _protected = synthetic_host_facts
     from daemon.services.disk_watchdog.fences import Fences
 
     class _BoomQueue:
