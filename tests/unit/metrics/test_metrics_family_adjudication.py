@@ -1085,7 +1085,20 @@ class TestTheBudget:
         # bump (the ``room`` PRIVILEGED category, #23 — the agent
         # group-chat surface — joined the tool-category label set; the
         # SAME axis, a seventh time).
-        assert cm.VOCABULARY_VERSION == 11
+        # Since that record: 11 -> 12 (view-qa, 2026-12-12), 12 -> 13
+        # (supersession-census, 2026-12-13) and 13 -> 14 (the
+        # Empress_Love wave 3 Part 4 lane, 2026-12-26): the
+        # NON-privileged ``futurer-history`` + ``futurer-sweep``
+        # categories joined the tool-category label set (artifact
+        # 69 -> 71; NEITHER is privileged — the privileged count stays
+        # 25). This pin was PRE-EXISTING RED at the lane base for
+        # vocabulary drift — the artifact moved to 13/69 without this
+        # file — recorded in
+        # /home/nea/ensemble-scratch/pytest-empress-love/base-red-set.txt
+        # GROUP A:
+        # tests/unit/metrics/test_metrics_family_adjudication.py::TestTheBudget::test_the_vocabulary_version_moved_only_for_the_tool_category_axis
+        # (assert 13 == 11). Re-pinned 11 -> 14.
+        assert cm.VOCABULARY_VERSION == 14
 
     def test_each_family_stays_inside_its_declared_band(self) -> None:
         specs = registry.registered_families()

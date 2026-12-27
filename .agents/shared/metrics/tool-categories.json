@@ -17,6 +17,8 @@
     "ens-db",
     "ens-env",
     "filesystem",
+    "futurer-history",
+    "futurer-sweep",
     "guidelines",
     "help",
     "image",
@@ -70,8 +72,8 @@
     "view-write",
     "wedge-capture"
   ],
-  "count": 69,
+  "count": 71,
   "reserved": "other",
   "source": "daemon/tools/_tool_registry.py CATEGORY_MODULES + @register_tool_category call sites",
-  "vocabulary_version": 13
+  "vocabulary_version": 14
 }

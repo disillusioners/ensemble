@@ -27,7 +27,10 @@ lacks the whole surface, so a collection error is the RED):
   act's dry-run preview reports the SAME class it would act on.
 * P6 — the census is ari-only (the body gate refuses a non-ari agent).
 * P7 — the registration seam + the append-only PACKS.md row (+ AC6:
-  ``VOCABULARY_VERSION == 13`` and the artifact ``count == 69``).
+  the vocab/artifact pair is 14/71 — ``VOCABULARY_VERSION == 14`` and
+  the artifact ``count == 71``; the historical 13/69 pair green at the
+  Empress_Love lane base moved WITH the 2026-12-26 Part 4 bump, the
+  NON-privileged ``futurer-history`` + ``futurer-sweep`` categories).
 
 NO DB, NO NETWORK, NO DAEMON BOOT: every behavioural leg patches the
 service seams and drives the tool through ``ainvoke``.
@@ -456,11 +459,27 @@ def test_the_packs_md_row_is_registered() -> None:
 
 
 def test_vocabulary_version_is_thirteen() -> None:
-    assert VOCABULARY_VERSION == 13
+    # HISTORICAL NAME — the live pair is now 14/71. 13 → 14 with the
+    # Empress_Love wave 3 Part 4 lane (2026-12-26): the two
+    # NON-privileged ``futurer-history`` + ``futurer-sweep`` categories
+    # joined the tool-category label set (69 → 71; NEITHER is
+    # privileged — the privileged count stays 25). This file's pin was
+    # GREEN at the lane base at 13/69 (base-red-set
+    # /home/nea/ensemble-scratch/pytest-empress-love/base-red-set.txt
+    # "GREEN at base" line) and moves WITH the F-1 pair contract: the
+    # constant and the artifact move in the SAME change.
+    assert VOCABULARY_VERSION == 14
 
 
 def test_the_artifact_count_is_sixty_nine() -> None:
+    # HISTORICAL NAME — the pair is now 14/71 (13 → 14, 69 → 71 with
+    # the Empress_Love wave 3 Part 4 lane, 2026-12-26: the
+    # NON-privileged ``futurer-history`` + ``futurer-sweep`` categories
+    # joined; the privileged count stays 25). GREEN at the lane base at
+    # 13/69 (base-red-set "GREEN at base" line) — this pin rode the
+    # SAME change as the constant bump and the regeneration, never a
+    # hand-edit.
     payload = json.loads(tool_category_artifact_path().read_text(encoding="utf-8"))
-    assert payload["count"] == 69
-    assert payload["vocabulary_version"] == 13
+    assert payload["count"] == 71
+    assert payload["vocabulary_version"] == 14
     assert CATEGORY in payload["categories"]

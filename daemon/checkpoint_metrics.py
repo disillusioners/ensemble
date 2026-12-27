@@ -310,7 +310,23 @@ def _cardinality_cap() -> int:
 #: registry by the artifact pack's own generator mode
 #: (``ENSEMBLE_REGENERATE_TOOL_CATEGORY_ARTIFACT=<path>``) — never
 #: hand-edited. The F7 checkpoint ``op`` enum is UNCHANGED by this bump.
-VOCABULARY_VERSION: int = 13
+#: **14** (Empress_Love wave 3 Part 4, 2026-12-26) — the TOOL-CATEGORY
+#: vocabulary gained TWO NON-privileged categories in the SAME change:
+#: ``futurer-history`` (the futurer's OWN durable-history READ, the
+#: read-only own-history category from the futurer overnight-sweep
+#: wave 0 factory, ``daemon/tools/futurer_history.py``) and
+#: ``futurer-sweep`` (the NON-privileged ari-only sweep-tick category
+#: from Empress_Love wave 3 Part 4, ``daemon/tools/futurer_sweep_tools.py``)
+#: — NEITHER is privileged (the privileged count stays 25), so the
+#: frozen artifact label set grew 69 → 71 and the vocabulary version
+#: bumps WITH the regeneration (F-1 trap class: the artifact and this
+#: constant move in the SAME change). The derived artifact
+#: ``.agents/shared/metrics/tool-categories.json`` is REGENERATED from
+#: the registry by the artifact pack's own generator mode
+#: (``ENSEMBLE_REGENERATE_TOOL_CATEGORY_ARTIFACT=<path>``) — never
+#: hand-edited. The F7 checkpoint ``op`` enum is UNCHANGED by this bump
+#: (its own vocabulary still reads ``{aget, other}``).
+VOCABULARY_VERSION: int = 14
 
 
 # ─── Registration-time family metadata (AM-3) ───────────────────────────────

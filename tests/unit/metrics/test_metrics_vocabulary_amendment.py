@@ -45,8 +45,22 @@ class TestVocabularyVersion:
         the tool-category label set; artifact 65 → 66 — both numbers
         re-derived mechanically at the tree).  The P2-M8 mutation
         (the marker left at 1) still REDS this pin.
+
+        Since the 10 → 11 room record above: 11 → 12 (view-qa,
+        2026-12-12), 12 → 13 (supersession-census, 2026-12-13) and
+        13 → 14 (the Empress_Love wave 3 Part 4 lane, 2026-12-26: the
+        NON-privileged ``futurer-history`` + ``futurer-sweep``
+        categories joined the tool-category label set; artifact
+        69 → 71; NEITHER is privileged — the privileged count stays
+        25).  This pin was PRE-EXISTING RED at the lane base for
+        vocabulary drift — the artifact moved to 13/69 without this
+        file — recorded in
+        /home/nea/ensemble-scratch/pytest-empress-love/base-red-set.txt
+        GROUP A:
+        tests/unit/metrics/test_metrics_vocabulary_amendment.py::TestVocabularyVersion::test_the_version_is_eleven
+        (assert 13 == 11).  The test NAME is HISTORICAL; the pin is 14.
         """
-        assert cm.VOCABULARY_VERSION == 11
+        assert cm.VOCABULARY_VERSION == 14
 
     def test_the_version_is_an_integer(self) -> None:
         assert isinstance(cm.VOCABULARY_VERSION, int)
