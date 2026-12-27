@@ -1012,3 +1012,82 @@ def test_the_boot_call_site_is_inside_initialize() -> None:
         "daemon/manager.py"
     ).read_text(encoding="utf-8")
     assert "await self._reconcile_empress_love_schedule()" in source
+
+
+# ── N1 positive pin — mid-reconcile flip schedules one follow-up ────────
+
+
+class TestMidReconcileFlipFollowup:
+    """A single real mid-reconcile flip schedules exactly one follow-up.
+
+    The reconcile's bounded re-check (wave 6) compares the flag state
+    captured at the START of the reconcile against the CACHED state at
+    the FINISH: when they differ (the flag flipped while the reconcile
+    was in flight) exactly ONE follow-up reconcile is scheduled, which
+    then applies the flipped state. With NO flip, zero follow-ups.
+
+    This pin drives the REAL ``_reconcile_empress_love_schedule`` — only
+    the flag resolver (one flip: True on the first consult, False on
+    every later read) and the scheduling-service seams are patched.
+    """
+
+    @pytest.mark.asyncio
+    async def test_a_single_mid_reconcile_flip_schedules_one_followup(
+        self, engine, monkeypatch
+    ) -> None:
+        import daemon.services.empress_love as el
+
+        registry = _FakeRegistry()
+        seams = _patch_seams(monkeypatch, registry)
+        repo = _Repo(engine)
+        manager = _FakeManager(repo, registry)
+
+        # The flag resolver flips ONCE: True on the first consult, then
+        # stable False on every later read.
+        counter = {"n": 0}
+
+        async def _fake_resolve(*a, **k):
+            counter["n"] += 1
+            if counter["n"] == 1:
+                return el.FlagState(True, "env", "resolved")
+            return el.FlagState(False, "env", "resolved")
+
+        monkeypatch.setattr(el, "_resolve_state", _fake_resolve)
+
+        # Simulate the mid-reconcile flip: the cache is invalidated while
+        # the (want=True) reconcile is in flight, so the finish-time
+        # cached state differs from the state captured at the start.
+        orig_rebuild = scheduling_service._rebuild_register_start
+
+        async def _rebuild_with_invalidate(source_id, row):
+            await orig_rebuild(source_id, row)
+            el.invalidate_cache()
+
+        monkeypatch.setattr(
+            scheduling_service, "_rebuild_register_start", _rebuild_with_invalidate
+        )
+
+        # Count real reconcile invocations.
+        calls: list[int] = []
+        real_reconcile = manager._reconcile_empress_love_schedule
+
+        async def _counting() -> None:
+            calls.append(1)
+            await real_reconcile()
+
+        monkeypatch.setattr(
+            manager, "_reconcile_empress_love_schedule", _counting
+        )
+
+        # Seed the row, then run the reconcile (the "initial" invocation).
+        await _boot_pass(manager)
+
+        # Settle so the scheduled follow-up runs.
+        assert await _settle(lambda: len(calls) >= 2), (
+            "the follow-up reconcile never ran"
+        )
+        await _sleep(0.05)
+
+        assert len(calls) == 2, calls
+        row = _empress_row(repo)
+        assert row.enabled is False, "the row must end in the flipped state"
