@@ -7,8 +7,9 @@ built on demand and delivered to ari, exactly like the POK block today
 delivery-state marker after the persistent half lands).
 
 The block's text is NOT authored here — it comes from
-``empress_love.render_on_text()`` / ``render_off_text()`` (the single
-source of truth for the policy prose).
+``empress_love.render_on_text()`` / ``render_off_text()`` /
+``render_unreadable_text()`` (the single source of truth for the
+policy prose).
 
 Public surface:
 * ``CONTEXT_KIND_EMPRESS_LOVE``, ``EMPRESS_LOVE_TITLE``,
@@ -17,6 +18,19 @@ Public surface:
 * ``_maybe_empress_love_context_message(...)`` — the seam (gates +
   flag read + OFF-supersede rule, never-raise).
 * ``empress_love_block_state_in(messages)`` — consumer detection helper.
+
+THE BYTE CAP IS ENFORCED (``EMPRESS_LOVE_BLOCK_MAX_BYTES``): the
+WRAPPED block is measured, and an over-cap block drops whole trailing
+AUTHORIZED bullets (the ``This never authorizes me`` fences are never
+touched, a line is never cut in half) until it fits. ONE warning is
+emitted per over-cap build — including the residual case where nothing
+was droppable (the block is then returned as measured: never silently
+truncated, never an exception).
+
+THE SUPERSEDE WORDING IS DISTINCT: an OFF state (the operator disarmed
+it) and an UNREADABLE state (the switch could not be read) carry
+DIFFERENT bodies, and BOTH are delivered SUPERSEDEs — the consumer's
+detection helper maps either of them to ``"off"``.
 """
 
 from __future__ import annotations
@@ -40,6 +54,92 @@ EMPRESS_LOVE_BLOCK_MAX_BYTES = 2048
 #: A DELIVERY state only — never an authorization input.
 EMPRESS_LOVE_BLOCK_STATE_KEY = "empress_love_block_state"
 
+#: The header that OPENS the AUTHORIZED bullet run (the bullets the flag
+#: grants). The trimmer drops whole bullets from the END of this run.
+_AUTHORIZED_HEADER = "This authorizes me to:"
+
+#: The header that OPENS the FENCE run (the refusals). NEVER trimmed:
+#: the fences are not the flag's grants.
+_FENCE_HEADER_PREFIX = "This never authorizes me"
+
+
+def _body_for_state(state: Any) -> str:
+    """The block body for a resolved flag state.
+
+    * ON -> the policy text (the authorizations);
+    * UNREADABLE -> the UNREADABLE supersede text (the switch could not
+      be READ — a fault, NOT an operator disarm);
+    * OFF -> the OFF supersede text (the operator disarmed it).
+
+    The two supersede texts are DISTINCT on purpose: the consumer must
+    be able to tell "the Emperor disarmed it" from "we could not read
+    it" — but both supersede the ON block.
+    """
+    if getattr(state, "enabled", False):
+        return empress_love.render_on_text()
+    if getattr(state, "source", None) == empress_love.SOURCE_UNREADABLE:
+        return empress_love.render_unreadable_text()
+    return empress_love.render_off_text()
+
+
+def _authorized_bullet_line_indexes(lines: list[str]) -> list[int]:
+    """The line indexes of the AUTHORIZED bullets (the fences excluded).
+
+    The AUTHORIZED run is the lines between the ``This authorizes me
+    to:`` header and the ``This never authorizes me`` fence header. Only
+    a WHOLE bullet line counts — one that ENDS the bullet (the next
+    line starts the next bullet, or the run ends there). A
+    continuation line is never a droppable unit.
+    """
+    try:
+        start = lines.index(_AUTHORIZED_HEADER) + 1
+    except ValueError:
+        return []
+    end = len(lines)
+    for index in range(start, len(lines)):
+        if lines[index].startswith(_FENCE_HEADER_PREFIX):
+            end = index
+            break
+    droppable: list[int] = []
+    for index in range(start, end):
+        if not lines[index].startswith("- "):
+            continue
+        following = lines[index + 1] if index + 1 < end else None
+        if following is None or following.startswith("- ") or not following.strip():
+            droppable.append(index)
+    return droppable
+
+
+def _fit_block_to_cap(
+    content: str, cap: int, overhead: int
+) -> tuple[str, bool]:
+    """Drop trailing AUTHORIZED bullets until the block fits ``cap``.
+
+    ``overhead`` is the wrapper's byte count (the
+    ``[SYSTEM CONTEXT: <title>]`` envelope) — the cap applies to the
+    WRAPPED block, so the body's budget is ``cap - overhead``.
+
+    NEVER cuts a line in half and NEVER touches the ``This never
+    authorizes me`` fences: only a WHOLE trailing AUTHORIZED bullet is
+    dropped, one at a time, from the END of the run.
+
+    Returns the (possibly) trimmed body and whether anything was
+    dropped. The RESIDUAL — a block that is still over the cap when
+    nothing is droppable — is reported by the caller (the body is
+    returned as measured; it is never silently truncated).
+    """
+    lines = content.split("\n")
+    droppable = _authorized_bullet_line_indexes(lines)
+    trimmed = False
+    while droppable:
+        if len(content.encode("utf-8")) + overhead <= cap:
+            break
+        index = droppable.pop()
+        del lines[index]
+        content = "\n".join(lines)
+        trimmed = True
+    return content, trimmed
+
 
 def build_empress_love_context_message(
     state: Any, instance_id: str
@@ -47,39 +147,71 @@ def build_empress_love_context_message(
     """Build the ``[SYSTEM CONTEXT: Empress_Love]`` block.
 
     ``state`` is a :class:`empress_love.FlagState`; the ON body is used
-    when ``state.enabled`` is True, otherwise the fixed OFF supersede
-    text. The stable id includes the instance id so ``add_messages``
-    supersedes in place.
+    when ``state.enabled`` is True, the UNREADABLE body when the state
+    could not be read, and the fixed OFF supersede text otherwise. The
+    stable id includes the instance id so ``add_messages`` supersedes
+    in place.
+
+    THE BYTE CAP IS ENFORCED HERE (``EMPRESS_LOVE_BLOCK_MAX_BYTES``):
+    the WRAPPED block is measured and, when it is over the cap, whole
+    trailing AUTHORIZED bullets are dropped (the fences are never
+    touched, a line is never cut in half) until it fits. ONE warning
+    is emitted when the block was over the cap — including the
+    RESIDUAL case where nothing was droppable and the block is
+    returned as measured (never silently truncated, never an exception).
     """
-    content = (
-        empress_love.render_on_text()
-        if getattr(state, "enabled", False)
-        else empress_love.render_off_text()
-    )
-    return _make_context_message(
+    content = _body_for_state(state)
+    message = _make_context_message(
         kind=CONTEXT_KIND_EMPRESS_LOVE,
         title=EMPRESS_LOVE_TITLE,
         content=content,
         id_=_stable_id_for("empress_love", instance_id=instance_id),
     )
+    size = len(message.content.encode("utf-8"))
+    if size > EMPRESS_LOVE_BLOCK_MAX_BYTES:
+        overhead = size - len(content.encode("utf-8"))
+        trimmed_content, dropped = _fit_block_to_cap(
+            content, EMPRESS_LOVE_BLOCK_MAX_BYTES, overhead
+        )
+        if dropped:
+            content = trimmed_content
+            message = _make_context_message(
+                kind=CONTEXT_KIND_EMPRESS_LOVE,
+                title=EMPRESS_LOVE_TITLE,
+                content=content,
+                id_=_stable_id_for("empress_love", instance_id=instance_id),
+            )
+            size = len(message.content.encode("utf-8"))
+        logger.warning(
+            "[Empress_Love] block trimmed to %d bytes (cap %d)",
+            size,
+            EMPRESS_LOVE_BLOCK_MAX_BYTES,
+        )
+    return message
 
 
 def empress_love_block_state_in(messages: Any) -> str | None:
     """Return ``"on"`` / ``"off"`` / ``None`` for the Empress block.
 
     Deterministic on content: the OFF body is the fixed
-    ``render_off_text()`` string; both variants share the stable id.
-    Does not rely on message ordering.
+    ``render_off_text()`` string and the UNREADABLE body is the fixed
+    ``render_unreadable_text()`` string — BOTH are delivered SUPERSEDEs
+    ("off": the ON block is superseded and the authorizations do not
+    apply); the ON body is anything else. Does not rely on message
+    ordering.
     """
     off_text = empress_love.render_off_text()
+    unreadable_text = empress_love.render_unreadable_text()
     found_on = False
     found_off = False
     for msg in messages or []:
         kwargs = getattr(msg, "additional_kwargs", None) or {}
         if kwargs.get("context_kind") != CONTEXT_KIND_EMPRESS_LOVE:
             continue
-        content = getattr(msg, "content", "") or ""
-        if off_text and off_text in str(content):
+        content = str(getattr(msg, "content", "") or "")
+        if (off_text and off_text in content) or (
+            unreadable_text and unreadable_text in content
+        ):
             found_off = True
         else:
             found_on = True
