@@ -160,3 +160,15 @@ Every new assertion must kill at least one of these named mutants (the handoff's
 ## 8. Migration delta
 
 **NONE.** No DDL. The down-path is `git revert` (nothing to unwind).
+
+---
+
+## 9. AMENDMENTS RECORDED DURING THE BUILDS (2026-12-27, the developer — nothing above is re-decided)
+
+| # | Amendment | Why |
+|---|---|---|
+| D-ARR-2 (clarified) | The GRANT's agent-id guard is **UNCONDITIONAL** (a non-Ari instance row is refused for ANY room the grant targets), not default-channel-scoped as §2.4 first phrased it. | The grant is the default channel's primitive by construction; topic channels enter through the ordinary join. An unconditional guard is the fail-closed reading and cannot be bypassed by a room argument (M1's build; identical for the default channel). |
+| D-ARR-5 (clarified) | Topic channels keep the cap; a cap refusal on a JOIN is honest ("room full") — the eviction chain (`select_stalest_idle_seat_id` / `evict_stale_idle_seat`) was only ever wired into the system-room re-assert and is **unreachable** now that the default channel is cap-exempt. M2 removed it from the re-assert (the dead-seat RECLAIM stays, as roster hygiene); the substrate primitives remain with their tests. | Dead code that claims a remedy that cannot happen is a lie to the next reader. |
+| D-ARR-12 (consequence) | The (a2) strong-form tag RE-ATTEMPT does not cover the default channel (the whole snapshot is excluded). A default-channel @tag whose lane-(a) injection raced is NOT re-attempted at the recipient's turn end; it stays durable and is visible via `room_read`. | The Emperor's "skip checked on turn end too" is explicit; the fidelity loss is recorded, not hidden. |
+| D-ARR-8 (consequence) | `route_post`'s NON-MEMBER-author path changed from "raise `RoomNotFoundError`" to "route via the machinery roster + an `author-not-a-member` warning" (M3). | Required for the seam — the sweep's author (`00000000-0000-0000-0000-futurersweep0`) holds no seat. The path was unreachable in practice before (the only caller, `room_post`, enforces membership first); member authors are byte-identical. |
+| **M15** (new mutant) | The `room_created` SSE broadcast reads the OUTER pair (`created.get("room_id")` ⇒ `""`) instead of the nested room payload. | Anomaly cfc83459 (M3): `RoomChatService.create_room` has carried EMPTY ids in the broadcast since 2026-11-16 — a PRE-EXISTING defect on the audit path of every `room_join` create (contract §5). Fixed under M5's ONE narrow source exception; killed by `tests/unit/repositories/test_room_created_broadcast.py`. |

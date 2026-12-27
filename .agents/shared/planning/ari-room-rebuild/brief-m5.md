@@ -41,6 +41,7 @@ already merged and green there; you verify the INTEGRATION, not a piece.
    - `tests/unit/tools/test_room_join_verb.py` + `tests/unit/services/test_room_feature_disabled.py` (M3)
    - `tests/unit/routers/test_room_seat_inventory_api.py` (M4, 10 nodes)
    - `tests/unit/services/test_ari_room_rebuild_integration.py` (YOURS)
+   - `tests/unit/repositories/test_room_created_broadcast.py` (YOURS, item 5)
    - `tests/unit/services/futurer_sweep/test_delivery.py`, `test_sweep_tick.py` (M4)
    - `tests/unit/services/test_ari_room_seat_recovery.py`, `test_joined_room_for_you.py`, `test_room_nudge.py`,
      `test_joined_room_context.py`, `test_room_delivery.py` (M1/M2/M3 adapted)
@@ -66,17 +67,35 @@ already merged and green there; you verify the INTEGRATION, not a piece.
 - `tests/unit/services/test_ari_room_rebuild_integration.py` (NEW)
 - `tests/unit/test_router_scope_manifest.py` (the ONE pin bump)
 - `tests/unit/repositories/test_room_system_room_global.py` (the ONE re-point)
+- `daemon/repositories/room/service.py` — **the ONE narrow source exception** (item 5 below: the `create_room`
+  broadcast fix, anomaly cfc83459 — NOTHING else in that file)
+- `tests/unit/repositories/test_room_created_broadcast.py` (NEW — pins item 5)
 
-Do NOT touch: any file under `daemon/**`, `agents/**`, `docs/**` (except nothing), `scripts/upgrade/**`,
-`releases/**`, any other test file, `.agents/shared/planning/**`.
+Do NOT touch: any other file under `daemon/**`, `agents/**`, `docs/**`, `scripts/upgrade/**`, `releases/**`,
+any other test file, `.agents/shared/planning/**`.
 
 ## FENCES
 
 1. **Never** set `Empress_Love` in config, env or a fixture. The sweep's tick may be exercised ONLY through the
    landed test pattern's in-process monkeypatch of `cached_flag_state` (the base `test_sweep_tick.py:81-84`
    shape) — auto-restored, never written anywhere.
-2. **Never** narrow a grant; **no** source edit under `daemon/**` (if the integration test finds a REAL defect,
-   STOP and report it with the failing node + the owning module — do NOT patch a module's source from here).
+5. **The ONE narrow source exception — the `room_created` SSE broadcast (anomaly cfc83459, PRE-EXISTING since
+   2026-11-16, surfaced by M3).** `RoomChatService.create_room` (service.py ~:213-234) reads `room.get("room_id")`
+   / `room.get("tree_root_id")` / `room.get("owner_instance_id")` off the repository's return value — but
+   `RoomRepository.create_room` returns the PAIR `{"room": {...}, "owner_member": {...}}` (repository.py:864-867),
+   so every one of those reads is `""` and the `room_created` lifecycle broadcast has carried EMPTY ids since it
+   landed. With `room_join` now creating channels (contract §5: "that create is audited") an empty-id broadcast is
+   an audit hole on a live path. Fix: read the nested payload — `created_room = created.get("room") or {}` and take
+   the three ids from it (same keys, same content-free rule: ids only, NEVER the name). Keep the broadcast
+   best-effort (a notifier fault never fails the create). Pin it in
+   `tests/unit/repositories/test_room_created_broadcast.py`: a real `RoomChatService.create_room` with a recording
+   lifecycle notifier ⇒ the `room_created` event carries the REAL `room_id` / `tree_root_id` / `owner_instance_id`
+   and NOT the room name (kills the named mutant **M15 — the broadcast reads the outer pair**: revert the fix and
+   the pin goes RED on the empty ids). Do NOT touch anything else in service.py.
+2. **Never** narrow a grant; **no** source edit under `daemon/**` EXCEPT the one narrow exception in item 5
+   (the `create_room` broadcast fix in `daemon/repositories/room/service.py`, nothing else in that file). If the
+   integration test finds any OTHER real defect, STOP and report it with the failing node + the owning module —
+   do NOT patch a module's source from here.
 3. **No schema change**; no `rm -rf`, no `git clean`, no `--force`; pathspec-limited commits only.
 4. **Mutation-meaningful**: every assertion in your integration test names the mutant it kills (the ledger's
    M1–M14); the two pin edits keep the pins' teeth (a bumped count still fails on a 130th route; the re-pointed
