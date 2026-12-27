@@ -1,4 +1,4 @@
-"""Agent-facing room tools — the ``room`` category (7 tools).
+"""Agent-facing room tools — the ``room`` category (8 tools).
 
 Agent group chat, Phase 2 / P5 (user-ratified design, 2026-11-15 —
 ``.agents/shared/planning/group-chat/architecture-recommendation.md``,
@@ -7,7 +7,7 @@ the spec of record). The tool surface the user's requirement named:
 milestone reports, changes to the chatroom via toolcall, ...) are
 injected into the instance's SYSTEM MESSAGE."*
 
-The seven verbs
+The eight verbs
 ---------------
 
 * ``room_create`` — open a room (room row + the creator's OWNER
@@ -15,13 +15,25 @@ The seven verbs
   this verb twice (architecture §12 build-vs-reuse ledger + §13 P5
   row); P1-P3 landed the persistence but NO daemon-side creator, so
   without this verb the whole substrate is unreachable. (A-P5-1.)
+* ``room_join`` — REGISTER for a channel (the Ari-room rebuild,
+  D-ARR-2 / the Emperor's "Ari instance must register/join channel
+  manually. Join channel create new if that channel not exist."):
+  the ``channel`` omitted (or the reserved name ``ari-room``) ⇒ the
+  DEFAULT channel — the GRANT path (M1's ``grant_room_seat``: absent →
+  inserted, LEFT → reactivated, ACTIVE → no-op), Ari-only; a named
+  channel ⇒ join it (the ordinary admission), or CREATE it — audited
+  — when it does not exist in the caller's tree. The default channel
+  is SILENT by construction: nothing in it nudges, so it is read with
+  ``room_read`` and an ``@tag`` is what interrupts.
 * ``room_post`` — post a message, optionally ``@tagging`` members
   (ESCALATION — interrupts; it may REVIVE a seat that just finished a
   turn) and/or ``addressed_to`` members (ROUTING — never interrupts,
   never wakes; architecture §4.4). Its answer carries the ADDITIVE
   ``delivery`` block — what ACTUALLY happened to each target
   (delivered / revived / bounced-with-options, plus a WARNING for a
-  route to a sleeping or gone seat).
+  route to a sleeping or gone seat). In the DEFAULT channel an
+  ``addressed_to`` target is reported as HELD for a manual read: the
+  channel is silent (D-ARR-13).
 * ``room_read`` — read the room log (the full history lives BEHIND
   this tool; the system message carries only a short digest).
 * ``room_task_decision`` — the PARENT's answer to a task proposal:
@@ -77,15 +89,31 @@ bypassed the membership check would let a non-member write into a
 room they cannot even read). RK-2 (the inherited fail-open gate
 defect) is the reason this is a hard gate and not a best-effort one.
 
-Construction-time grant only
-----------------------------
+Registration — the membership row is the only subscription
+----------------------------------------------------------------
 Membership is granted AT SPAWN (the ``join_room`` spawn parameter),
 so a member's membership row exists before its tools are built — the
 in-body gate is satisfiable from the first turn. No mid-life tool
 mutation is needed or supported. ``room_rejoin`` does NOT break this
 rule: it restores the caller's OWN already-granted seat (a LEFT row
 of an instance that belongs to the room), never a new grant, and it
-adds no tool to a live instance.
+adds no tool to a live instance. ``room_join`` is the ONE explicit
+registration act (the Ari-room rebuild, D-ARR-2): it GRANTS the
+caller a seat in the DEFAULT channel (the channel every live Ari is
+required to hold — the grant's authority is the INSTANCE ROW's agent
+id, read inside M1's ``grant_room_seat``, never a claim) and it is
+the only way a TOPIC channel comes into being from the agent surface
+(create-on-join, tree-scoped, ``system_kind`` never written here).
+
+The room FEATURE switch (``ENSEMBLE_ROOM_FEATURE_ENABLED``, D-ARR-6)
+----------------------------------------------------------------------------
+With the switch OFF every verb refuses with the typed
+``feature-disabled`` token — INSIDE the body, right after the layer-2
+gate. The tools STAY GRANTED: no ``tools.allow`` list, no
+``resolve_tool_filter`` result and no privileged-category grant is
+narrowed to implement the switch (the v0.32.142 tool-surface cure's
+fence). The switch is read at CALL TIME through
+``daemon.services.room_feature.resolve_room_feature_enabled``.
 
 House rules honored here:
 
@@ -97,7 +125,7 @@ House rules honored here:
   the room service — the v0.27.14 event-loop discipline).
 
 **Why this file is large (~2,150 lines).** The 1,000–3,000-line band
-requires a why-large note: the seven room verbs share ONE
+requires a why-large note: the eight room verbs share ONE
 authorization gate + refusal envelope — splitting them puts the gate
 ordering across a module boundary where the compiler cannot hold it.
 The room_post DELIVERY SUMMARY (the author-facing rendering of what
@@ -112,6 +140,7 @@ import asyncio
 import json
 import logging
 import re
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Annotated, Any
 
 from pydantic import BaseModel, Field
@@ -121,7 +150,13 @@ from ._tool_registry import register_tool_category
 from daemon.repositories.room.models import (
     ROOM_READ_DEFAULT_LIMIT,
     ROOM_READ_MAX_LIMIT,
+    SYSTEM_ROOM_KIND_ARI,
     is_global_system_room,
+)
+from daemon.services.room_feature import (
+    ARI_ROOM_JOIN_AGENT_IDS,
+    DEFAULT_CHANNEL_NAME,
+    is_default_channel,
 )
 from daemon.services.room_revive import (
     LIVENESS_GONE,
@@ -145,6 +180,7 @@ Agent group chat — the sibling-collaboration room surface.
 
 Tools in this category:
 - ``room_create`` — open a chat-room (the creator becomes its OWNER member)
+- ``room_join`` — register for a channel: the default channel (omit ``channel``; silent — read it with room_read, an @tag still interrupts) or a named channel (joined, or created if it does not exist)
 - ``room_post`` — post a message; ``@name`` tags INTERRUPT a member, ``to:`` names ROUTE to one
 - ``room_read`` — read the room log (after_seq + limit)
 - ``room_task_decision`` — the parent's recorded answer to a task proposal
@@ -163,11 +199,11 @@ Working rules (the guidelines text, mirrored in the joined-room system-message b
 #: word; never a variant like ``rooms`` / ``chat`` / ``group-chat``).
 ROOM_CATEGORY_KEY = "room"
 
-#: The SEVEN tool names this module constructs — the canonical list the
+#: The EIGHT tool names this module constructs — the canonical list the
 #: registry's ``KNOWN_TOOL_NAMES`` / ``DYNAMIC_TOOL_NAMES`` and the
 #: registration pin pack agree with (``room_set_working_tags`` was the
 #: deliverable-C addition; ``room_rejoin`` is the seat-recovery
-#: addition).
+#: addition; ``room_join`` is the Ari-room rebuild's registration verb).
 ROOM_TOOLS: tuple[str, ...] = (
     "room_create",
     "room_post",
@@ -176,6 +212,7 @@ ROOM_TOOLS: tuple[str, ...] = (
     "room_close",
     "room_set_working_tags",
     "room_rejoin",
+    "room_join",
 )
 
 #: The refusal tokens (the in-process mirror of the door's status
@@ -236,6 +273,20 @@ TOKEN_RESERVED_ROOM_NAME = "reserved-room-name"
 #: distinct from the membership refusals above (the default is a
 #: CONVENIENCE, never a grant — D-XR-9).
 TOKEN_DEFAULT_ROOM_NOT_AVAILABLE = "default-room-not-available"
+#: The room FEATURE switch refusal (D-ARR-6, ``ENSEMBLE_ROOM_FEATURE_ENABLED``).
+#: EVERY verb mints it — INSIDE the body, right after the layer-2 gate —
+#: while the tools stay granted: the switch narrows no grant, it refuses
+#: the behaviour. The SAME token the (older, narrower) working-tags
+#: kill-switch already mints, so one parser reads both; the message
+#: names the switch so the agent (and the operator) can tell them apart.
+TOKEN_FEATURE_DISABLED = "feature-disabled"
+#: The room_read roster bound (D-ARR-5's consequence): the default
+#: channel's roster is UNBOUNDED (the cap exemption), and an unbounded
+#: roster is a token bomb on a manual read — so the render carries at
+#: most this many rows (the most recent by ``joined_at``) plus the
+#: total. A topic room's ACTIVE roster is capped at 16
+#: (``ROOM_MAX_MEMBERS``), so the bound is invisible there.
+ROOM_READ_ROSTER_MAX_ROWS = 25
 
 #: The post body cap (architecture §9 — ``post <= 4000 chars``).
 ROOM_POST_MAX_CHARS = 4000
@@ -303,7 +354,7 @@ def _gate(
 ) -> str | None:
     """The layer-2 gate — the FIRST logic of EVERY room tool body.
 
-    ONE implementation for the seven verbs (the H1 extraction; the
+    ONE implementation for the verbs (the H1 extraction; the
     fifth verb, ``room_close``, joined in P6): the
     gate is the SECOND, independent authorization layer (a literal
     tool name in an allow list bypasses the category gate), so it must
@@ -334,6 +385,63 @@ def _gate(
             "the room tools require a caller instance id",
         )
     return None
+
+
+def _feature_disabled_refusal(label: str) -> str | None:
+    """The room FEATURE switch — the SECOND logic of EVERY room tool body.
+
+    CONTRACT (D-ARR-6): read at CALL TIME through
+    ``daemon.services.room_feature.resolve_room_feature_enabled``; when
+    the feature is OFF the verb refuses with the typed
+    ``feature-disabled`` token BEFORE any service handle is resolved
+    and before any DB touch — the refusal is a pure env read, so a
+    switched-off daemon answers every room verb from RAM. Returns
+    ``None`` when the feature is on (the tool continues).
+
+    THE FENCE: the tools STAY GRANTED. This helper is what a feature
+    switch looks like when it must not narrow a grant — no
+    ``tools.allow`` edit, no ``resolve_tool_filter`` edit, no
+    privileged-category change; the tool is still in the agent's
+    schema and its body says "not now". A switch that HID a tool would
+    take it away from every agent that shared it; this one takes away
+    the behaviour and nothing else.
+
+    Failure modes: none — the resolver never raises; an unreadable
+    switch reads as ON (the house default-ON policy).
+    """
+    from daemon.services.room_feature import (
+        ROOM_FEATURE_ENV,
+        resolve_room_feature_enabled,
+    )
+
+    if resolve_room_feature_enabled():
+        return None
+    return _refusal(
+        label,
+        TOKEN_FEATURE_DISABLED,
+        "the room feature is switched off in this daemon "
+        f"({ROOM_FEATURE_ENV}) — every room verb refuses while it is "
+        "off; the tools stay granted, nothing is executed",
+    )
+
+
+def _resolve_agent_id(agent_id: str) -> str:
+    """The agent-id resolution ladder (the nest-room plan's M-11).
+
+    ``daemon.registry.get_registry().resolve_to_id(agent_id) or
+    agent_id`` — the EXACT pattern at ``daemon/manager.py`` (the spawn
+    preflight): ``agents/ari`` / ``./agents/ari`` / an absolute agent
+    dir resolve to the canonical id; an unknown spelling resolves to
+    ``None`` and the RAW id is kept, so the Ari check downstream refuses
+    it (fail-closed: never a wrong admission on a spelling). Never
+    raises — a registry fault degrades to the raw id.
+    """
+    try:
+        from daemon.registry import get_registry
+
+        return get_registry().resolve_to_id(agent_id) or agent_id
+    except Exception:  # noqa: BLE001 — degrade to the raw id
+        return agent_id
 
 
 async def _resolve_default_room_id(
@@ -383,7 +491,7 @@ async def _resolve_default_room_id(
 def _internal_error_refusal(label: str) -> str:
     """The house internal-error envelope (the never-raise backstop).
 
-    ONE implementation for the seven verbs (the H1 extraction; the
+    ONE implementation for the verbs (the H1 extraction; the
     fifth verb, ``room_close``, joined in P6): an
     unexpected exception is logged SERVER-SIDE and answered with this
     generic envelope. The raw exception text NEVER reaches the payload
@@ -671,6 +779,8 @@ def _route_warning(
     member_label: str,
     liveness: str | None,
     age_phrase: str | None,
+    *,
+    silent_channel: bool = False,
 ) -> str:
     """One short human line WARNING that a route found a seat asleep/gone.
 
@@ -679,7 +789,31 @@ def _route_warning(
     whether to wait, reroute, or answer in the room. An empty string
     means "nothing to warn about" (a live seat, or a router that did
     not report the liveness at all).
+
+    ``silent_channel=True`` — the DEFAULT channel (D-ARR-13): the
+    route is HELD for a MANUAL read and the channel is SILENT, so the
+    warning is UNCONDITIONAL (a live seat is not "nothing to warn
+    about" here — the author was promised nothing, and must hear it):
+    the row never woke anybody, nothing will nudge the addressee, and
+    an ``@tag`` is the lane that interrupts. The seat's state rides
+    along when the router reported a sleeping or gone seat.
     """
+    if silent_channel:
+        warning = (
+            f"HELD for {member_label} — this channel is SILENT by "
+            "construction: a to: here never woke anybody and nothing "
+            "will nudge them; they see it on a manual room_read. Use "
+            "an @tag to interrupt."
+        )
+        if liveness == LIVENESS_SLEEPING and age_phrase:
+            warning += f" (that seat is asleep — its last turn ended {age_phrase})"
+        elif liveness == LIVENESS_GONE:
+            warning += (
+                f" (that seat's last turn ended {age_phrase})"
+                if age_phrase
+                else " (that seat has no last turn on record)"
+            )
+        return warning
     if liveness == LIVENESS_SLEEPING:
         warning = f"routed to {member_label} — that seat is asleep"
         if age_phrase:
@@ -694,7 +828,9 @@ def _route_warning(
     return ""
 
 
-def _route_entry(outcome: dict[str, Any]) -> dict[str, Any]:
+def _route_entry(
+    outcome: dict[str, Any], *, silent_channel: bool = False
+) -> dict[str, Any]:
     """One ROUTE (an addressed-only target) as the author sees it."""
     member = _outcome_member(outcome)
     label = _seat_label(member, str(outcome.get("instance_id") or ""))
@@ -706,7 +842,9 @@ def _route_entry(outcome: dict[str, Any]) -> dict[str, Any]:
         "liveness": liveness,
         "last_turn_at": _outcome_str(outcome, "last_turn_at"),
         "age_seconds": age,
-        "warning": _route_warning(label, liveness, _human_age(age)),
+        "warning": _route_warning(
+            label, liveness, _human_age(age), silent_channel=silent_channel
+        ),
     }
 
 
@@ -728,7 +866,9 @@ def _bounce_entry(outcome: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def _delivery_summary(routing: Any) -> dict[str, Any] | None:
+def _delivery_summary(
+    routing: Any, *, silent_channel: bool = False
+) -> dict[str, Any] | None:
     """The author-facing DELIVERY SUMMARY — what actually happened.
 
     Returns the ``delivery`` block, or ``None`` when there is nothing
@@ -739,6 +879,12 @@ def _delivery_summary(routing: Any) -> dict[str, Any] | None:
     The router's outcome dicts are read with ``.get()`` throughout: the
     OLD shape (no liveness / age / reason) degrades gracefully to
     ``None`` fields, never a raise.
+
+    ``silent_channel=True`` (the DEFAULT channel, D-ARR-13) changes NO
+    key: every ROUTE entry's ``warning`` line becomes the held-in-a-
+    silent-channel truth (the one field that is prose for the author).
+    The INTERRUPT entries are untouched — an ``@tag`` is the lane the
+    silence does NOT extend to (contract §6).
     """
     if not isinstance(routing, dict):
         return None
@@ -766,7 +912,7 @@ def _delivery_summary(routing: Any) -> dict[str, Any] | None:
             # dominates, so it is an INTERRUPT (already listed above),
             # never a route.
             continue
-        routes.append(_route_entry(raw))
+        routes.append(_route_entry(raw, silent_channel=silent_channel))
         bounce = _bounce_entry(raw)
         if bounce is not None and bounce["member"] not in seen_bounces:
             seen_bounces.add(bounce["member"])
@@ -800,6 +946,46 @@ def _member_dict(member: dict[str, Any]) -> dict[str, Any]:
     if "working_tags" in member:
         payload["working_tags"] = member.get("working_tags")
     return payload
+
+
+def _joined_at_key(member: dict[str, Any]) -> tuple[bool, float]:
+    """The sort key for "most recent by ``joined_at``".
+
+    ISO-8601 strings parse to epoch seconds; a missing or malformed
+    ``joined_at`` sorts OLDEST (``(False, 0.0)``) so it is the first
+    row a truncation drops, never the last. Never raises.
+    """
+    raw = member.get("joined_at")
+    if not isinstance(raw, str) or not raw:
+        return (False, 0.0)
+    try:
+        parsed = datetime.fromisoformat(raw)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return (True, parsed.timestamp())
+    except ValueError:
+        return (False, 0.0)
+
+
+def _bound_roster(
+    roster: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], bool, int]:
+    """Bound a roster render to the most recent ``ROOM_READ_ROSTER_MAX_ROWS``.
+
+    Returns ``(bounded_roster, truncated, total)``. The default
+    channel's roster is UNBOUNDED (D-ARR-5's cap exemption), and a
+    manual ``room_read`` must never pay for every seat the nest has
+    ever seated — so the render carries the most recent rows by
+    ``joined_at`` (newest first) plus the total count, which is what
+    makes the truncation OBSERVABLE rather than a silent loss. A roster
+    at or under the bound is returned UNCHANGED (same order, same
+    rows) — for a topic room (cap 16) the bound is invisible.
+    """
+    total = len(roster)
+    if total <= ROOM_READ_ROSTER_MAX_ROWS:
+        return roster, False, total
+    newest_first = sorted(roster, key=_joined_at_key, reverse=True)
+    return newest_first[:ROOM_READ_ROSTER_MAX_ROWS], True, total
 
 # ── the input schemas — MODULE LEVEL (c2r-hoist-c) ────────────
 # A class statement inside a factory body re-runs on EVERY factory
@@ -994,6 +1180,38 @@ class RoomRejoinInput(BaseModel):
     ]
 
 
+class RoomJoinInput(BaseModel):
+    """Input schema for ``room_join`` (the Ari-room rebuild's registration verb)."""
+
+    channel: Annotated[
+        str | None,
+        Field(
+            default=None,
+            description=(
+                "The channel to register for, BY NAME (e.g. 'scene-3 build'). "
+                "Omit it (or pass the reserved name 'ari-room') to register "
+                "for the DEFAULT channel — that one is SILENT: nothing in it "
+                "nudges you, so read it with room_read, and an @tag is what "
+                "interrupts. A named channel that does not exist in your tree "
+                "is CREATED for you (you become its owner); one that exists "
+                "is joined. Bounded to 64 characters of letters, digits, "
+                "spaces, dots, dashes or underscores (reason=invalid-room-name)."
+            ),
+        ),
+    ]
+    member_name: Annotated[
+        str,
+        Field(
+            default="",
+            description=(
+                "Your purpose name in the channel (e.g. 'producer'). Omit to "
+                "use your agent id (the default channel: your short id). "
+                "Teammates address you by this name."
+            ),
+        ),
+    ]
+
+
 def create_room_tools(
     manager,
     *,
@@ -1001,7 +1219,7 @@ def create_room_tools(
     agent_id: str = "",
     agent_tag: str | None = None,
 ) -> list:
-    """Create the seven agent group-chat room tools for one instance/agent.
+    """Create the eight agent group-chat room tools for one instance/agent.
 
     Args:
         manager: The instance manager — supplies the room service
@@ -1023,10 +1241,16 @@ def create_room_tools(
     async def room_create(name: str, member_name: str = "") -> str:
         """Open a chat-room for your team. Use tool_help("room_create") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
-        # shared helper — the seven verbs delegate here, H1).
+        # shared helper — the verbs delegate here, H1).
         gate_refusal = _gate("room_create", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
             return gate_refusal
+        # ── the room FEATURE switch (D-ARR-6): the SECOND logic — a pure
+        # env read, before any service handle. The tool STAYS granted;
+        # the body refuses.
+        feature_refusal = _feature_disabled_refusal("room_create")
+        if feature_refusal is not None:
+            return feature_refusal
         # ── reserved room name (defence-in-depth, D-AR-1): the
         # machinery-only "ari-room" name is never creatable by agents.
         if name == "ari-room":
@@ -1137,10 +1361,16 @@ def create_room_tools(
     ) -> str:
         """Post a milestone message to a chat-room. Use tool_help("room_post") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
-        # shared helper — the seven verbs delegate here, H1).
+        # shared helper — the verbs delegate here, H1).
         gate_refusal = _gate("room_post", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
             return gate_refusal
+        # ── the room FEATURE switch (D-ARR-6): the SECOND logic — a pure
+        # env read, before any service handle. The tool STAYS granted;
+        # the body refuses.
+        feature_refusal = _feature_disabled_refusal("room_post")
+        if feature_refusal is not None:
+            return feature_refusal
         room_service = _room_service(manager)
         if room_service is None:
             return _refusal(
@@ -1434,7 +1664,15 @@ def create_room_tools(
                 "routing_error": bool(routing.get("routing_error")),
                 "routing_reason": routing.get("routing_reason") or "",
             }
-            delivery = _delivery_summary(routing)
+            delivery = _delivery_summary(
+                routing,
+                # The DEFAULT channel is SILENT (D-ARR-13): an
+                # ``addressed_to`` target there is HELD for a manual
+                # read — the author is told so in every route entry.
+                # The ONE predicate, from the substrate leaf; an
+                # ``@tag`` entry is untouched (contract §6).
+                silent_channel=is_default_channel(room),
+            )
             if delivery is not None:
                 payload["delivery"] = delivery
             return json.dumps(payload, indent=2)
@@ -1452,10 +1690,16 @@ def create_room_tools(
     ) -> str:
         """Read a chat-room's messages. Use tool_help("room_read") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
-        # shared helper — the seven verbs delegate here, H1).
+        # shared helper — the verbs delegate here, H1).
         gate_refusal = _gate("room_read", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
             return gate_refusal
+        # ── the room FEATURE switch (D-ARR-6): the SECOND logic — a pure
+        # env read, before any service handle. The tool STAYS granted;
+        # the body refuses.
+        feature_refusal = _feature_disabled_refusal("room_read")
+        if feature_refusal is not None:
+            return feature_refusal
         room_service = _room_service(manager)
         if room_service is None:
             return _refusal(
@@ -1567,6 +1811,15 @@ def create_room_tools(
                 if last_returned
                 else min(after, room_last_seq)
             )
+            # ── the ROSTER BOUND (D-ARR-5's consequence): the default
+            # channel's roster is UNBOUNDED (the cap exemption), so the
+            # render carries the most recent ROOM_READ_ROSTER_MAX_ROWS
+            # rows plus the total — the truncation is OBSERVABLE
+            # (``roster_truncated`` / ``roster_total``), never a silent
+            # loss. A degraded roster read reports no total (``None``):
+            # ``roster_degraded`` carries that truth, and a count of 0
+            # would be a lie about the room.
+            roster_rows, roster_truncated, roster_total = _bound_roster(roster)
             return json.dumps(
                 {
                     "room_id": room_id,
@@ -1586,7 +1839,9 @@ def create_room_tools(
                         }
                         for m in messages
                     ],
-                    "roster": [_member_dict(m) for m in roster],
+                    "roster": [_member_dict(m) for m in roster_rows],
+                    "roster_truncated": roster_truncated,
+                    "roster_total": None if roster_degraded else roster_total,
                     "next_after_seq": next_after_seq,
                 },
                 indent=2,
@@ -1604,6 +1859,12 @@ def create_room_tools(
         gate_refusal = _gate("room_set_working_tags", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
             return gate_refusal
+        # ── the room FEATURE switch (D-ARR-6): the SECOND logic — a pure
+        # env read, before any service handle. The tool STAYS granted;
+        # the body refuses.
+        feature_refusal = _feature_disabled_refusal("room_set_working_tags")
+        if feature_refusal is not None:
+            return feature_refusal
         # kill switch FIRST
         from daemon.services.joined_room_context import resolve_working_tags_enabled
 
@@ -1702,10 +1963,16 @@ def create_room_tools(
     ) -> str:
         """Record your decision on a task proposal in a chat-room. Use tool_help("room_task_decision") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
-        # shared helper — the seven verbs delegate here, H1).
+        # shared helper — the verbs delegate here, H1).
         gate_refusal = _gate("room_task_decision", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
             return gate_refusal
+        # ── the room FEATURE switch (D-ARR-6): the SECOND logic — a pure
+        # env read, before any service handle. The tool STAYS granted;
+        # the body refuses.
+        feature_refusal = _feature_disabled_refusal("room_task_decision")
+        if feature_refusal is not None:
+            return feature_refusal
         room_service = _room_service(manager)
         delivery = _delivery_service(manager)
         # TWO services, TWO refusals: a daemon can carry the room
@@ -1872,6 +2139,12 @@ def create_room_tools(
         gate_refusal = _gate("room_close", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
             return gate_refusal
+        # ── the room FEATURE switch (D-ARR-6): the SECOND logic — a pure
+        # env read, before any service handle. The tool STAYS granted;
+        # the body refuses.
+        feature_refusal = _feature_disabled_refusal("room_close")
+        if feature_refusal is not None:
+            return feature_refusal
         room_service = _room_service(manager)
         if room_service is None:
             return _refusal(
@@ -1968,10 +2241,16 @@ def create_room_tools(
     async def room_rejoin(room_id: str | None = None) -> str:
         """Rejoin a room you belong to and re-acquire a lost seat. Use tool_help("room_rejoin") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
-        # shared helper — the seven verbs delegate here, H1).
+        # shared helper — the verbs delegate here, H1).
         gate_refusal = _gate("room_rejoin", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
             return gate_refusal
+        # ── the room FEATURE switch (D-ARR-6): the SECOND logic — a pure
+        # env read, before any service handle. The tool STAYS granted;
+        # the body refuses.
+        feature_refusal = _feature_disabled_refusal("room_rejoin")
+        if feature_refusal is not None:
+            return feature_refusal
         room_service = _room_service(manager)
         if room_service is None:
             return _refusal(
@@ -2042,13 +2321,20 @@ def create_room_tools(
                     "tree can never take a seat",
                 )
             except RoomJoinMemberCapError:
+                # The TRUTH after the Ari-room rebuild (D-ARR-5): the
+                # stalest-idle-seat eviction is no longer part of the
+                # re-assert's remedy chain, and the DEFAULT channel is
+                # cap-exempt (every live Ari holds a seat). A TOPIC
+                # room at the cap frees when dead seats are reclaimed
+                # or a member leaves.
                 return _refusal(
                     "room_rejoin",
                     TOKEN_MEMBER_CAP,
                     f"room {resolved_room_id} is at the member cap (16, "
-                    "owner included) — the cap frees when dead seats "
-                    "are reclaimed or the stalest long-idle seat is "
-                    "evicted for a live Ari re-assert; retry later",
+                    "owner included) — a topic room's cap frees when "
+                    "dead seats are reclaimed or a member leaves; retry "
+                    "later (the default channel has no member cap: every "
+                    "live Ari holds a seat there)",
                 )
             except RoomJoinRoomCapError:
                 return _refusal(
@@ -2101,6 +2387,391 @@ def create_room_tools(
             logger.exception("room_rejoin failed")
             return _internal_error_refusal("room_rejoin")
 
+    @register_tool_category(ROOM_CATEGORY_KEY)
+    @tool(args_schema=RoomJoinInput)
+    async def room_join(channel: str | None = None, member_name: str = "") -> str:
+        """Register for a channel — the default channel (silent), or a named one (joined, or created). Use tool_help("room_join") for details."""
+        # ── the layer-2 gate: FIRST logic in the body (the ONE
+        # shared helper — the verbs delegate here, H1).
+        gate_refusal = _gate("room_join", caller_agent_id, caller_instance_id)
+        if gate_refusal is not None:
+            return gate_refusal
+        # ── the room FEATURE switch (D-ARR-6): the SECOND logic — a pure
+        # env read, before any service handle. The tool STAYS granted;
+        # the body refuses.
+        feature_refusal = _feature_disabled_refusal("room_join")
+        if feature_refusal is not None:
+            return feature_refusal
+        room_service = _room_service(manager)
+        if room_service is None:
+            return _refusal(
+                "room_join",
+                TOKEN_NO_ROOM_SERVICE,
+                "the chat-room service is not available in this daemon",
+            )
+        # ── the OPTIONAL channel (the ``_resolve_default_room_id``
+        # discipline, D-XR-9): the resolution runs AFTER the gate and
+        # the service guard and BEFORE the first service-handle touch.
+        # The reserved name (case-insensitive) IS the default channel
+        # — so no agent can ever CREATE a room named 'ari-room' (the
+        # shadow-room fence, contract §7: the name routes to the ONE
+        # global room, never to a birth).
+        wanted = channel.strip() if isinstance(channel, str) else ""
+        wants_default = not wanted or wanted.lower() == DEFAULT_CHANNEL_NAME
+        wanted_name = (member_name or "").strip() or None
+        try:
+            from daemon.repositories.room.membership import (
+                ROOM_MAX_ACTIVE_ROOMS_PER_TREE,
+                RoomGrantNotEligibleError,
+                RoomJoinCrossTreeError,
+                RoomJoinError,
+                RoomJoinMemberCapError,
+                RoomJoinRoomCapError,
+                RoomJoinRoomStateError,
+                RoomJoinUnknownRoomError,
+            )
+            from daemon.repositories.room.repository import (
+                MemberNameCollisionError,
+            )
+            from daemon.repositories.event.models import EventKind
+
+            if wants_default:
+                # ══ THE DEFAULT CHANNEL — the GRANT path (D-ARR-2) ══════
+                # The caller must be an Ari: the id resolved through the
+                # registry ladder first (a DB-free refusal). The grant's
+                # OWN guard then reads the agent id from the INSTANCE ROW
+                # (M1 — never a claim), so a non-Ari row is refused
+                # `RoomGrantNotEligibleError` even past this check.
+                resolved_agent = _resolve_agent_id(caller_agent_id)
+                if resolved_agent not in ARI_ROOM_JOIN_AGENT_IDS:
+                    return _refusal(
+                        "room_join",
+                        TOKEN_DEFAULT_ROOM_NOT_AVAILABLE,
+                        "the default channel is the system Ari channel — it "
+                        "is available to Ari agents only (a NAMED channel is "
+                        "how every other agent registers)",
+                    )
+            # The caller's scope anchor — resolved OFF-LOOP (the same seam
+            # the other verbs use). Fail-closed below when it is unknown.
+            tree_root = await asyncio.to_thread(
+                _tree_root_id, manager, caller_instance_id
+            )
+            if wants_default:
+                if not tree_root:
+                    return _refusal(
+                        "room_join",
+                        TOKEN_CROSS_TREE,
+                        "your own tree root could not be resolved — the "
+                        "default channel waives tree scoping, not root "
+                        "resolution (fail-closed)",
+                    )
+                # The SCOPE-KEYED lookup (D-XR-15): a legacy per-tree
+                # ari_room row can never be adopted as the default.
+                room = await asyncio.to_thread(
+                    room_service._repo.find_active_system_room_by_kind,
+                    SYSTEM_ROOM_KIND_ARI,
+                )
+                if room is None:
+                    return _refusal(
+                        "room_join",
+                        TOKEN_DEFAULT_ROOM_NOT_AVAILABLE,
+                        "the default channel is not materialized yet (it "
+                        "materializes on the first Ari spawn) — retry later",
+                    )
+                default_room_id = str(room.get("room_id") or "")
+                granted = await room_service.grant_room_seat(
+                    room_id=default_room_id,
+                    instance_id=caller_instance_id,
+                    joiner_tree_root=tree_root,
+                    agent_id=resolved_agent,
+                    base_name=wanted_name,
+                )
+                return json.dumps(
+                    {
+                        "room_id": default_room_id,
+                        "channel": room.get("name"),
+                        "default_channel": True,
+                        "member_name": granted.get("member_name"),
+                        "state": "active",
+                        # Which one happened (M1's three states): a seat
+                        # INSERTED (granted), a LEFT seat REACTIVATED
+                        # (rejoined), or an idempotent no-op (neither).
+                        "granted": bool(granted.get("granted")),
+                        "rejoined": bool(granted.get("rejoined")),
+                        "created": False,
+                        "silent": True,
+                        "hint": (
+                            "the default channel is SILENT by construction — "
+                            "nothing in it nudges you; read it with room_read, "
+                            "and an @tag is what interrupts"
+                        ),
+                    },
+                    indent=2,
+                )
+
+            # ══ A NAMED CHANNEL — resolve in the caller's OWN tree ═══════
+            # The name bound FIRST (A-P5-17, fail-closed BEFORE any DB
+            # touch beyond the scope anchor): a channel is born with this
+            # name, and an illegal name must never become a room.
+            if not _is_valid_room_name(wanted):
+                logger.warning(
+                    "room_join refused: the channel name is outside the bound "
+                    "(max %s chars, charset %s)",
+                    ROOM_NAME_MAX_CHARS,
+                    ROOM_NAME_PATTERN,
+                )
+                return _refusal(
+                    "room_join",
+                    TOKEN_INVALID_ROOM_NAME,
+                    "the channel name must be 1-"
+                    f"{ROOM_NAME_MAX_CHARS} characters of letters, digits, "
+                    "spaces, dots, dashes or underscores, and it must start "
+                    "with a letter or a digit — pick a short team name "
+                    "(e.g. 'scene-3 build')",
+                )
+            if not tree_root:
+                return _refusal(
+                    "room_join",
+                    TOKEN_INVALID_INPUT,
+                    "the caller's tree root could not be resolved — the "
+                    "channel scope is unknown (fail-closed)",
+                )
+            # Resolve an ACTIVE, NON-SYSTEM room with that name whose
+            # tree_root_id IS the caller's tree root (the room's scope
+            # anchor must equal it — the join predicate's own scope key).
+            # A system room (any kind) is never resolvable here, and a
+            # CLOSED room of that name is "not found" to this verb: a
+            # channel is its ACTIVE life (closed = read-only, purged 14
+            # days later); the create below opens a NEW channel.
+            tree_rooms = await room_service.list_rooms_for_tree(tree_root)
+            existing = next(
+                (
+                    row
+                    for row in tree_rooms or []
+                    if row.get("name") == wanted
+                    and row.get("state") == "active"
+                    and row.get("system_kind") is None
+                    and row.get("tree_root_id") == tree_root
+                ),
+                None,
+            )
+            if existing is None:
+                # ── CREATE it (the Emperor's "create new if that channel
+                # not exist"): tree-scoped to the caller, the caller is
+                # the OWNER-member seeded in the SAME transaction (so the
+                # creator IS a member). ``system_kind`` is NEVER written
+                # here — the agent surface cannot mint a system room
+                # (the shadow-room fence); the service's own default
+                # (NULL) is what the row gets. The SSE ``room_created``
+                # lifecycle broadcast is the service's — the same
+                # producer every other create uses.
+                created = await room_service.create_room(
+                    name=wanted,
+                    tree_root_id=tree_root,
+                    owner_instance_id=caller_instance_id,
+                    owner_member_name=wanted_name or caller_agent_id or "owner",
+                    owner_agent_id=caller_agent_id,
+                )
+                room = created.get("room") or {}
+                owner_member = created.get("owner_member") or {}
+                new_room_id = str(room.get("room_id") or "")
+                # ── the CREATE is AUDITED (contract §5 / mutant M10): a
+                # durable ``room_join``-family Event on the creator's
+                # stream carrying ``created_channel: true`` — the SAME
+                # content-free shape the other room events use (ids + the
+                # per-room name; the channel NAME is the created fact).
+                # Best-effort AFTER the durable create: a failed emit is
+                # logged and reported, never a refusal (the channel exists
+                # — an error envelope here would be a lie about it).
+                audit: dict[str, Any] = {"recorded": True}
+                try:
+                    await room_service.emit_room_event(
+                        caller_instance_id,
+                        EventKind.ROOM_JOIN.value,
+                        {
+                            "room_id": new_room_id,
+                            "instance_id": caller_instance_id,
+                            "member_name": str(owner_member.get("member_name") or ""),
+                            "created_channel": True,
+                            "room_name": wanted,
+                        },
+                    )
+                except Exception as exc:  # noqa: BLE001 — the create is durable; report the gap
+                    logger.warning(
+                        "room_join create-audit emit failed (room=%s): %r",
+                        new_room_id,
+                        exc,
+                    )
+                    audit = {"recorded": False}
+                return json.dumps(
+                    {
+                        "room_id": new_room_id,
+                        "channel": room.get("name"),
+                        "default_channel": False,
+                        "member_name": owner_member.get("member_name"),
+                        "state": room.get("state"),
+                        "role": owner_member.get("role"),
+                        "created": True,
+                        "granted": False,
+                        "rejoined": False,
+                        "silent": False,
+                        "audit": audit,
+                        "hint": (
+                            "you registered for a NEW channel and own it — "
+                            "teammates register with room_join(channel=<name>) "
+                            "or spawn with join_room=<room_id>"
+                        ),
+                    },
+                    indent=2,
+                )
+            # ── JOIN it — the ordinary admission (validate_room_join +
+            # join_room, the cap included). Three pre-states, so the
+            # write never hits the membership PK: an ACTIVE seat is
+            # already the registration (no write); a LEFT seat is
+            # RESTORED through the explicit rejoin (the same admission
+            # predicate runs inside it); no row → the join.
+            existing_room_id = str(existing.get("room_id") or "")
+            mine = await room_service.get_member(existing_room_id, caller_instance_id)
+            if mine is not None and mine.get("state") == "active":
+                return json.dumps(
+                    {
+                        "room_id": existing_room_id,
+                        "channel": existing.get("name"),
+                        "default_channel": False,
+                        "member_name": mine.get("member_name"),
+                        "state": "active",
+                        "role": mine.get("role"),
+                        "created": False,
+                        "granted": False,
+                        "rejoined": False,
+                        "already_registered": True,
+                        "silent": False,
+                        "audit": {"recorded": True},
+                        "hint": "you were already registered for this channel — nothing changed",
+                    },
+                    indent=2,
+                )
+            base_name = wanted_name or caller_agent_id or None
+            if mine is not None:
+                joined = await room_service.rejoin_room(
+                    room_id=existing_room_id,
+                    instance_id=caller_instance_id,
+                    joiner_tree_root=tree_root,
+                    agent_id=caller_agent_id,
+                    base_name=base_name,
+                )
+                rejoined = True
+            else:
+                await room_service.validate_room_join(
+                    room_id=existing_room_id,
+                    joiner_tree_root=tree_root,
+                    agent_id=caller_agent_id,
+                )
+                joined = await room_service.join_room(
+                    room_id=existing_room_id,
+                    instance_id=caller_instance_id,
+                    base_name=base_name or "member",
+                    role="child",
+                    agent_id=caller_agent_id,
+                )
+                rejoined = False
+            return json.dumps(
+                {
+                    "room_id": existing_room_id,
+                    "channel": existing.get("name"),
+                    "default_channel": False,
+                    "member_name": joined.get("member_name"),
+                    "state": "active",
+                    "role": joined.get("role"),
+                    "created": False,
+                    "granted": False,
+                    "rejoined": bool(rejoined),
+                    "already_registered": False,
+                    "silent": False,
+                    "audit": {"recorded": True},
+                    "hint": (
+                        "you registered for an existing channel — post "
+                        "milestones with room_post, read it with room_read"
+                    ),
+                },
+                indent=2,
+            )
+        except RoomGrantNotEligibleError:
+            # The grant's ROW guard (M1): the caller's instance row is
+            # absent or its agent_id is not an Ari — the default channel
+            # is an Ari channel (the tool-level token carries the truth
+            # to the agent; D-ARR-2 / the nest-room Q2.5 ruling).
+            return _refusal(
+                "room_join",
+                TOKEN_DEFAULT_ROOM_NOT_AVAILABLE,
+                "the default channel is an Ari channel — only an Ari "
+                "instance may hold a seat there (the agent id is read "
+                "from your instance row, never from a claim)",
+            )
+        except RoomJoinUnknownRoomError:
+            return _refusal(
+                "room_join",
+                TOKEN_ROOM_NOT_FOUND,
+                "the channel could not be resolved (absent or purged) — "
+                "a purged channel is nonexistent",
+            )
+        except RoomJoinRoomStateError:
+            return _refusal(
+                "room_join",
+                TOKEN_ROOM_CLOSED,
+                "the channel is closed — a closed channel is read-only "
+                "and admits no seat",
+            )
+        except RoomJoinCrossTreeError:
+            return _refusal(
+                "room_join",
+                TOKEN_CROSS_TREE,
+                "the channel is scoped to another tree, or your own tree "
+                "root could not be resolved — a channel is tree-scoped, so "
+                "a joiner from a different tree can never take a seat "
+                "(fail-closed)",
+            )
+        except RoomJoinMemberCapError:
+            return _refusal(
+                "room_join",
+                TOKEN_MEMBER_CAP,
+                "the channel is at the member cap (16, owner included) — "
+                "it frees when dead seats are reclaimed or a member "
+                "leaves; retry later",
+            )
+        except RoomJoinRoomCapError:
+            return _refusal(
+                "room_join",
+                TOKEN_ROOM_CAP,
+                "this tree is at or near the active-room cap "
+                f"(ROOM_MAX_ACTIVE_ROOMS_PER_TREE="
+                f"{ROOM_MAX_ACTIVE_ROOMS_PER_TREE}) — close a channel "
+                "before opening another",
+            )
+        except MemberNameCollisionError:
+            # The per-room naming-registry backstop — a DUAL-FAMILY
+            # subclass (RoomError AND RoomJoinError): it MUST precede
+            # the base arm below or the base arm would mis-report a
+            # collision as ``not-a-member``.
+            return _refusal(
+                "room_join",
+                TOKEN_MEMBER_NAME_COLLISION,
+                "the channel's per-room naming registry refused the name "
+                "(a member-name collision) — retry the join",
+            )
+        except RoomJoinError:
+            # The remaining base-family admission refusals (the catch
+            # site the five pinned refusals all share): no seat was taken.
+            return _refusal(
+                "room_join",
+                TOKEN_NOT_A_MEMBER,
+                "the channel's admission refused the registration — no "
+                "seat was taken; retry later",
+            )
+        except Exception:  # noqa: BLE001 — house pattern: error string, never raise
+            logger.exception("room_join failed")
+            return _internal_error_refusal("room_join")
+
     room_create._full_doc_ = _build_full_doc("room_create")
     room_post._full_doc_ = _build_full_doc("room_post")
     room_read._full_doc_ = _build_full_doc("room_read")
@@ -2108,6 +2779,7 @@ def create_room_tools(
     room_close._full_doc_ = _build_full_doc("room_close")
     room_set_working_tags._full_doc_ = _build_full_doc("room_set_working_tags")
     room_rejoin._full_doc_ = _build_full_doc("room_rejoin")
+    room_join._full_doc_ = _build_full_doc("room_join")
 
     return [
         room_create,
@@ -2117,6 +2789,7 @@ def create_room_tools(
         room_close,
         room_set_working_tags,
         room_rejoin,
+        room_join,
     ]
 
 
@@ -2142,14 +2815,26 @@ def _build_full_doc(label: str) -> str:
         "and never interrupts and never wakes.\n"
         "Address teammates by their ROOM NAME — the roster (and your "
         "own name) arrive in the joined-room system-message block.\n\n"
+        "The default channel\n"
+        "-------------------\n"
+        "The DEFAULT channel ('ari-room') is SILENT by construction: "
+        "nothing in it nudges you and it never appears in your digest. "
+        "Register for it with room_join (no channel), read it with "
+        "room_read when you want it, and remember an @tag is the one "
+        "thing that still interrupts there (a to: is held for a manual "
+        "read). A named channel you join (or create) behaves like any "
+        "team channel.\n\n"
         "Access\n"
         "------\n"
         "The category is PRIVILEGED (entry #23) — opt-in via an explicit "
         "tools.allow entry — AND every call is gated on ROOM MEMBERSHIP: "
         "a non-member is refused BEFORE any write (fail-closed).\n"
+        "room_join is the registration act: the default channel grants "
+        "an Ari its seat; a named channel is joined, or created in your "
+        "tree when it does not exist (the create is audited).\n"
         "room_rejoin restores YOUR OWN existing seat only — a caller "
-        "with no membership row is refused not-a-member (membership is "
-        "granted at spawn only).\n"
+        "with no membership row is refused not-a-member (room_join is "
+        "the verb that grants).\n"
         "room_close is OWNER-only (close = parent tool only): a closed "
         "room is read-only and is purged 14 days after the close.\n"
     )

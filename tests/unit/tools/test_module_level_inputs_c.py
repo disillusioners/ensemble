@@ -65,6 +65,10 @@ HOISTED: dict[str, dict[str, list[str]]] = {
             "RoomCloseInput",
             "RoomSetWorkingTagsInput",
             "RoomRejoinInput",
+            # room_join (ari-room-rebuild M3, 2026-12-27) — the
+            # registration verb's schema, hoisted with the others; the
+            # BASE fixture's room entry was re-blessed in the SAME commit.
+            "RoomJoinInput",
         ],
     },
     "daemon.tools.metrics_read": {
@@ -96,7 +100,9 @@ FIXTURE_KEYS = {
 #: not have dropped or duplicated a tool.
 TOOL_COUNTS = {
     "daemon.tools.memoir": 8,
-    "daemon.tools.room": 7,
+    # 7 -> 8 (ari-room-rebuild M3, 2026-12-27): room_join, the
+    # registration verb, appended LAST (the factory's return order).
+    "daemon.tools.room": 8,
     "daemon.tools.metrics_read": 3,
     "daemon.tools.nest_report_read": 2,
 }

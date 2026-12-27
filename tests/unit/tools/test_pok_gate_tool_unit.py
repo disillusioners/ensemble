@@ -1902,7 +1902,9 @@ class TestToolRegistration:
         # +1 `futurer_history_read` (2026-12-26): ... => 285.
         # +1 `futurer_sweep_tick` (Empress_Love wave 3 Part 4): the ari-only
         # sweep tick lands in the DYNAMIC + KNOWN blocks => 286.
-        assert len(KNOWN_TOOL_NAMES) == 286
+        # +1 `room_join` (ari-room-rebuild M3, 2026-12-27): the registration
+        # verb (default-channel grant + join-or-create) => 287.
+        assert len(KNOWN_TOOL_NAMES) == 287
 
     def test_the_registry_has_no_drift(self) -> None:
         from daemon.tools._tool_registry import (

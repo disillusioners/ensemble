@@ -153,8 +153,12 @@ def test_the_factory_constructs_exactly_the_room_tools() -> None:
     tools = _tools(manager)
     assert set(tools) == set(ROOM_TOOLS)
     assert "room_rejoin" in tools
-    assert len(ROOM_TOOLS) == 7
-    assert ROOM_TOOLS[-1] == "room_rejoin"
+    # 7 -> 8 (ari-room-rebuild M3, 2026-12-27): ``room_join`` — the
+    # registration verb — was appended AFTER ``room_rejoin`` (the
+    # trailing-append discipline); the RELATIVE pin is what holds.
+    assert len(ROOM_TOOLS) == 8
+    assert ROOM_TOOLS[-2] == "room_rejoin"
+    assert ROOM_TOOLS[-1] == "room_join"
 
 
 def test_the_verb_carries_the_room_category() -> None:

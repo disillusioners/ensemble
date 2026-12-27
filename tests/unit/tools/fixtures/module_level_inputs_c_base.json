@@ -553,6 +553,38 @@
           }
         }
       }
+    ],
+    [
+      "room_join",
+      {
+        "type": "function",
+        "function": {
+          "name": "room_join",
+          "description": "Register for a channel \u2014 the default channel (silent), or a named one (joined, or created). Use tool_help(\"room_join\") for details.",
+          "parameters": {
+            "properties": {
+              "channel": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The channel to register for, BY NAME (e.g. 'scene-3 build'). Omit it (or pass the reserved name 'ari-room') to register for the DEFAULT channel \u2014 that one is SILENT: nothing in it nudges you, so read it with room_read, and an @tag is what interrupts. A named channel that does not exist in your tree is CREATED for you (you become its owner); one that exists is joined. Bounded to 64 characters of letters, digits, spaces, dots, dashes or underscores (reason=invalid-room-name)."
+              },
+              "member_name": {
+                "default": "",
+                "description": "Your purpose name in the channel (e.g. 'producer'). Omit to use your agent id (the default channel: your short id). Teammates address you by this name.",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        }
+      }
     ]
   ],
   "metrics": [
