@@ -1,14 +1,39 @@
 import contextlib
 import importlib
-import os
 import socket
 import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT))
+import pytest
 
-from daemon.services.disk_watchdog import fences as F
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+#: The fences module under test. It is imported by the module-scoped
+#: ``_fences_module`` fixture - which puts the repo root on ``sys.path`` for
+#: the duration and REMOVES it again - never by an unrestored module-level
+#: ``sys.path.insert`` (which survived for every later test in the session).
+F = None
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _fences_module():
+    """The fences module, imported with the repo root on ``sys.path`` - RESTORED.
+
+    The old form inserted the repo root into ``sys.path`` at MODULE level and
+    NEVER removed it, so the entry survived for every later test in the
+    session. ``pytest.MonkeyPatch.syspath_prepend`` removes it again at
+    teardown, so the session's ``sys.path`` is unchanged. The module is
+    exposed as the module-level ``F`` (the tests use it for the reloads).
+    """
+    global F
+    mp = pytest.MonkeyPatch()
+    mp.syspath_prepend(str(REPO_ROOT))
+    try:
+        from daemon.services.disk_watchdog import fences as fences_mod
+        F = fences_mod
+        yield fences_mod
+    finally:
+        mp.undo()
 
 
 @contextlib.contextmanager
