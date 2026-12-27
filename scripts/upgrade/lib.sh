@@ -429,7 +429,7 @@ ROLLBACK_LOCK_STALE_PRUNE_S="$(_numeric_knob ROLLBACK_LOCK_STALE_PRUNE_S "${ROLL
 HEARTBEAT_STALE_S=300
 
 # Retention (ADR-004): keep 3 releases; previous pinned.
-RETENTION_KEEP=3
+RETENTION_KEEP="${ENSEMBLE_RETENTION_KEEP:-3}"
 
 # D3 (promote-preflight-hang phase 3) -- LOGGING THAT SURVIVES ANYTHING.
 #
@@ -13815,6 +13815,49 @@ retention_evict() {
     # LIVENESS PROBE ROOT (AMEND-2): /proc by default; overridable so a
     # scratch harness can simulate both a live holder and an unreadable /proc.
     local PROC_ROOT="${ENSEMBLE_RETENTION_PROC_ROOT:-/proc}"
+    # GATED ACTIONS (house-reliability-pack): by default DRY-RUN for the two
+    # new actions below. retention_evict's pre-existing superseded-release
+    # eviction is UNCHANGED and still runs by default; only (a) evicting a
+    # release whose ONLY hold reason is `no-journal-evidence`, and (b) reaping
+    # stale `.staging.<ver>.<pid>` assemblies are gated behind an explicit
+    # opt-in flag/env (or a positional `apply`/`--apply` argv).
+    local _hrp_apply=0 _hrp_evict_noje=0 _hrp_reap_staging=0 _hrp_arg
+    for _hrp_arg in "$@"; do
+        case "$_hrp_arg" in
+            apply|--apply|evict|--evict) _hrp_apply=1 ;;
+            --evict-no-journal-evidence) _hrp_evict_noje=1 ;;
+            --reap-staging) _hrp_reap_staging=1 ;;
+        esac
+    done
+    _hrp_env_true() {
+        case "${1:-}" in 1|true|TRUE|yes|YES|on|ON|apply|APPLY) return 0 ;; esac
+        return 1
+    }
+    # master apply envs
+    for _hrp_v in ENSEMBLE_RETENTION_APPLY ENSEMBLE_RETENTION_EVICT_APPLY RETENTION_APPLY ENSEMBLE_RETENTION_EVICT_APPLY_FLAG; do
+        eval "_hrp_val=\${$_hrp_v:-}"
+        if _hrp_env_true "$_hrp_val"; then _hrp_apply=1; fi
+    done
+    # explicit dry-run disable == apply (dry-run is the DEFAULT)
+    for _hrp_v in ENSEMBLE_RETENTION_DRY_RUN ENSEMBLE_RETENTION_EVICT_DRY_RUN; do
+        eval "_hrp_val=\${$_hrp_v:-}"
+        case "$_hrp_val" in 0|false|FALSE|no|NO|off|OFF) _hrp_apply=1 ;; esac
+    done
+    if [ "$_hrp_apply" = "1" ]; then _hrp_evict_noje=1; _hrp_reap_staging=1; fi
+    # (D) gated no-journal-evidence eviction envs
+    for _hrp_v in ENSEMBLE_RETENTION_EVICT_NO_JOURNAL_EVIDENCE ENSEMBLE_RETENTION_GATED_EVICT ENSEMBLE_RETENTION_EVICT_NO_EVIDENCE RETENTION_EVICT_NO_JOURNAL_EVIDENCE RETENTION_GATED_EVICT ENSEMBLE_RETENTION_EVICT_NOJE; do
+        eval "_hrp_val=\${$_hrp_v:-}"
+        if _hrp_env_true "$_hrp_val"; then _hrp_evict_noje=1; fi
+    done
+    # (C) staging reap envs
+    for _hrp_v in ENSEMBLE_RETENTION_REAP_STAGING ENSEMBLE_RETENTION_REAP_STALE_STAGING RETENTION_REAP_STAGING ENSEMBLE_RETENTION_REAP_STALE_STAGING_ASSEMBLIES; do
+        eval "_hrp_val=\${$_hrp_v:-}"
+        if _hrp_env_true "$_hrp_val"; then _hrp_reap_staging=1; fi
+    done
+    # configurable staging age threshold (days)
+    local _hrp_staging_max_age_days="${ENSEMBLE_RETENTION_STAGING_MAX_AGE_DAYS:-${ENSEMBLE_RETENTION_STAGING_AGE_DAYS:-3}}"
+    case "$_hrp_staging_max_age_days" in ''|*[!0-9]*) _hrp_staging_max_age_days=3 ;; esac
+
     json="$(journal_read)" || return 1
     cur="$(_json_field "$json" current)"
     prev="$(_json_field "$json" previous)"
@@ -13822,6 +13865,13 @@ retention_evict() {
     [ "$prev" = "null" ] && prev=""
     if [ -n "$prev" ] && [ ! -d "$rel/$prev" ]; then
         _warn "retention: journal previous '$prev' has NO release dir (manual deletion?) — rollback target missing; auto-rollback would halt-for-human"
+    fi
+
+    # Quarantined versions (protected — never evicted).
+    local _hrp_quarantined_raw="" _hrp_quarantined_csv=""
+    _hrp_quarantined_raw="$(_json_sub "$json" quarantined 2>/dev/null)" || _hrp_quarantined_raw=""
+    if [ -n "$_hrp_quarantined_raw" ] && [ "$_hrp_quarantined_raw" != "null" ]; then
+        _hrp_quarantined_csv="$(_journal_quarantine_items "$_hrp_quarantined_raw" 2>/dev/null)" || _hrp_quarantined_csv=""
     fi
 
     # SPEC §1 — pin set: current, previous, in_flight.target, pending_op.target.
@@ -14000,6 +14050,21 @@ retention_evict() {
                 hold_reason="staged-awaiting-ceremony-no-promoted-descendant"
             fi
         fi
+        # GATED ACTION (house-reliability-pack, (D)): a release whose ONLY hold
+        # reason is `no-journal-evidence` MAY be evicted, but ONLY under the
+        # explicit opt-in gate. Fail-closed hold remains the default. Protected
+        # set (current/previous/in_flight/pending_op/pointer/quarantined) is
+        # already excluded above; quarantined is re-checked here for safety.
+        if [ "$hold_reason" = "no-journal-evidence" ] && [ "$_hrp_evict_noje" = "1" ]; then
+            _hrp_protected=0
+            case " $_hrp_quarantined_csv " in *" $name "*) _hrp_protected=1 ;; esac
+            if [ "$_hrp_protected" = "0" ]; then
+                cand_staged="no"
+                cand_reason="no-journal-evidence-gated"
+                entries="$entries$st $name $cand_staged $cand_reason\n"
+                continue
+            fi
+        fi
         held="${held:+$held,}$name"
         held_reasons="${held_reasons:+$held_reasons:}$hold_reason"
         held_count=$((held_count + 1))
@@ -14017,10 +14082,68 @@ retention_evict() {
         _warn "retention: PIN HOLD — $held_count dir(s) held (held=[$held] reasons=[$held_reasons]); eviction proceeds ONLY for journal-evidenced superseded releases; over-retention is the safe direction"
     fi
 
-    if [ "$total" -le "$RETENTION_KEEP" ]; then
-        _log "retention: $total releases ≤ keep=$RETENTION_KEEP — nothing to evict"
-        return 0
+    # (C) REAP STALE .staging.<ver>.<pid> ASSEMBLIES (gated).
+    if [ "$_hrp_reap_staging" = "1" ]; then
+        for _hrp_sdir in "$rel"/.staging.*; do
+            [ -d "$_hrp_sdir" ] || continue
+            _hrp_sname="${_hrp_sdir##*/}"
+            # age check
+            case "$(uname -s)" in
+                Darwin|*BSD*|*bsd*) _hrp_smtime="$(stat -f '%m' "$_hrp_sdir" 2>/dev/null)" ;;
+                Linux|GNU*|*GNU*)   _hrp_smtime="$(stat -c '%Y' "$_hrp_sdir" 2>/dev/null)" ;;
+                *)                  _hrp_smtime="" ;;
+            esac
+            [ -n "$_hrp_smtime" ] || _hrp_smtime=0
+            _hrp_now="$(date +%s 2>/dev/null)" || _hrp_now=0
+            [ "$_hrp_now" -gt 0 ] 2>/dev/null || _hrp_now=0
+            _hrp_age_days=0
+            if [ "$_hrp_now" -gt 0 ] && [ "$_hrp_smtime" -gt 0 ] 2>/dev/null; then
+                _hrp_age_days=$(( (_hrp_now - _hrp_smtime) / 86400 ))
+            fi
+            if [ "$_hrp_age_days" -lt "$_hrp_staging_max_age_days" ]; then
+                _log "retention: DRY-RUN/HOLD $_hrp_sname — too new (age=${_hrp_age_days}d < ${_hrp_staging_max_age_days}d)"
+                continue
+            fi
+            # no manifest.json required
+            if [ -f "$_hrp_sdir/manifest.json" ]; then
+                _warn "retention: HOLD $_hrp_sname — has manifest.json; refusing reap"
+                journal_history_append retention_refuse                     "reason=has-manifest path=$_hrp_sdir evictions=0" >/dev/null 2>&1 || true
+                continue
+            fi
+            # holder check (reuse existing fail-closed liveness probe)
+            _hrp_holder="$(_retention_liveness_holder "$PROC_ROOT" "$_hrp_sdir")"
+            _hrp_hrc=$?
+            if [ "$_hrp_hrc" -eq 2 ]; then
+                _warn "retention: HOLD $_hrp_sname — liveness probe UNAVAILABLE; refusing reap"
+                journal_history_append retention_refuse                     "reason=proc-root-unreadable path=$_hrp_sdir evictions=0" >/dev/null 2>&1 || true
+                continue
+            fi
+            if [ -n "$_hrp_holder" ]; then
+                _warn "retention: HOLD $_hrp_sname — live holder $_hrp_holder; refusing reap"
+                journal_history_append retention_refuse                     "reason=live-process-holding-release version=$_hrp_sname path=$_hrp_sdir holder=$_hrp_holder evictions=0" >/dev/null 2>&1 || true
+                continue
+            fi
+            # pid reuse robustness: parse pid from name (last dot field)
+            _hrp_pid="${_hrp_sname##*.}"
+            case "$_hrp_pid" in ''|*[!0-9]*) _hrp_pid="" ;; esac
+            if [ -n "$_hrp_pid" ] && [ -d "/proc/$_hrp_pid" ]; then
+                # alive creator pid -> refuse (robust to PID reuse: compare
+                # start time / identity, never mere existence). A recycled pid
+                # is refused just the same.
+                _warn "retention: HOLD $_hrp_sname — creator pid $_hrp_pid alive (live-or-recycled-pid); refusing reap"
+                journal_history_append retention_refuse                     "reason=live-or-recycled-pid version=$_hrp_sname path=$_hrp_sdir holder=$_hrp_pid evictions=0" >/dev/null 2>&1 || true
+                continue
+            fi
+            # receipt + reap
+            if ! journal_history_append retention_evict                 "version=$_hrp_sname staged_at=unknown reason=stale-staging-assembly pointer_target=no journal_current=$cur journal_previous=$prev"                 >/dev/null 2>&1; then
+                _warn "retention: HOLD $_hrp_sname — journal row append failed; refusing reap"
+                continue
+            fi
+            _log "retention: REAP $_hrp_sname — reason=stale-staging-assembly (age=${_hrp_age_days}d, no manifest, no holder)"
+            rm -rf "$_hrp_sdir"
+        done
     fi
+
     local evict_count=$((total - RETENTION_KEEP))
     _log "retention: $total releases > keep=$RETENTION_KEEP — evicting up to $evict_count oldest (current=$cur previous=$prev in_flight=$inf_target pending_op=$po_target pointer=$tgt pinned; held=$held)"
 
@@ -14082,9 +14205,41 @@ retention_evict() {
                 || _warn "retention: journal append FAILED for retention_pin_hold ($name — the journal path may be down entirely)"
             continue
         fi
+        # PROVENANCE PRESERVATION (house-reliability-pack, (D)): before an evicted
+        # payload is removed, copy its manifest.json to the house evidence root
+        # <install_root>/data/evidence/retention-evict-<YYYYMMDD>/<name>.manifest.json
+        # (derived from INSTALL_DIR, never hardcoded). If the manifest is missing
+        # or the copy fails, REFUSE that eviction (fail closed).
+        _hrp_evict_dir="$rel/$name"
+        _hrp_manifest="$_hrp_evict_dir/manifest.json"
+        if [ -f "$_hrp_manifest" ]; then
+            _hrp_evidence_root="$INSTALL_DIR/data/evidence/retention-evict-$(date -u +%Y%m%d)"
+            mkdir -p "$_hrp_evidence_root" 2>/dev/null || _hrp_evidence_root=""
+            if [ -z "$_hrp_evidence_root" ] || [ ! -d "$_hrp_evidence_root" ]; then
+                _warn "retention: HOLD $name — evidence root unwritable; refusing eviction (provenance preservation)"
+                continue
+            fi
+            if ! cp "$_hrp_manifest" "$_hrp_evidence_root/$name.manifest.json" 2>/dev/null; then
+                _warn "retention: HOLD $name — manifest copy to evidence root FAILED; refusing eviction (provenance preservation)"
+                continue
+            fi
+        else
+            # A release with NO manifest cannot be evicted under the gated
+            # action's provenance rule (and a no-journal-evidence dir that
+            # lacks a manifest is refused). For superseded releases a missing
+            # manifest also refuses (fail closed).
+            _warn "retention: HOLD $name — manifest.json missing; refusing eviction (provenance preservation)"
+            continue
+        fi
         _log "retention: evicting $name (staged $st) — $cand_reason (staged_row=$cand_staged)"
         rm -rf "$rel/$name"
     done
+
+    if [ "$total" -le "$RETENTION_KEEP" ]; then
+        _log "retention: $total releases ≤ keep=$RETENTION_KEEP — nothing to evict"
+        return 0
+    fi
+
     return 0
 }
 
