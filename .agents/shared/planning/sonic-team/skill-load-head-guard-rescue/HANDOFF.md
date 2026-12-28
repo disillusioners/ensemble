@@ -27,7 +27,8 @@ The held-out half (`docs/skill-bodies-s3/**`) remains excluded from the tree AND
 - **Net delta vs the final base `b860158b1`:** **24 files changed, +12626 / -11**, EXCLUDING this
   HANDOFF (this HANDOFF is the 25th file). **No self-referential total appears anywhere in this
   handoff**: a total that includes the file quoting it moves the moment it is written, which is
-  exactly how the earlier `+13357` went stale by 89 lines in the very commit that wrote it.
+  exactly how the earlier `+13357` — a HISTORICAL total that included this handoff — went stale by 89
+  lines in the very commit that wrote it.
 - **Complexity verdict: MEDIUM** — restated in the last section, NOT softened. Module-level flags
   (one `high`, four `medium`, two `low`) are recorded there, not absorbed.
 - **STATUS: PREPARED, NOT PUSHED.** The release cycle is FENCED OFF by the front door for this
@@ -99,7 +100,8 @@ every docstring stripped).
 **R6 `sghr-r6-alltypo`** (`b61fd710b` -> `6522593ac`): `daemon/services/context_messages.py` (1 word),
 `tests/unit/services/test_context_messages_all_agreement.py` (NEW).
 
-**THE UNION — 23 files, +12271 / -11 vs `cffc72735`:**
+**THE UNION — 24 files, +12626 / -11 vs the final base `b860158b1`** (EXCLUDING this handoff,
+which is the 25th row below):
 
 | file | delta |
 |---|---|
@@ -129,15 +131,46 @@ every docstring stripped).
 | `tests/unit/services/fixtures/lane_disk_sweep_head_2f735f66.meta.json` | A +12 (the RICHER sidecar) |
 | `.agents/shared/planning/sonic-team/skill-load-head-guard-rescue/HANDOFF.md` | A (this file) |
 
+**The 24 numeric rows above sum to exactly `+12626 / -11` — the caption's figure — re-derived
+against `git diff --numstat b860158b1 7bf62d6c4` with this handoff excluded. The caption and these
+rows cannot disagree: both are stated against the same base (`b860158b1`) and the same exclusion
+(this file), so neither moves when this handoff is edited.**
+
 **NOT touched, deliberately:** `docs/skill-bodies-s3/**` (12 files, held out) · any `agents/**` prompt
 artifact · any `.sql` migration · `releases/**` · `CHANGELOG` · `.env` · any version pin ·
 `daemon/constants.py` (content-SHA256 sealed).
 
-**Every test file in the diff is `A` (added).** Verified on the final tip: **13** test paths (11 test
+**Every test file in the diff is `A` (added).** Verified on the code tip `7bf62d6c4` (this
+handoff's docs-only commit sits on top of it and adds no test file): **13** test paths (11 test
 modules + 2 fixtures), **NO** modified, renamed or deleted pre-existing test. The only
 pre-existing-file edits are production files.
 
 ## What changed
+
+**THE FIVE-TREE BYTE-IDENTITY PROOF — no production file moved across the last three rounds.**
+Reproduced by the developer directly from the object store (`git rev-parse <tree>:daemon` and
+`git rev-parse <tree>:scripts` — the tree-object ids of those two directories), on FIVE trees:
+
+| tree | `daemon` tree id | `scripts` tree id |
+|---|---|---|
+| `b8f46b448` | `43cfe884b0562ef7d5acd4ee40d41766ff968e2b` | `3c0dd19dbe2ba72b2c9413ffae5daabdae996daa` |
+| `c125de972` | `43cfe884b0562ef7d5acd4ee40d41766ff968e2b` | `3c0dd19dbe2ba72b2c9413ffae5daabdae996daa` |
+| `23d2953b1` | `43cfe884b0562ef7d5acd4ee40d41766ff968e2b` | `3c0dd19dbe2ba72b2c9413ffae5daabdae996daa` |
+| `7bf62d6c4` | `43cfe884b0562ef7d5acd4ee40d41766ff968e2b` | `3c0dd19dbe2ba72b2c9413ffae5daabdae996daa` |
+| `0b66c7095` | `43cfe884b0562ef7d5acd4ee40d41766ff968e2b` | `3c0dd19dbe2ba72b2c9413ffae5daabdae996daa` |
+
+**All five are byte-identical in `daemon/` and in `scripts/`.** The M14/M15/R8 work therefore touched
+**NO production file at all** — it is confined to ONE test file
+(`tests/unit/services/test_skill_injection_no_unwrapped_repo_reads.py`). The five trees span the
+round-3 tip, the trunk-advance merge, the R7 merge, the R8 merge and this handoff's commit, so the
+identity is not an accident of adjacent commits. *(The reviewer's own push-gate leg reached the same
+hashes independently; the developer's reproduction is the table above.)*
+
+**NOT VERIFIABLE (h) — and now re-verified.** That review did **not** fetch `origin/latest`; it took
+the base **as given**. The developer has now re-checked it independently:
+`git ls-remote origin refs/heads/latest` -> **`b860158b1724e05323a05211b2326a1971254ef2`** — the
+same base this handoff uses, and it **IS** an ancestor of both `origin/latest` and the code tip
+`7bf62d6c4`. **The trunk has not moved since the base was fixed.**
 
 ### What the guard does
 
@@ -277,14 +310,16 @@ the atomic write + sha256 byte-identical restore, the in-memory scratch copy for
 It left four MINOR findings, all now closed:
 
 **M12 — the self-referential delta. CLOSED.** The handoff's total included the handoff itself, so
-writing the number moved it (the earlier `+13357` was written when the handoff was 793 lines and grew
-to 799 in the very commit that wrote it). The delta is now stated **excluding this handoff**
+writing the number moved it (the earlier `+13357` — a HISTORICAL total that included this handoff —
+was written when the handoff was 793 lines and grew to 799 in the very commit that wrote it). The delta is now stated **excluding this handoff**
 (**24 files, +12626 / -11**, EXCLUDING this handoff, which is the 25th file). A total that includes
 the file quoting it cannot be quoted honestly — it moves the moment it is written — so no
 self-referential total is stated here.
 
-**M13 — the stale size figures. CLOSED.** The complexity section quoted the ROUND-2 figures
-(23 files, +12271/-11, ~5,700 test lines) while the tree actually carries **24 files, +12626 / -11**
+**M13 — the stale size figures. CLOSED.** The complexity section quoted the ROUND-2 figures —
+**23 files, +12271/-11, measured on `a40e015a1` vs base `cffc72735`** — a total that INCLUDED this
+handoff, and it put that tree's `tests/` delta at "~5,700" lines when the measured value there was
+**+7,116**. The tree actually carries **24 files, +12626 / -11** vs the final base `b860158b1`
 (excluding this handoff) with **`tests/` at +7,981 lines**. The stale figures UNDERSTATED the size, so the MEDIUM verdict now
 rests on a bigger unit than the earlier text claimed — the correction makes the call MORE conservative,
 not less. The verdict is unchanged and NOT softened.
@@ -507,7 +542,7 @@ daemon code, test, script, agent or plugin path points at `docs/skill-bodies-s3/
 document-only content.
 
 **The exclusion is REAL, not cosmetic.** It was excluded by **skipping the three docs-only commits**
-during the cherry-pick — not by merging and then `git rm`-ing. Verified on the final tip:
+during the cherry-pick — not by merging and then `git rm`-ing. Verified on the code tip `7bf62d6c4`:
 `git rev-list --objects feature/skill-load-head-guard-rescue | grep -c skill-bodies-s3` -> **0** (the
 blobs never entered the object graph), `git ls-tree -r --name-only HEAD | grep -c skill-bodies-s3` ->
 **0**, and `git log --oneline -- docs/skill-bodies-s3/` on that branch -> **EMPTY**. The three
@@ -561,9 +596,11 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
 - **The whole-directory comparison is anchored to a named base**, not to a moving target; the trunk
   moved FOUR times during the commission. The whole-directory sweep below was measured on the round-2
   code tip `a40e015a1`; the tip-vs-base SET comparison is on `c125de972` vs the base `b860158b1` —
-  and the ONLY delta between `c125de972` and the final code tip `7bf62d6c4` is ONE TEST FILE
-  (`test_skill_injection_no_unwrapped_repo_reads.py`, +99/-37: R7's hardening plus R8's docstring),
-  which is NOT in that suite set, so the comparison carries forward to the final code tip unchanged.
+  and the ONLY **code-surface** delta between `c125de972` and the final code tip `7bf62d6c4` is ONE
+  TEST FILE (`test_skill_injection_no_unwrapped_repo_reads.py`, +99/-37: R7's hardening plus R8's
+  docstring), which is NOT in that suite set, so the comparison carries forward unchanged. (The FULL
+  delta between those two trees is **TWO** files — that test file and THIS HANDOFF. `daemon/` and
+  `scripts/` are both EMPTY across it. Every code-surface figure in this handoff excludes this file.)
 - **No live-database, no daemon boot, no running-daemon exercise** of the guard on the real
   explicit-load seam. Every guard exercise is at the unit level with doubles. **No live A/B group**
   and no live Postgres A/B group was exercised anywhere.
@@ -575,7 +612,7 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
   manual driver run 3/0 clean and 3/1 mutated with a byte-identical restore), plus the `git status` /
   `git diff` / sha256 checks quoted above — NOT the whole targeted set, because an independent wave leg
   was running on the host and the RAM guard had already killed two broad sweeps here. The full set is
-  the reviewer + tester's leg on the final tip, not this lane's.
+  the reviewer + tester's leg on the final code tip `7bf62d6c4`, not this lane's.
 - **The `__system_default__` scope is exercised by unit doubles only** — no live row from
   `71931ae0-0f25-5fbf-853b-2a78cc978d7e` was read.
 - **The pre-selection capture costs TWO extra indexed row lookups per explicit load**, and the F4
@@ -664,7 +701,10 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
     on `origin/latest`), but they are NOT individually attributed file-by-file here; the comparison is by
     SET and COUNT. The 5 errors are the postgres legs gated on `PG_TEST_PASSWORD`.
 15. **`skill_head_selection.py` (1,412 lines) and `skill_load_head_guard.py` (2,088 lines) are new
-    hot-path modules** landing alongside ~5,700 lines of tests. The reviewer should read them as new code,
+    hot-path modules** landing alongside **+7,981 lines of tests** (13 test files, all `A`). That
+    figure is the `tests/` delta vs the final base `b860158b1` at the code tip `7bf62d6c4`; this
+    handoff is not under `tests/`, so editing this file cannot change the number. The reviewer should
+    read them as new code,
     not as a modification.
 
 16. **THE SELECTION IS STILL NOT SHARED — only the PREDICATE is.** The guard elects
@@ -735,9 +775,12 @@ green, the 7 pre-existing reds **identical on base and tip by node id**, **zero 
 mutant A (belt disabled) -> 6 red; mutant B (shared election disabled) -> 54 red; positive control
 green. It did NOT mutate the belt-disabled seam's event-loop reads — that gap is what round 3 closed.
 
-**THE CODE TIP'S OWN EVIDENCE (the developer's measurement, on `b497e1586` — the ROUND-2 code tip;
-the only code delta between it and the final code tip `7bf62d6c4` is one TEST file, outside every
-suite named here):**
+**THE CODE TIP'S OWN EVIDENCE (the developer's measurement, on `b497e1586` — the ROUND-2 code tip).
+Why it carries forward to the final code tip `7bf62d6c4`: the delta between those two trees is
+**11 files** — this handoff, the absorbed `baseline-pin-properties` lane's own handoff, and **9 test
+files from the absorbed trunk advance** — and `daemon/` and `scripts/` are EMPTY across it. **None of
+those 11 files is a suite in the sets named here** (checked file-by-file against the suite list), so
+every figure measured on `b497e1586` is unaffected by the move to `7bf62d6c4`.**
 
 **The unit's own suites (all ELEVEN NEW files) — 224 passed, 1 skipped, 0 failed.**
 
@@ -860,11 +903,12 @@ suite**:
 | (b) reintroduce the `__all__` typo (plural) | **5** | all in `test_context_messages_all_agreement.py` (the new `__all__` guard) |
 | (c) disable the F1 shared head election (`is_shared_head_candidate` -> always True) | **33** | across 4 suites: head_selection **13**, belt_at_call_sites **7**, load_head_guard **7**, soundness **6** |
 
-**WHY THIS CARRIES FORWARD TO THE FINAL TIP.** These mutants mutate **production** code, and the
-production code at `c125de972` and at the final code tip `7bf62d6c4` is **byte-identical** — the only
-delta between them is ONE TEST FILE (`git diff --stat c125de972..7bf62d6c4 -- daemon/` is EMPTY).
-The developer's own re-run of all eleven unit suites on `7bf62d6c4` (224 passed, 1 skipped, 0 failed)
-confirms the suites these mutants turn red are green at the final tip.
+**WHY THIS CARRIES FORWARD TO THE FINAL CODE TIP `7bf62d6c4`.** These mutants mutate **production**
+code, and the production code at `c125de972` and at `7bf62d6c4` is **byte-identical**: the only
+**code-surface** delta between them is ONE TEST FILE (`git diff --stat c125de972..7bf62d6c4 -- daemon/`
+is EMPTY, and so is `-- scripts/`); the FULL delta between the two trees is TWO files — that test file
+and THIS HANDOFF. The developer's own re-run of all eleven unit suites on `7bf62d6c4` (224 passed,
+1 skipped, 0 failed) confirms the suites these mutants turn red are green at `7bf62d6c4`.
 
 **THE TIP-vs-BASE FAILURE-SET IDENTITY (the decisive comparison, re-measured on the base
 `b860158b1`; this table's tip is `c125de972`).** The 37-suite relevant set was run on BOTH trees and the failing node IDs compared:
@@ -872,7 +916,7 @@ confirms the suites these mutants turn red are green at the final tip.
 | tree | result |
 |---|---|
 | base `b860158b1` | 24 suites green, 4 red; the 9 unit suites ABSENT (new in this unit) |
-| tip `c125de972` (4 commits behind the final code tip `7bf62d6c4`; the only delta is one test file outside this set) | 33 suites green, 4 red; all 9 unit suites green |
+| tip `c125de972` (4 commits behind the final code tip `7bf62d6c4`; the only code-surface delta is one test file, outside this set) | 33 suites green, 4 red; all 9 unit suites green |
 
 The **failing node-ID sets are IDENTICAL** — the same 8 pre-existing ids on both sides:
 `disk_watchdog/test_skill_head_guard.py::test_actuator_hook_no_spend`,
@@ -901,13 +945,15 @@ It ran the **42-suite extended set on BOTH trees** (base vs tip), found the fail
 **identical** — TIP-only ∅, BASE-only ∅ — and **proved the F1 seam mutable** via three mutants, each
 restored byte-identically (see "How to verify" above for both tables). **Its tree is the round-3 tip
 `c125de972`; the production code at `c125de972` and at the final code tip `7bf62d6c4` is
-byte-identical** (`git diff --stat c125de972..7bf62d6c4 -- daemon/` is EMPTY — the only delta is one
-test file), and the developer's own re-run of all eleven unit suites on `7bf62d6c4` (224 passed, 1
-skipped, 0 failed) confirms the affected suites are green at the final tip. **So the tester leg's
+byte-identical** (`git diff --stat c125de972..7bf62d6c4 -- daemon/` is EMPTY, and so is `-- scripts/` —
+the only code-surface delta is one test file), and the developer's own re-run of all eleven unit
+suites on `7bf62d6c4` (224 passed, 1 skipped, 0 failed) confirms the affected suites are green at
+`7bf62d6c4`. **So the tester leg's
 set-level result and its sensitivity result both carry forward to this tip unchanged.**
 **What still rests on the developer alone: the whole-directory figures** (102 failures / 5 errors on
 the directory sweep) — no independent leg has completed a whole-tree run, because the RAM guard kills
-it. **A fresh reviewer on the final tip is still required; that leg belongs to the front door.**
+it. **A fresh reviewer on the final code tip `7bf62d6c4` is still required; that leg belongs to the
+front door.**
 
 **The held-out-half exclusion — the commands a reviewer should run:**
 ```
@@ -962,17 +1008,19 @@ use `git -C <worktree> grep`.)*
 
 **MEDIUM** — the commission's verdict, unchanged from the pre-dispatch assessment and NOT softened.
 
-Why it was MEDIUM and not LOW: the unit is large — **24 files, +12626 / -11** (excluding this
-handoff, which is the 25th file), of which
-**`tests/` is +7,981 lines** and `daemon/` is +4,559/-11: two new hot-path modules
-(`skill_head_selection.py` 1,412 and `skill_load_head_guard.py` 2,088) landing alongside ~7,900 lines
-of tests; the landing unit MIXED TWO FEATURES and had to be split by the front door's ruling; the
+Why it was MEDIUM and not LOW: the unit is large — **24 files, +12626 / -11** vs the final base
+`b860158b1` (excluding this handoff, which is the 25th file), broken down exactly as
+**`daemon/` 10 files +4559/-11**, **`tests/` 13 files +7981/-0**, and
+**`scripts/` 1 file +86/-0**: two new hot-path modules
+(`skill_head_selection.py` 1,412 and `skill_load_head_guard.py` 2,088) landing alongside **+7,981
+lines** of tests; the landing unit MIXED TWO FEATURES and had to be split by the front door's ruling; the
 archived delta is a ref that exists nowhere and had to be replayed with an intent-level resolution, not
 a mechanical application; the marker-contract judgement required measuring two specs against three
 bodies; and Q3 required a NEW proof test rather than a re-run.
 **NOTE ON THE CORRECTION (it makes the verdict MORE conservative, not less):** this section previously
-quoted the ROUND-2 figures (23 files, +12271/-11, ~5,700 lines of tests), which UNDERSTATED the size
-of the tree. The refreshed figures are larger, so the MEDIUM call rests on a bigger unit than the
+quoted the ROUND-2 figures (**23 files, +12271/-11, measured on `a40e015a1` vs base `cffc72735`**,
+a total that included this handoff, and "~5,700 lines of tests" where that tree's measured `tests/`
+delta was **+7,116**), which UNDERSTATED the size of the tree. The refreshed figures are larger, so the MEDIUM call rests on a bigger unit than the
 earlier text claimed. The verdict is unchanged and NOT softened — if anything the correction argues for
 at least MEDIUM.
 
