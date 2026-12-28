@@ -96,7 +96,9 @@ def test_pending_entries_are_well_formed():
     bad = [f"{k}: found {text.count(v)}" for k, v in PENDING.items() if text.count(v) != 1]
     assert not bad, "pending element(s) not present exactly once: " + "; ".join(bad)
 
-# element 6 - no assertion-name duplication or loss (expected = ours + theirs - base; regenerated)
+# element 6 - no assertion-name duplication or loss (ours + theirs - base PLUS the
+# labels the POST-merge lanes added - 14b7d1cbe and e12e25005; 4d79dbb3a added none;
+# regenerated)
 EXPECTED_LABEL_COUNTS = {
     '7c a target with a family hole refuses (rc 1)': 1,
     '7c advancing the staging tree itself refuses (rc 1)': 1,
@@ -156,6 +158,8 @@ EXPECTED_LABEL_COUNTS = {
     'stage.sh refuses (78) when a configured pin cannot advance': 1,
     'stage.sh resolves the pin via the shared helper': 1,
     'stage.sh runs the staleness entry check BEFORE signing the manifest': 1,
+    # 14b7d1cbe (2026-12-08, working-tree census gate): stage.sh runs the census on the tree it stages.
+    'stage.sh runs the working-tree census gate on the staged tree': 1,
     'stage.sh sources the family library': 1,
     "stage.sh's family-walk rationale states the whole-tree/unbounded truth (and the stale claim is gone)": 1,
     'the ONE TRANSPORT/ONE LIST note is present in executor_family.sh AND stage.sh': 1,
@@ -163,9 +167,31 @@ EXPECTED_LABEL_COUNTS = {
     'the broken-module refusal names the fail-closed token': 1,
     'the family install FAILS CLOSED on a missing declared member (naming the path)': 1,
     'the family list declares NO directory-shaped entry': 1,
+    # 14b7d1cbe (2026-12-08, working-tree census gate): an ABSENT scripts/maintenance/ is refused too (non-vacuous).
+    'the gate REFUSES an ABSENT scripts/maintenance/ (non-vacuous)': 1,
+    # 14b7d1cbe (2026-12-08, working-tree census gate): one undeclared scripts/maintenance/ file is refused (rc 1).
+    'the gate REFUSES an undeclared scripts/maintenance/ file (rc != 0)': 1,
+    # 14b7d1cbe (2026-12-08, working-tree census gate): a GREEN census prints no offending path.
+    'the green gate prints no offending path': 1,
     'the missing-slice refusal names the incident defect': 1,
+    # e12e25005 (2026-12-28, member->exec-list lower bound): scripts/install-dir-guard.sh is exec-listed.
+    'the named exec-critical member scripts/install-dir-guard.sh is exec-listed': 1,
+    # e12e25005 (2026-12-28, member->exec-list lower bound): scripts/maintenance/create_stage_tree.sh is exec-listed.
+    'the named exec-critical member scripts/maintenance/create_stage_tree.sh is exec-listed': 1,
+    # e12e25005 (2026-12-28, member->exec-list lower bound): scripts/maintenance/disk_sweep_fence.sh is exec-listed.
+    'the named exec-critical member scripts/maintenance/disk_sweep_fence.sh is exec-listed': 1,
+    # e12e25005 (2026-12-28, member->exec-list lower bound): scripts/maintenance/retire_stage_trees.sh is exec-listed.
+    'the named exec-critical member scripts/maintenance/retire_stage_trees.sh is exec-listed': 1,
+    # e12e25005 (2026-12-28, member->exec-list lower bound): scripts/maintenance/run_disk_inflight_detector.sh is exec-listed.
+    'the named exec-critical member scripts/maintenance/run_disk_inflight_detector.sh is exec-listed': 1,
+    # e12e25005 (2026-12-28, member->exec-list lower bound): scripts/stop-ensemble.sh is exec-listed.
+    'the named exec-critical member scripts/stop-ensemble.sh is exec-listed': 1,
+    # 14b7d1cbe (2026-12-08, working-tree census gate): the non-vacuous refusal names the absent dir.
+    'the non-vacuous refusal names the absent maintenance dir': 1,
     'the per-file map covers every shipped script': 1,
     'the python family mirror equals the shell list': 1,
+    # 14b7d1cbe (2026-12-08, working-tree census gate): the refusal names the offending path.
+    'the refusal NAMES the undeclared maintenance path': 1,
     'the removed directory-copy transport appears in NEITHER executor_family.sh NOR stage.sh': 1,
     'the slice tree aggregate is a 64-hex sha256': 1,
     'the slice walker fails-closed iff a slice member is missing': 1,
@@ -173,17 +199,43 @@ EXPECTED_LABEL_COUNTS = {
     "the stamp-coverage gate's covered set REACHES the maintenance/ member (the shipped set == the list)": 1,
     'the tree aggregate is a 64-hex sha256': 1,
     'the tree aggregate recomputes identically': 1,
+    # 14b7d1cbe (2026-12-08, working-tree census gate): the census is GREEN on the real tree.
+    'the working-tree census gate is GREEN on the real tree': 1,
 }
 
 def test_assertion_names_have_no_duplicates_or_losses():
     text = TARGET.read_text(encoding="utf-8")
     have = collections.Counter(re.findall('\\bassert_(?:eq|contains|not_contains|not_equals|true|false)\\s+"([^"]+)"', text))
-    assert have == collections.Counter(EXPECTED_LABEL_COUNTS), "assertion-label multiset drifted from ours+theirs-base"
+    assert have == collections.Counter(EXPECTED_LABEL_COUNTS), (
+        "assertion-label multiset drifted from the pinned inventory "
+        "(ours + theirs - base + the post-merge lanes' labels)"
+    )
 
 # element 7 - the line accounting reconciles (re-derived at the final dry run)
-BASE_LINES, OURS_ADDED, THEIRS_ADDED, COLLAPSED_BLANKS = 590, 114, 264, 0
+# The fd4acbaf1 composition merge has a BASE and TWO sides. The 171 lines that
+# landed AFTER that merge belong to NEITHER side of the fd4acbaf1 merge - they
+# are three SEPARATE later lanes - hence three NAMED buckets, NOT 171 dumped
+# into OURS_ADDED (which would misname their provenance and lose the merge's
+# own two-sided attribution).
+BASE_LINES = 590                # BASE 91438f753 (cycle-3 set A) - the merge's common ancestor, 590 lines
+OURS_ADDED = 114               # OURS side of the fd4acbaf1 merge (14d07f8e9: 590 -> 704 lines)
+THEIRS_ADDED = 264             # THEIRS side of the fd4acbaf1 merge (3c900fa8: 590 -> 854 lines)
+CENSUS_GATE_ADDED = 58         # POST-merge lane 14b7d1cbe (2026-12-08 working-tree census gate) - NEITHER side of fd4acbaf1
+SATELLITES_CUTOVER_ADDED = 40  # POST-merge lane 4d79dbb3a (2026-12-20 satellites cutover prep) - NEITHER side of fd4acbaf1
+EXEC_LIST_BOUND_ADDED = 73     # POST-merge lane e12e25005 (2026-12-28 member->exec-list lower bound) - NEITHER side of fd4acbaf1
+COLLAPSED_BLANKS = 0           # blank lines removed by ANY lane (14d07f8e9, 3c900fa8, 14b7d1cbe, 4d79dbb3a, e12e25005) - 0 on BOTH sides of fd4acbaf1 and on all three post-merge lanes (measured blank counts 63 -> 67 -> 68 -> 69)
+
 
 def test_line_accounting_reconciles():
     lines = TARGET.read_text(encoding="utf-8").count("\n")
-    assert lines == BASE_LINES + OURS_ADDED + THEIRS_ADDED - COLLAPSED_BLANKS, \
-        f"line accounting: {lines} != {BASE_LINES}+{OURS_ADDED}+{THEIRS_ADDED}-{COLLAPSED_BLANKS}"
+    expected = (
+        BASE_LINES + OURS_ADDED + THEIRS_ADDED
+        + CENSUS_GATE_ADDED + SATELLITES_CUTOVER_ADDED + EXEC_LIST_BOUND_ADDED
+        - COLLAPSED_BLANKS
+    )
+    assert lines == expected, (
+        f"line accounting: {lines} != "
+        f"{BASE_LINES}+{OURS_ADDED}+{THEIRS_ADDED}"
+        f"+{CENSUS_GATE_ADDED}+{SATELLITES_CUTOVER_ADDED}+{EXEC_LIST_BOUND_ADDED}"
+        f"-{COLLAPSED_BLANKS}"
+    )
