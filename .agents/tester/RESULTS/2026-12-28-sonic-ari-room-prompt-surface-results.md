@@ -30,6 +30,11 @@ EXIT=0
 **PASS.** The baseline was re-stamped in the SAME commit as the `tools_note.md` edit; exactly one row
 moved (`8c7df03d…c3899cc` → `17e482b1…bbeb484` for `agents/ari/tools_note.md`), 253 rows before and after.
 
+**The count is NOT a pinned constant.** Every `253 versioned artifact(s)` line below is quoted run
+output — read it as `N`: `PROMPT-BASELINE: OK — N versioned artifact(s) match` (N = the LIVE count at
+run time; not pinned). A standing registry row or report must not rot to a fixed number the way the
+aegis `EXPECTED_BASELINE_ROWS` pin already has (it demanded 249 against a 253-row manifest).
+
 ## 2. THE NEW COMPLETENESS LEG
 
 ```
@@ -244,15 +249,24 @@ E  AssertionError: LANE FENCE BREACH — the lane diff 4bf02c12….HEAD touches 
 
 ## 9. Registered pack (this lane's gate)
 
-* `test/packs/sonic_ari_room_prompt_surface_integration_gate.sh` — **NEW**, landed in the canonical checkout
-  (uncommitted, for the leader to pick up). Registered as ONE row in `.agents/tester/PACKS.md`
+* `test/packs/sonic_ari_room_prompt_surface_integration_gate.sh` — **NEW**, landed SURGICALLY on
+  mainline at `cd0b676af` (additions-only PACKS.md row — 9 additions, 0 deletions — pushed to
+  `origin/latest`; the canonical checkout was NOT used as the source and was restored afterwards).
+  AMENDED by the fix commit on `e1dcae408`: `RESULT: TIMEOUT` + exit 124 (per-leg and via the enforced
+  outer bound), the pytest scratch root pinned OUTSIDE the tree (`ENSEMBLE_PYTEST_SCRATCH_ROOT` +
+  `--basetemp`), the anchored node-count grep, `$PYTHON_BIN` in LEG 3, the widened env scrub.
+  Registered as ONE row in `.agents/tester/PACKS.md`
   (block `<!-- sonic-ari-room-prompt-surface-20261228-begin -->` … `-end`, newest-first).
+* **The suite numbers quoted in this file were measured at tip `a93e52b25`** (the lane's landed
+  change, `origin/latest` at the time). The post-amendment gate run is executed on the FINAL landed
+  sha and its evidence lines ride the front-door report — this file is NOT re-committed per sha.
 * Run: `bash test/packs/sonic_ari_room_prompt_surface_integration_gate.sh [TREE_UNDER_TEST]` →
   `RESULT: PASS` (exit 0): LEG 1 baseline OK + 9 passed + 19 passed + 28 passed; LEG 2 all four mutants
   discriminate and each restores to GREEN; LEG 3 positive control RED-naming-the-artifact then OK;
   LEG 4 `REGISTERED: 8` ≡ `NAMED-IN-SECTION: 8`.
 * **The pack is proven non-inert**: against a copy whose shipped completeness check was neutered
-  (`missing = []`), the pack returns `RESULT: FAIL — 7 leg(s) failed` (exit 1).
+  (`missing = []`), the pack returns `RESULT: FAIL — 7 failure(s) failed` (exit 1; the counter counts
+  FAILURE INSTANCES, not legs).
 
 ---
 
