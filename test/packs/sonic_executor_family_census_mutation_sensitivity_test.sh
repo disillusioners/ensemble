@@ -55,12 +55,39 @@ PACK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WT="${WT:-$(cd "$PACK_DIR/../.." && pwd)}"
 TIMEOUT_BIN="${TIMEOUT_BIN:-timeout}"
 
-# The two PRE-EXISTING reds in tests/unit/test_executor_family_retention_elements.py
-# (RED AT BASE 17a8b410ad too — the house-reliability pack grew
-# tests/test_executor_family_payload.sh without updating that file's accounting
-# constants).  They are NOT caused by the declaration and must NOT be counted
-# as a mutant signal.  They are now recorded in .agents/tester/QUARANTINE.md —
-# a separate follow-up row, not this pack's business.
+# The two ids subtracted below were DETERMINISTIC PRE-EXISTING reds in
+# tests/unit/test_executor_family_retention_elements.py: the SAME two node ids
+# (test_assertion_names_have_no_duplicates_or_losses and
+# test_line_accounting_reconciles) at base 59c2771af (2F/22P) and at base
+# 17a8b410ad (2F/22P) — the house-reliability pack grew
+# tests/test_executor_family_payload.sh without the retention file's accounting
+# constants being re-derived.  They were NOT caused by the declaration and were
+# recorded as a quarantine row in .agents/tester/QUARANTINE.md.
+#
+# RESOLVED by the OWNING RE-PIN (module commit 879e6c75e, merged into the lane
+# as efb7d45ff), which re-derived EXPECTED_LABEL_COUNTS 75 -> 88 and the line
+# accounting 968 -> 1139.  Those two nodes are GREEN on this tree and the
+# QUARANTINE row now lives under "## Resolved (history)" — it is no longer an
+# active quarantine.
+#
+# The subtraction list below is RETAINED DELIBERATELY and is a NO-OP on this tree:
+#   * the F2 SYNTH leg's exact-subtraction discrimination needs a POPULATED list
+#     — the near-miss ::test_line_accounting_reconciles_v2 must SURVIVE the
+#     subtraction while the two exact ids are removed — and that discrimination is
+#     only meaningful against a list that actually subtracts something;
+#   * the two nodes' verdicts are PROVABLY INVARIANT under this pack's mutants:
+#     M1/M2/M3 touch the executor-family DECLARATION files only
+#     (scripts/upgrade/executor_family.sh and the daemon/tools/upgrade_journal.py
+#     mirror), never the retention-elements file nor its input
+#     (tests/test_executor_family_payload.sh) — so a retained list can never mask
+#     a mutant signal.
+#
+# RESIDUAL, stated honestly: if either of the two nodes ever goes RED again it
+# would be SUBTRACTED here, i.e. it would NOT surface as a "new red" in this
+# pack's own signal.  It does surface in the declaration pytest output the pack
+# already captures, and it needs a NEW quarantine row: a row for a red that is no
+# longer red is a stale row, and the inverse — a red with no row — is the same
+# defect.
 PREEXISTING_REDS="tests/unit/test_executor_family_retention_elements.py::test_assertion_names_have_no_duplicates_or_losses
 tests/unit/test_executor_family_retention_elements.py::test_line_accounting_reconciles"
 
@@ -292,12 +319,21 @@ fi
 # ── F2: both-forms + synthetic self-check (suffix handling) ──────────────
 section "F2 (both-forms + synthetic self-check)"
 BF="$(make_scratch bf)"
+# hermetic fixture (scratch copy ONLY): a parametrized node id containing " - " that FAILS
+HERM_FILE="tests/unit/test_hermetic_fixture_f2.py"
+cat > "$BF/$HERM_FILE" <<'HERM_PYEOF'
+import pytest
+
+@pytest.mark.parametrize("x", [0], ids=["census: hermetic - fixture id"])
+def test_hermetic_fails(x):
+    assert False, "msg"
+HERM_PYEOF
 ( cd "$BF" && PYTHONDONTWRITEBYTECODE=1 "$TIMEOUT_BIN" 300 "$PY" -m pytest \
     tests/unit/test_executor_family_declarations.py \
     tests/unit/test_disk_executor_family_declaration.py \
     tests/unit/test_executor_family_retention_elements.py \
     -q -p no:cacheprovider --tb=no ) >"$BF/.pytest_tbno.out" 2>&1
-( cd "$BF" && PYTHONDONTWRITEBYTECODE=1 "$TIMEOUT_BIN" 300 "$PY" -m pytest \
+( cd "$BF" && CI=1 PYTHONDONTWRITEBYTECODE=1 "$TIMEOUT_BIN" 300 "$PY" -m pytest \
     tests/unit/test_executor_family_declarations.py \
     tests/unit/test_disk_executor_family_declaration.py \
     tests/unit/test_executor_family_retention_elements.py \
@@ -310,6 +346,42 @@ assert_eq "F2: extracted FAILED sets identical across forms" "$BF_EXT_TBNO" "$BF
 assert_eq "F2: post-subtraction newreds identical across forms" "$BF_NR_TBNO" "$BF_NR_NOTB"
 assert_eq "F2: post-subtraction newreds empty (with --tb=no)" "" "$BF_NR_TBNO"
 assert_eq "F2: post-subtraction newreds empty (without --tb=no)" "" "$BF_NR_NOTB"
+
+# hermetic fixture run: non-vacuity proof that the two forms differ byte-for-byte
+( cd "$BF" && PYTHONDONTWRITEBYTECODE=1 "$TIMEOUT_BIN" 300 "$PY" -m pytest \
+    "$HERM_FILE" -q -p no:cacheprovider --tb=no ) >"$BF/.herm_tbno.out" 2>&1
+( cd "$BF" && CI=1 PYTHONDONTWRITEBYTECODE=1 "$TIMEOUT_BIN" 300 "$PY" -m pytest \
+    "$HERM_FILE" -q -p no:cacheprovider ) >"$BF/.herm_notb.out" 2>&1
+HERM_EXPECTED="$(cd "$BF" && "$PY" -m pytest "$HERM_FILE" --collect-only -q 2>/dev/null | grep -F "$HERM_FILE" | head -n 1)"
+HERM_RAW_TBNO="$(grep '^FAILED' "$BF/.herm_tbno.out" 2>/dev/null | head -n 1)"
+HERM_RAW_NOTB="$(grep '^FAILED' "$BF/.herm_notb.out" 2>/dev/null | head -n 1)"
+assert_eq "F2 hermetic: form A raw FAILED line has no suffix" "FAILED ${HERM_EXPECTED}" "$HERM_RAW_TBNO"
+case "$HERM_RAW_NOTB" in
+    "FAILED ${HERM_EXPECTED} - "*) _pass ;;
+    *) _fail "F2 hermetic: form B raw FAILED line has a suffix" "FAILED <id> - <reason>" "$HERM_RAW_NOTB" ;;
+esac
+HERM_EXT_TBNO="$(grep '^FAILED' "$BF/.herm_tbno.out" 2>/dev/null | extract_failed_nodeids)"
+HERM_EXT_NOTB="$(grep '^FAILED' "$BF/.herm_notb.out" 2>/dev/null | extract_failed_nodeids)"
+assert_eq "F2 hermetic: extracted ids identical across forms" "$HERM_EXT_TBNO" "$HERM_EXT_NOTB"
+assert_eq "F2 hermetic: extracted id equals full expected id" "$HERM_EXPECTED" "$HERM_EXT_TBNO"
+HERM_NR_TBNO="$(grep '^FAILED' "$BF/.herm_tbno.out" 2>/dev/null | extract_failed_nodeids | grep -v -x -F "$PREEXISTING_REDS" | sort -u)"
+HERM_NR_NOTB="$(grep '^FAILED' "$BF/.herm_notb.out" 2>/dev/null | extract_failed_nodeids | grep -v -x -F "$PREEXISTING_REDS" | sort -u)"
+assert_eq "F2 hermetic: survives PREEXISTING_REDS (form A)" "$HERM_EXPECTED" "$HERM_NR_TBNO"
+assert_eq "F2 hermetic: survives PREEXISTING_REDS (form B)" "$HERM_EXPECTED" "$HERM_NR_NOTB"
+
+# pin the real " - " ids
+REAL_DASH_IDS="$(cd "$BF" && "$PY" -m pytest tests/unit/test_executor_family_retention_elements.py --collect-only -q 2>/dev/null | grep '^tests/unit/test_executor_family_retention_elements.py' | grep ' - ')"
+REAL_SORTED="$(printf '%s\n' "$REAL_DASH_IDS" | sort -u)"
+REAL_COUNT=0
+[ -n "$REAL_DASH_IDS" ] && REAL_COUNT="$(printf '%s\n' "$REAL_DASH_IDS" | wc -l | tr -d ' ')"
+assert_nonempty "F2 real dash ids: derived set is non-empty" "$REAL_DASH_IDS"
+printf 'F2: real " - " ids count=%s\n' "$REAL_COUNT"
+REAL_TRIMMED_SET="$(printf '%s\n' "$REAL_DASH_IDS" | while IFS= read -r r; do [ -n "$r" ] && printf 'FAILED %s\n' "$r"; done | extract_failed_nodeids | sort -u)"
+REAL_UNTRIMMED_SET="$(printf '%s\n' "$REAL_DASH_IDS" | while IFS= read -r r; do [ -n "$r" ] && printf 'FAILED %s - AssertionError: msg\n' "$r"; done | extract_failed_nodeids | sort -u)"
+REAL_NR_SET="$(printf '%s\n' "$REAL_DASH_IDS" | while IFS= read -r r; do [ -n "$r" ] && printf 'FAILED %s\n' "$r"; done | extract_failed_nodeids | grep -v -x -F "$PREEXISTING_REDS" | sort -u)"
+assert_eq "F2 real dash ids: trimmed form extracts verbatim" "$REAL_SORTED" "$REAL_TRIMMED_SET"
+assert_eq "F2 real dash ids: untrimmed form extracts verbatim" "$REAL_SORTED" "$REAL_UNTRIMMED_SET"
+assert_eq "F2 real dash ids: survive PREEXISTING_REDS subtraction" "$REAL_SORTED" "$REAL_NR_SET"
 
 SYNTH_LINES="FAILED tests/unit/test_executor_family_retention_elements.py::test_assertion_names_have_no_duplicates_or_losses - AssertionError: msg
 FAILED tests/unit/test_executor_family_retention_elements.py::test_line_accounting_reconciles - AssertionError: msg
