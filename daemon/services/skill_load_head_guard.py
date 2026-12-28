@@ -1687,6 +1687,15 @@ async def check_explicit_load_head(
     carries the second verdict in ``pre_selection_outcome`` /
     ``pre_selection_mismatch_kind``.
 
+    THE COUNTER COUNTS LOADS, NOT OBSERVATIONS: one explicit load
+    bumps ``get_head_mismatch_total()`` AT MOST ONCE. When the served
+    verdict is already a mismatch, the pre-selection EMIT is
+    SUPPRESSED (it is the same physical staleness observed twice — the
+    seam may hand the guard the very body it served); the pre-selection
+    EMIT fires exactly when the served verdict is NOT a mismatch —
+    the BACKWARD case, where the pre-selection observation is the only
+    evidence. The report fields stay truthful either way.
+
     F6 — the belt is ASYNC-SAFE. The P5 belt inside the head resolution
     reads the A/B repos (``get_by_group`` / ``get_ab_variants`` — SYNC
     DB calls). The resolution runs through ``asyncio.to_thread`` so
@@ -1795,9 +1804,32 @@ def _emit_pre_selection_detection(report: HeadGuardReport) -> None:
     the mismatch event. The pre-selection comparison (F2) observes it;
     THIS function makes it count and speak. The pre-selection verdict
     NEVER produces a refusal — ``refusal`` stays about ``served``.
+
+    THE COUNTER COUNTS LOADS, NOT OBSERVATIONS. One explicit load may
+    produce TWO observations of the SAME physical staleness: the seam
+    (R2) hands the guard the very body it served as the
+    pre-selection body, so the served verdict AND the pre-selection
+    verdict can both be a mismatch about ONE body. The operator's
+    counter must count the LOAD once. So:
+
+    * the SERVED verdict is already a mismatch → this load is counted
+      (by :func:`_emit`) and the pre-selection observation adds nothing
+      to the count → the pre-selection EMIT IS SUPPRESSED (no second
+      counter bump, no second event);
+    * the served verdict is NOT a mismatch (the BACKWARD case: the
+      resolver upgraded the body, so served == head and only the
+      pre-selection body is stale) → the pre-selection observation is
+      the ONLY evidence → it fires, exactly once.
+
+    The REPORT is unaffected either way: ``pre_selection_outcome`` /
+    ``pre_selection_mismatch_kind`` stay truthful — they are facts
+    about the body, and they are observed either way.
     """
     try:
         if report.pre_selection_outcome != OUTCOME_MISMATCH:
+            return
+        # ONE LOAD COUNTS ONCE — the served verdict already counted it.
+        if report.outcome == OUTCOME_MISMATCH:
             return
         record_head_mismatch(
             skill_id=report.served_skill_id,
