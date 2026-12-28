@@ -882,3 +882,45 @@ def test_the_rendered_commission_names_the_kv_retire_verb_and_the_seat() -> None
     # the commission also names the ownership leg on the receipt
     assert "ownership-leg=S2-O2" in flat
     assert "ownership-leg=S2-O3(" in flat
+
+
+# ── THE REVIEWER FOLLOW-UP (2026-12-28) — THE RETIRE RUNBOOK'S VERB/SEAT ──
+#
+# The reviewer asked that the SIBLING runbook (disk-stage-tree-retire.md)
+# name the same verb/seat/gates/receipt that the lifecycle runbook now
+# names, so the two runbooks cannot drift on the SHAPE B claim.  A mutant
+# that deletes the verb/seat sentence from disk-stage-tree-retire.md MUST go
+# RED.
+
+def test_retire_runbook_names_the_kv_retire_verb_the_seat_and_the_repair_log_receipt(
+    retire: str,
+) -> None:
+    """THE RETIRE RUNBOOK NAMES THE VERB, THE SEAT AND THE RECEIPT.
+
+    MUTANT (must be RED): drop the verb/seat block from the retire
+    runbook's SHAPE B section — the pin then finds no
+    `ens_db_repair_execute` and no `maintenancer`.
+    """
+    flat = _flat(retire)
+    assert "THE VERB: `ens_db_repair_execute`" in flat
+    assert "THE SEAT: `maintenancer`" in flat
+    assert "daemon/tools/ens_db_tools.py:939" in flat
+    assert "ENSEMBLE_REPAIR_ENABLED" in flat
+    assert "single-use confirm nonce" in flat
+    assert "repair_log" in flat
+    # the shared_meta_kv limitation is stated
+    assert "shared_meta_kv` CANNOT do this job" in flat
+    # the unverified-null semantics are stated
+    assert "kv_retire_overdue: null" in flat
+    assert "UNVERIFIED" in flat
+    assert "NEVER \"clean\"" in flat
+
+
+def test_retire_runbook_states_the_post_close_kv_verification_leg(
+    retire: str,
+) -> None:
+    """THE RETIRE RUNBOOK CARRIES THE POST-CLOSE VERIFICATION LEG."""
+    flat = _flat(retire)
+    assert "wt-stage-kv-overdue: path=<path> key=<meta_key> state=active " \
+        "reason=kv-retire-overdue" in flat
+    assert "kv_retire_overdue" in flat

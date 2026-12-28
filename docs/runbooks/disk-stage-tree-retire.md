@@ -94,6 +94,36 @@ owns the rows it reads:
   **`state` IS A KEY INSIDE `meta_value` (JSONB) — THERE IS NO `state` COLUMN.**  One row
   per call, with a receipt naming the row it closed.
 
+  **THE VERB AND THE SEAT ARE NAMED — THE EXECUTOR NEVER RUNS THE STATEMENT.**  The
+  retire executor is DB-free: it PRINTS the runbook's SHAPE B predicate (the row's OWN
+  id + meta_key, with the state-before) and RECORDS it; it NEVER executes it.  The
+  statement is executed by the ONLY in-house DML verb that can reach a row in ANOTHER
+  lane's partition — `shared_meta_kv` CANNOT do this job, because its `context_key`
+  auto-resolves to the CALLER, so a closer can never reach the creator's partition:
+
+  - **THE VERB: `ens_db_repair_execute`** (`daemon/tools/ens_db_tools.py:939`).
+  - **THE SEAT: `maintenancer`** — the only seat holding the `ens-db` category
+    (`agents/maintenancer/meta.json`).
+  - **THE THREE GATES:** the kill-switch `ENSEMBLE_REPAIR_ENABLED`; input validation
+    (no `.sql` filename, no non-idempotent DML, no self-surgery); and the single-use
+    confirm nonce (5-minute TTL, action-bound — the DRY-RUN mints it, the CONFIRM
+    consumes it).
+  - **THE RECEIPT:** every dry-run AND every committed repair writes a `repair_log`
+    row in the SAME `BEGIN/COMMIT` as the repair — that row (its id, or the read-back)
+    IS the receipt.
+
+  **UNTIL A RECEIPT EXISTS, THE DEBT IS VISIBLE.**  The printed action carries
+  `executor=ens_db_repair_execute`, `seat=maintenancer` and `status=pending-executor`;
+  the close receipt's `kv_receipt` is `null`.  The executor's post-close verification
+  leg re-reads the census rows for the closed path and flags every row that is STILL
+  `active` on STDERR as
+  `wt-stage-kv-overdue: path=<path> key=<meta_key> state=active reason=kv-retire-overdue`,
+  and records `kv_retire_overdue` in the close receipt.  A census re-read that could not
+  be performed leaves `kv_retire_overdue: null` — that value means UNVERIFIED (the
+  verification could not be performed), NEVER "clean": a reader must not read `null`
+  as a clean bill.  The removal succeeded, the retire did not, and the debt is VISIBLE,
+  never silent.
+
 **NEVER BULK-DELETE CLAIM ROWS** and never `clear_all` a partition to tidy up a claim:
 **a stale row is closed per-row, with a receipt.**  A stale `active` row is the gate
 doing its job — the cure is CLOSING that claim (the owning lane's SHAPE A, or SHAPE B
