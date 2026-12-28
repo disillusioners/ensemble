@@ -1,23 +1,28 @@
 # HANDOFF-v2 — the skill-load head guard: RESCUE + LAND the guard and the S1 resolver
 
-**REFRESHED after REVIEW round 1 (`REVIEW: NEEDS-REVISION`).** Both blocking findings and all five
-non-blocking findings are closed; the three wording corrections the reviewer demanded are applied.
+**REFRESHED after REVIEW round 1 (`REVIEW: NEEDS-REVISION`) and again after the re-verify wave.**
+Round 1's two blocking findings and all five non-blocking findings are closed; the three wording
+corrections the reviewer demanded are applied. The re-verify wave then recorded **F1 ABSENT, F2
+ABSENT, F3/F4/F5/F7 ABSENT** (fresh reviewer `7fe75fa8`) with `TEST: PASS` (fresh tester
+`16158e44`), and left ONE new blocking finding ("one line, in-scope"), one word, and two
+documentation items — all applied in the bounded round-3 correction below.
 The held-out half (`docs/skill-bodies-s3/**`) remains excluded from the tree AND from the history.
 
 - **Commission:** front door 2293e729, 2026-12-28 — "RESCUE AND LAND AN UNLANDED FEATURE: the
-  skill-load head guard", project 83da04de. Lane: sonic-developer (STANDARD path). 8 modules across
-  4 phases, 8 `merge --no-ff` merges, 3 bounces, 1 defect the unit introduced (found at integration,
+  skill-load head guard", project 83da04de. Lane: sonic-developer (STANDARD path). 10 modules across
+  5 phases, 10 `merge --no-ff` merges, 3 bounces, 1 defect the unit introduced (found at integration,
   fixed before the tip was frozen).
-- **Base:** `origin/latest` moved TWICE during the commission — `d2a657f5` (the brief's base) ->
-  `a93e52b25` -> **`cffc72735`** (final). Both advances are absorbed by `--no-ff` merge (no rebase, no
-  history rewrite). Measured: neither advance touches any file of this unit.
-- **Integration branch:** `feature/skill-load-head-guard-rescue` — **code tip `a40e015a1`**
+- **Base:** `origin/latest` moved THREE times during the commission — `d2a657f5` (the brief's base)
+  -> `a93e52b25` -> `cffc72735` -> **`5a7290ed`** (final). All three advances are absorbed by
+  `--no-ff` merge (no rebase, no history rewrite). Measured: none of them touches any file of this
+  unit — the last advance touches only a handoff doc and `tests/unit/agents/test_aegis_security_family.py`.
+- **Integration branch:** `feature/skill-load-head-guard-rescue` — **code tip `b497e1586`**
   (this HANDOFF commit sits on top of it).
 - **Integration worktree:** `/home/nea/ensemble-src-wt-skill-head-guard-rescue`
-- **Net delta vs the final base `cffc72735`:** **23 files changed, +12271 / -11** (of which this
-  HANDOFF is +510).
+- **Net delta vs the final base `5a7290ed`:** **25 files changed** — the code and tests are
+  **+12564 / -11**, and this HANDOFF is the 25th file.
 - **Complexity verdict: MEDIUM** — restated in the last section, NOT softened. Module-level flags
-  (one `high`, three `medium`, one `low`) are recorded there, not absorbed.
+  (one `high`, four `medium`, two `low`) are recorded there, not absorbed.
 - **STATUS: PREPARED, NOT PUSHED.** The release cycle is FENCED OFF by the front door for this
   commission: no tag, no stage, no promote, no daemon restart, no `releases/**`, no CHANGELOG edit, no
   floor re-pin, no force-push. The push happens only after a FRESH reviewer and a FRESH tester pass on
@@ -74,6 +79,12 @@ pass) · `c297b9926` -> `f4eff8b31` (Feature C, the S1 resolver). The three docs
 `daemon/manager.py`, `daemon/services/skill_injection_service.py`, `daemon/services/context_messages.py`,
 `tests/unit/services/test_skill_head_belt_at_call_sites.py` (NEW).
 
+**Phase 3 — ROUND 3, the bounded mechanical correction (after the re-verify wave):**
+**R5 `sghr-r5-tothread`** (`2b1414d34` -> `b497e1586`): `daemon/services/skill_injection_service.py`
+(4 lines), `tests/unit/services/test_skill_injection_no_unwrapped_repo_reads.py` (NEW).
+**R6 `sghr-r6-alltypo`** (`b61fd710b` -> `6522593ac`): `daemon/services/context_messages.py` (1 word),
+`tests/unit/services/test_context_messages_all_agreement.py` (NEW).
+
 **THE UNION — 23 files, +12271 / -11 vs `cffc72735`:**
 
 | file | delta |
@@ -94,20 +105,23 @@ pass) · `c297b9926` -> `f4eff8b31` (Feature C, the S1 resolver). The three docs
 | `tests/unit/services/test_skill_head_selection.py` | A +721 |
 | `tests/unit/services/test_guard_log_arity.py` | A +665 |
 | `tests/unit/services/test_skill_head_belt_at_call_sites.py` | A +622 |
+| `tests/unit/services/test_skill_injection_no_unwrapped_repo_reads.py` | A +574 |
+| `tests/unit/services/test_context_messages_all_agreement.py` | A +229 |
 | `tests/unit/services/fixtures/lane_disk_sweep_head_2f735f66.md` | A +562 (the pinned head body, verbatim) |
 | `tests/unit/services/test_context_messages_refusal_observability.py` | A +326 |
-| `tests/unit/services/test_skill_guard_composed.py` | A +207 |
+| `tests/unit/services/test_skill_guard_composed.py` | A +232 |
 | `tests/unit/services/test_destructive_marker_spec.py` | A +205 |
 | `tests/unit/services/test_skill_class_registry.py` | A +148 |
 | `tests/unit/services/fixtures/lane_disk_sweep_head_2f735f66.meta.json` | A +12 (the RICHER sidecar) |
-| `.agents/shared/planning/sonic-team/skill-load-head-guard-rescue/HANDOFF.md` | A +510 (this file) |
+| `.agents/shared/planning/sonic-team/skill-load-head-guard-rescue/HANDOFF.md` | A (this file) |
 
 **NOT touched, deliberately:** `docs/skill-bodies-s3/**` (12 files, held out) · any `agents/**` prompt
 artifact · any `.sql` migration · `releases/**` · `CHANGELOG` · `.env` · any version pin ·
 `daemon/constants.py` (content-SHA256 sealed).
 
-**Every test file in the diff is `A` (added).** Verified on the final tip: there is **NO** modified,
-renamed or deleted pre-existing test. The only pre-existing-file edits are production files.
+**Every test file in the diff is `A` (added).** Verified on the final tip: **13** test paths (11 test
+modules + 2 fixtures), **NO** modified, renamed or deleted pre-existing test. The only
+pre-existing-file edits are production files.
 
 ## What changed
 
@@ -232,6 +246,62 @@ merged into it). The counter now counts **LOADS with a mismatch**, at most one b
 the pre-selection EMIT is suppressed when the served verdict is already a mismatch, and KEPT otherwise
 (the backward case, where the pre-selection observation is the only evidence). The report fields stay
 computed and truthful. **No assertion was changed** — the implementation was.
+
+### ROUND 3 — the bounded mechanical correction (after the re-verify wave)
+
+The re-verify wave on the pre-fix tip `a40e015a1` returned `REVIEW: NEEDS-REVISION` (fresh reviewer
+`7fe75fa8`) and `TEST: PASS` (fresh tester `16158e44`). The reviewer recorded **F1 ABSENT, F2 ABSENT,
+F3/F4/F5/F7 ABSENT** — every substantive finding of the fix round independently verified closed —
+and left ONE new blocking finding, which it called "one line, in-scope", plus one word and two
+documentation items. This round applies exactly those, and nothing else.
+
+**P1 (BLOCKING) — two unwrapped synchronous DB reads on the event loop. CLOSED.**
+`daemon/services/skill_injection_service.py:129-131` states the module's own contract: *"Async-only.
+All public methods are `async`; sync DB / repository calls go through `asyncio.to_thread`"*. Every
+other repository read in `inject_explicit_skill` was already wrapped; EXACTLY TWO were not, and both
+are `self._skill_repo.get_by_name(project_id, skill_name, 0)` — a SQLAlchemy `Session` + SELECT
+executed directly inside the `async def`:
+  * P1a the pre-selection capture (introduced by the fix round for F2), and
+  * P1b the "was found but REFUSED" existence check.
+Both now call `await asyncio.to_thread(self._skill_repo.get_by_name, project_id, skill_name, 0)`.
+Both `try/except Exception` blocks keep the same comments, bodies and `except` clause. The diff is
+**4 lines**; no other statement moved.
+**THE GUARD:** `tests/unit/services/test_skill_injection_no_unwrapped_repo_reads.py` (574 lines) —
+(a) a STATIC AST walk of `inject_explicit_skill` asserting that every `self._skill_repo.<x>` /
+`self._ab_test_repo.<x>` reference is the callable argument of an **awaited** `asyncio.to_thread(...)`;
+a directly-invoked read is a violation. It asserts on **3** repository reads (method scope) and **5**
+(class scope, including the two A/B reads in `_select_ab_variant`), and the counts are FLOORS so a
+seam that stops reading cannot go vacuously; (b) a BEHAVIOURAL mutation leg that unwraps ONE wrap back
+into a direct call (AST-driven, valid Python) and proves the guard goes RED, then restores the tree
+**byte-identically** and re-verifies GREEN. The mutation+restore pair runs in a **CHILD PROCESS** —
+pytest's `timeout_method="thread"` kills via `os._exit(1)`, which unwinds no `finally` and runs no
+`atexit`, so a test-owned mutation can never strand a mutated hot-path file. The write is atomic
+(temp + `os.replace`); the leg carries `no_xdist`.
+**MUTATION PROOF:** clean = 3 reads / 0 violations; mutated (line 1103 unwrapped) = 3 reads /
+**1 unwrapped** -> guard RED (rc=1, marker "UNWRAPPED repository read"); after restore -> GREEN
+(rc=0), tree sha256 identical. The parent was killed mid-mutation to confirm the tree still restores.
+**BEHAVIOURAL PROBE:** with a thread-recording repository double, on-event-loop reads go **2 -> 0**
+(the refusal path) and **1 -> 0** (the clone-absent path) with the read COUNT unchanged; both
+`except Exception` blocks still catch a repository fault.
+
+**P2 (MINOR) — the `__all__` typo. CLOSED.** `daemon/services/context_messages.py:3780` exported
+`"reset_auto_load_dropped_totals"` (PLURAL) while the symbol is defined and imported as
+`reset_auto_load_dropped_total` (SINGULAR), so `from daemon.services.context_messages import *`
+raised `AttributeError`. One word; no other `__all__` entry, no import, no reformat; the file's line
+count is unchanged (3783). **Verified on the merged tree: 59 `__all__` entries, 0 missing, and the
+star-import binds all 59.**
+**THE GUARD:** `tests/unit/services/test_context_messages_all_agreement.py` — 5 legs: every `__all__`
+name exists as a module attribute (**all 59** checked, not a spot check); the real `import *` binds
+every exported name; the auto-load reset is exported under its DEFINED name; the production source
+carries no misspelling (AST-level `__all__` == runtime `__all__`); and an always-on mutation leg that
+plants the original typo in a **scratch copy** of the source (the production file is never opened for
+writing) and shows the guard red. **MUTATION PROOF:** green 5/5 -> typo planted -> RED 5/5 -> restored
+byte-identically (sha256 identical before and after) -> green 5/5.
+**MEASURED, NOT PAPERED OVER:** the REVERSE direction does NOT hold and was **not** asserted — `__all__`
+is a curated EXPORT list (59 exported names against 113 public module-level names; 54 are
+deliberately not exported, including stdlib imports and internal helpers such as
+`record_auto_load_dropped` and `reset_auto_load_dropped_total` itself). The gap is recorded in the
+test file's docstring rather than papered over by widening the assertion.
 
 ### WHAT WAS RE-DERIVED during the replay (resolved by intent, not by taking a side)
 
@@ -425,16 +495,27 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
 - **The `source_of_truth` repoint is asserted for the TWO known test consumers.** The guarantee "no
   production consumer" rests on a repo-wide grep at a point in time, not on a mechanism that would fail
   loudly if a consumer were added later.
-- **The whole-directory comparison is anchored to a named base** (`cffc72735`), not to a moving target;
-  the trunk moved twice during the commission.
+- **The whole-directory comparison is anchored to a named base** (`5a7290ed`), not to a moving target;
+  the trunk moved THREE times during the commission.
 - **No live-database, no daemon boot, no running-daemon exercise** of the guard on the real
-  explicit-load seam. Every guard exercise is at the unit level with doubles.
+  explicit-load seam. Every guard exercise is at the unit level with doubles. **No live A/B group**
+  and no live Postgres A/B group was exercised anywhere.
+- **The SELECTION tie-break residual** (Known risk 16) — same generation, different body, cross-scope
+  — is DERIVED from the code, not observed.
+- **Round 3's mutation legs are skipped under xdist** (`no_xdist`): the `test_guard_log_arity` and
+  `test_skill_injection_no_unwrapped_repo_reads` mutation legs must be run SERIALLY to execute.
 - **The `__system_default__` scope is exercised by unit doubles only** — no live row from
   `71931ae0-0f25-5fbf-853b-2a78cc978d7e` was read.
-- **The pre-selection capture costs one extra indexed row lookup per explicit load**
-  (`get_by_name(project_id, name, 0)` before the clone-on-miss call). Bounded, and on the explicit path
-  only — but it is new work on a hot seam. The F4 branch adds a second such lookup, on the refusal path
-  only.
+- **The pre-selection capture costs TWO extra indexed row lookups per explicit load**, and the F4
+  branch's existence check is a THIRD on the refusal/miss path only. Measured on the final tip: the
+  per-load `get_by_name(project_id, name, 0)` count is **2 on the happy path** (the pre-selection
+  capture + the clone service's own identical `generation=0` read) and **3 on the refusal/miss path**
+  (both of the above + the existence check); total skills-table reads are 3 on both. The pre-fix-round
+  baseline was **1** on every path, so the fix round's added cost is exactly the two reads R5 wrapped —
+  the COUNT is unchanged by that patch, only the SCHEDULING moved: both are now off the event loop
+  (`await asyncio.to_thread`). Bounded, and on the explicit path only — but it is still new work on a
+  hot seam, and the reviewer's zero-DB-cost alternative (handing the row over from the clone path,
+  which already reads the identical row off-thread) was deliberately NOT taken, per the brief.
 
 ## Known risks
 
@@ -488,9 +569,9 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
       `disk_class_budget.py` but leaves `EXPECTED_POLICY_VERSION` **unchanged**, and the fence forbids a
       floor re-pin.
     - `tests/unit/test_blueprint_scope.py` — **2 failed, 44 passed**: derived 60 receivers, expected 56.
-13. **The trunk moved twice under this commission** (`d2a657f5` -> `a93e52b25` -> `cffc72735`). The
-    prepared tip is a descendant of `cffc72735`, but the tip MUST be re-verified immediately before the
-    push; if it moved again, merge and re-run the suites — never force.
+13. **The trunk moved THREE times under this commission** (`d2a657f5` -> `a93e52b25` -> `cffc72735`
+    -> `5a7290ed`). The prepared tip is a descendant of `5a7290ed`, but the tip MUST be re-verified
+    immediately before the push; if it moved again, merge and re-run the suites — never force.
 14. **The whole-directory sweep's residual 102 failures / 5 errors are pre-existing** (identical node IDs
     on `origin/latest`), but they are NOT individually attributed file-by-file here; the comparison is by
     SET and COUNT. The 5 errors are the postgres legs gated on `PG_TEST_PASSWORD`.
@@ -498,13 +579,39 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
     hot-path modules** landing alongside ~5,700 lines of tests. The reviewer should read them as new code,
     not as a modification.
 
+16. **THE SELECTION IS STILL NOT SHARED — only the PREDICATE is.** The guard elects
+    max-generation with a `(created_at, id)` tie-break across same-scope + `__system_default__`
+    (`skill_load_head_guard.py`); the resolver prefers the SAME-SCOPE row on a generation TIE
+    (`skill_head_selection.py:1017-1026`). A **same-generation, different-body, CROSS-SCOPE** tie
+    can therefore still make the guard compute a digest mismatch against a body the resolver
+    delivered -> a typed refusal for a destructive skill. **Narrow, FAIL-CLOSED** (it refuses rather
+    than serves a divergent body), **pre-existing to the shared-rule change**, and **NOT covered by
+    the phrase "one shared rule"** — that phrase refers to the shared head-CANDIDATE rule set
+    (`is_shared_head_candidate`), not to the shared SELECTION. No code change was made for this in
+    round 3; it is disclosed, not closed.
+
 ## How to verify
 
 Run from the integration worktree (`/home/nea/ensemble-src-wt-skill-head-guard-rescue`) at code tip
-`a40e015a1`, using the canonical venv (`/home/nea/ensemble-src/.venv/bin/python` — the worktree has no
-`.venv` of its own).
+**`b497e1586`**, using the canonical venv (`/home/nea/ensemble-src/.venv/bin/python` — the worktree has
+no `.venv` of its own). The base is **`5a7290ed`**; the diff range is `5a7290ed..b497e1586`.
 
-**The unit's own suites (all nine NEW files) — measured on the final tip: 216 passed, 1 skipped, 0 failed.**
+**THE RE-VERIFY WAVE (recorded here as evidence, on the PRE-fix tip `a40e015a1`):**
+`REVIEW: NEEDS-REVISION` (fresh reviewer `7fe75fa8`) and `TEST: PASS` (fresh tester `16158e44`).
+The reviewer recorded **F1 ABSENT, F2 ABSENT, F3/F4/F5/F7 ABSENT** and verified the held-out split on
+all three counts (tree 0 paths, history 0 blobs, 12 paths still reachable on
+`refs/heads/fix/skill-load-active-head-guard` @ `6351ce9b6`; protective bundle sha256
+`e70dc6437478df49d8f7911cf490401ed76c6468d0af1a6ede36f30a766a1c8d`). The tester ran **39 targeted
+suites** (no whole-tree sweep — the ram-guard/time fence was honored) in isolated worktrees: unit
+suites 92 / 33 / 6 / 6+1skip / 34 / 19, fix-round suites 2 / 17 / 7, the pre-existing coverage all
+green, the 7 pre-existing reds **identical on base and tip by node id**, **zero new failures**, and
+**no adjusted pre-existing test** (every test change in the diff is `A`). Its SENSITIVITY proof:
+mutant A (belt disabled) -> 6 red; mutant B (shared election disabled) -> 54 red; positive control
+green. It did NOT mutate the belt-disabled seam's event-loop reads — that gap is what round 3 closed.
+
+**THE FINAL TIP'S OWN EVIDENCE (the developer's measurement, on `b497e1586`):**
+
+**The unit's own suites (all ELEVEN NEW files) — measured on the final tip: 224 passed, 1 skipped, 0 failed.**
 
 | suite | result |
 |---|---|
@@ -518,8 +625,9 @@ Run from the integration worktree (`/home/nea/ensemble-src-wt-skill-head-guard-r
 | `tests/unit/services/test_skill_head_belt_at_call_sites.py` | **17 passed** |
 | `tests/unit/services/test_context_messages_refusal_observability.py` | **7 passed** |
 
-**The 31-suite relevant set — measured on the final tip: 949 passed, 7 failed, 2 skipped.** The 7
-failures are exactly the three pre-existing reds in Known risks 12; **every new guard suite is green.**
+**The 31-suite relevant set (the C4 scope) — measured on the final tip `b497e1586`: 949 passed, 7
+failed, 2 skipped; 28 of 31 suites green.** The 7 failures are exactly the three pre-existing reds in
+Known risks 12; **every new guard suite is green.**
 
 ```
 bash /tmp/sghr_run_suites.sh /home/nea/ensemble-src-wt-skill-head-guard-rescue $(cat /tmp/sghr_suite_list.txt | tr '\n' ' ')
@@ -570,16 +678,38 @@ is exactly the unit's new tests (170 in the first phase + 46 in the fix round) a
 `cd <wt> && /home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/services/ -q --no-header
 -p no:cacheprovider --tb=no -rf` (~38 min; run it in the background).
 
-**ATTRIBUTION — stated plainly, as the front door required.** The whole-directory figures above are
-**the DEVELOPER'S OWN measurement**. The independent tester leg confirmed the **33-file RELEVANT SET
-only** (929 passed / 7 failed / 2 skipped on the PRE-fix tip `35394b773`, zero new failures, every test
-file `A`, and a sensitivity proof on the log-arity path: reverting the `project_id` argument drove
-`test_guard_log_arity` RED at 6F/13P, then reverted and re-verified 19/19 green). That tester's
-whole-directory sweep was **KILLED BY THE RAM GUARD at ~11% progress and it did NOT run the base
-comparison** — so the directory figures are mine alone. **The tester's PASS is a verdict on
-`35394b773`, NOT on this tip**, and the reviewer's F1 and F2 were NOT addressed by it: both are logic
-defects that a green suite passes straight through (the belt was never mutated). This tip needs a
-**fresh reviewer and a fresh tester**.
+
+**THE TIP-vs-BASE FAILURE-SET IDENTITY (the decisive comparison, re-measured on the NEW base
+`5a7290ed`).** The 37-suite relevant set was run on BOTH trees and the failing node IDs compared:
+
+| tree | result |
+|---|---|
+| base `5a7290ed` | 24 suites green, 4 red; the 9 unit suites ABSENT (new in this unit) |
+| tip `b497e1586` | 33 suites green, 4 red; all 9 unit suites green |
+
+The **failing node-ID sets are IDENTICAL** — the same 8 pre-existing ids on both sides:
+`disk_watchdog/test_skill_head_guard.py::test_actuator_hook_no_spend`,
+`disk_watchdog/test_skill_head_guard.py::test_dispatch_seam_pin_raising_lister`,
+`test_context_module_split.py::test_context_messages_is_under_three_thousand_lines`,
+`test_blueprint_scope.py::test_ac3_scope_off_all_receivers_byte_identical_and_count_56`,
+`test_blueprint_scope.py::test_ac15_progressive_off_scope_on_all_receivers`,
+`test_disk_class_budget.py::test_live_policy_version_matches_expected_when_present`,
+`test_disk_class_budget.py::test_drift_tripwire`,
+`test_disk_class_budget.py::test_drift_tripwire_executability`.
+**THE UNIT INTRODUCES ZERO TEST FAILURES.**
+
+**ATTRIBUTION — stated plainly, as the front door required.** The whole-directory and tip-vs-base
+figures above are **the DEVELOPER'S OWN measurement**. The independent tester leg confirmed the
+**TARGETED SET only**: round 1 on the pre-fix tip `35394b773` (929 passed / 7 failed / 2 skipped on the
+33-file relevant set, zero new failures, every test file `A`, and a sensitivity proof on the log-arity
+path: reverting the `project_id` argument drove `test_guard_log_arity` RED at 6F/13P, then reverted and
+re-verified 19/19 green); and round 2 on the pre-fix tip `a40e015a1` (39 targeted suites, the 7
+pre-existing reds identical on base and tip by node id, zero new failures, no adjusted pre-existing
+test, mutant A -> 6 red, mutant B -> 54 red, positive control green). Both testers' whole-directory
+sweeps were **KILLED BY THE RAM GUARD at ~11% progress and neither ran the base comparison** — so
+**no whole-tree number is independently confirmed**; the directory figures are mine alone. **Both
+testers' PASSes are verdicts on the PRE-fix tips, NOT on this tip.** This tip needs a **fresh reviewer
+and a fresh tester**.
 
 **The held-out-half exclusion — the commands a reviewer should run:**
 ```
@@ -648,8 +778,8 @@ split was attempted); and the definition of done was bounded by the front door's
 fence.
 
 **Module-level flags, recorded rather than absorbed:** M3 self-flagged `high` (the whole-directory
-verification surface was far larger than its brief implied); R1, R2, R3 and R4 each self-flagged
-`medium`, R2's docstring follow-up `low`. The reviewer's blocking findings were closed in the fix round,
+verification surface was far larger than its brief implied); R1, R2, R3, R4 and R5 each self-flagged
+`medium`; R2's docstring follow-up and R6's one-word module each self-flagged `low`. The reviewer's blocking findings were closed in the fix round,
 and the module that discovered the unit's own introduced defect (R1, via M3's whole-directory sweep) is
 the same one that closed the regression the merge exposed.
 
