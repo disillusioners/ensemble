@@ -3777,7 +3777,7 @@ __all__ = [
     "AUTO_LOAD_DROP_REASON_NO_REPO",
     "get_auto_load_dropped_total",
     "get_auto_load_dropped_by_reason",
-    "reset_auto_load_dropped_totals",
+    "reset_auto_load_dropped_total",
     # Async orchestrator
     "assemble_context_messages",
 ]
