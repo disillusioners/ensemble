@@ -61,9 +61,15 @@ import subprocess
 
 import pytest
 
-SCRIPT = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "..",
-                 "scripts", "maintenance", "retire_stage_trees.sh")
+SCRIPT = (
+    # OLD-RED SEAM: point this at the BASE script (`git show
+    # 026d518ed:scripts/maintenance/retire_stage_trees.sh > /tmp/old-retire.sh`)
+    # to prove a new pin is RED against the pre-fix executor.
+    os.environ.get("RETIRE_STAGE_TREES_SCRIPT_OVERRIDE")
+    or os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "..",
+                     "scripts", "maintenance", "retire_stage_trees.sh")
+    )
 )
 REAL_REPO = "/home/nea/ensemble-src"
 REAL_INSTALL_ROOT = "/home/nea/agents-ensemble"
@@ -257,10 +263,18 @@ def git_shim(tmp_path, name, body):
 
 
 def owner_row(tree, *, head_sha=None, branch=None, state="active",
-              instance="inst-creator"):
-    """A `wt.claim.<slug>` owner row for the tree."""
+              instance="inst-creator", release_fields=True):
+    """A `wt.claim.<slug>` owner row for the tree.
+
+    The WRITTEN field contract (`release_version` = the tag without its
+    leading `v`, `stage_tag` = the tag) rides by default — the close path
+    re-reads it and refuses `claim-row-lacks-release` without it.
+    """
     row = {"path": str(tree), "state": state, "slug": "house-lane",
            "task": "house-reliability-pack", "owner_instance": instance}
+    if release_fields:
+        row["release_version"] = "9.9.6"
+        row["stage_tag"] = "v9.9.6"
     if head_sha is not None:
         row["head_sha"] = head_sha
     if branch is not None:
@@ -398,7 +412,9 @@ def test_s2o3_establishes_ownership_when_all_four_legs_hold(
     assert r.returncode == 0, r.stderr
     line = verdicts(r.stdout)[tree]
     assert "RETIRE" in line, f"the creator-gone tree must be retirable: {line}"
-    assert fields(line)["ownership-leg"] == "s2o3-creator-gone", line
+    # (N2) the candidate line names the RECEIPT token, not the raw leg record
+    assert fields(line)["ownership-leg"] == \
+        f"S2-O3(owner=inst-cre,registry={tree})", line
     # the canonical verdict is recorded, not rewritten
     assert "ownership=OWNERSHIP_UNKNOWN" in line, line
     # no refusal token rode along
@@ -536,7 +552,9 @@ def test_s2o3_takes_the_creator_from_the_wt_active_row(fixture_repo, tmp_path):
     assert r.returncode == 0, r.stderr
     line = verdicts(r.stdout)[tree]
     assert "RETIRE" in line, f"the wt.active row must carry the creator: {line}"
-    assert fields(line)["ownership-leg"] == "s2o3-creator-gone", line
+    # (N2) the candidate line names the RECEIPT token, not the raw leg record
+    assert fields(line)["ownership-leg"] == \
+        f"S2-O3(owner=inst-cre,registry={tree})", line
 
 
 def test_s2o3_refuses_when_the_purpose_is_not_done(fixture_repo, tmp_path):
@@ -627,12 +645,25 @@ def test_s2o3_json_mode_carries_the_leg_record(fixture_repo, tmp_path):
 
 # ── THE SINGLE-TREE CLOSE PATH ─────────────────────────────────────────────
 
-def close_census(tmp_path, tree, name="census-close.json"):
-    """A COMPLETE, permissive census that names the tree's claim rows."""
+def close_census(tmp_path, tree, name="census-close.json", *, head_sha=None,
+                 release_fields=True):
+    """A COMPLETE, permissive census that names the tree's claim rows.
+
+    The ``wt.claim.*`` row carries the WRITTEN FIELDS the close-time re-read
+    demands (``release_version``/``stage_tag``/``head_sha`` — the tree's own
+    HEAD, the tag WITHOUT its leading ``v`` as the version) so the close is
+    not refused on the field contract.  ``release_fields=False`` strips them
+    for the refusal tests.
+    """
+    if head_sha is None:
+        head_sha = git("rev-parse", "HEAD", cwd=tree, check=False) or ""
+    claim = {"path": str(tree), "state": "closed", "slug": "house-lane"}
+    if release_fields:
+        claim.update({"release_version": "9.9.6", "stage_tag": "v9.9.6",
+                      "head_sha": head_sha})
     return write_census(
         tmp_path, name,
-        {"wt.claim.house-lane": {"path": str(tree), "state": "closed",
-                                 "slug": "house-lane"},
+        {"wt.claim.house-lane": claim,
          "wt.active.feature/house-lane.house-reliability-pack": {
              "path": str(tree), "state": "closed", "slug": "house-lane"}},
         context_keys={
@@ -711,7 +742,12 @@ def test_close_path_writes_the_attestation_the_receipt_and_the_kv_action(
     assert keys == {"wt.claim.house-lane",
                      "wt.active.feature/house-lane.house-reliability-pack"}, keys
     for ln in kv_lines:
-        assert "jsonb_set(meta_value,'{state}','\"retired\"')" in ln, ln
+        # (N3) the rows carry NO id, so the PRINTED statement is the
+        # resolution SELECT ALONE — one executable statement, labeled
+        assert "SELECT id FROM shared_context_metadata" in ln, ln
+        assert "statement-kind=resolution-select" in ln, ln
+        # never the concatenated (non-executable) pair
+        assert "jsonb_set" not in ln, ln
         assert "partition=ctx-partition-1" in ln, ln
         assert "action=retire-claim-row" in ln, ln
     # NEVER the git lane's delete shape, never a bulk delete
@@ -725,7 +761,13 @@ def test_close_path_writes_the_attestation_the_receipt_and_the_kv_action(
     assert record["rc"] == 0
     assert record["registry"]["after"] == record["registry"]["before"] - 1
     assert len(record["kv_actions"]) == 2
-    assert all("jsonb_set" in a["statement"] for a in record["kv_actions"])
+    for action in record["kv_actions"]:
+        # the printed statement is the SELECT; the shape-B UPDATE rides the
+        # record as the followup — never concatenated into the statement
+        assert action["statement_kind"] == "resolution-select", action
+        assert action["statement"] == action["resolution"], action
+        assert "jsonb_set" in action["followup_statement"], action
+        assert "jsonb_set" not in action["statement"], action
 
 
 def test_close_path_fails_closed_when_the_evidence_dir_is_unwritable(
@@ -977,7 +1019,10 @@ def test_close_kv_action_prints_the_runbook_shape_b_predicate(
     census = write_census(
         tmp_path, "census-shapeb.json",
         {"wt.claim.house-lane": {"path": str(tree), "state": "closed",
-                                 "slug": "house-lane", "id": 4242}},
+                                 "slug": "house-lane", "id": 4242,
+                                 "release_version": "9.9.6",
+                                 "stage_tag": "v9.9.6",
+                                 "head_sha": fr["head6"]}},
         context_keys={"wt.claim.house-lane": "ctx-partition-1"})
     ev = os.path.join(str(tmp_path), "shapeb-evidence")
     r = run(*base_args(fr), "--census", census, "--close", tree,
@@ -991,19 +1036,25 @@ def test_close_kv_action_prints_the_runbook_shape_b_predicate(
     assert "WHERE meta_key = 'wt.claim.house-lane' AND context_key" not in line, line
     # the state the row carried BEFORE is on the action
     assert "state-before=closed" in line, line
-    # and the id is the row's OWN id
+    # and the id is the row's OWN id, the statement labeled retire-update
     assert "id=4242" in line, line
+    assert "statement-kind=retire-update" in line, line
 
 
 def test_close_kv_action_resolves_the_row_id_when_the_census_row_carries_none(
         fixture_repo, tmp_path):
-    """NO ID IN THE CENSUS ROW -> THE RESOLUTION SELECT IS PRINTED FIRST.
+    """NO ID IN THE CENSUS ROW -> THE RESOLUTION SELECT, ALONE AND LABELED.
 
-    The action is marked `id=unresolved` and the UPDATE keeps the runbook's
-    id placeholder — NEVER a predicate that is not the runbook's shape.
+    (N3, 2026-12-28) The action is marked `id=unresolved` and the PRINTED
+    statement is the resolution SELECT ALONE — ONE executable statement,
+    labeled `statement-kind=resolution-select`.  The shape-B UPDATE (with
+    the `<row id>` placeholder) rides the ACTION as `followup_statement` —
+    it is never concatenated into a statement no lane can run.
 
     MUTANT (must be RED): print the UPDATE alone (drop the resolution
-    SELECT) — the test then finds no SELECT and no `id=unresolved`.
+    SELECT) — the test then finds no SELECT.  The OLD script (which printed
+    the SELECT+UPDATE concatenation) is RED on the `jsonb_set`-not-in-line
+    and statement==resolution pins.
     """
     fr = fixture_repo
     tree = fresh_stage_tree(fr, tmp_path, "wt-stage-v9.9.6-unresolved")
@@ -1019,15 +1070,19 @@ def test_close_kv_action_resolves_the_row_id_when_the_census_row_carries_none(
         assert "id=unresolved" in line, line
         select = resolution_select(key, "ctx-partition-1")
         assert select in line, line
-        assert shape_b("<row id>", key) in line, line
-        # the SELECT comes FIRST — the lane resolves the id, then updates
-        assert line.index("SELECT id FROM shared_context_metadata") < \
-            line.index("UPDATE shared_context_metadata"), line
+        assert "statement-kind=resolution-select" in line, line
+        # ONE executable statement: the UPDATE is NOT on the line
+        assert "UPDATE shared_context_metadata" not in line, line
+        assert shape_b("<row id>", key) not in line, line
     # and the record says so
     record = _close_record(ev, tree)
     for action in record["kv_actions"]:
         assert action["id"] == "unresolved", action
         assert action["resolution"], action
+        assert action["statement"] == action["resolution"], action
+        assert action["statement_kind"] == "resolution-select", action
+        assert shape_b("<row id>", action["key"]) == \
+            action["followup_statement"], action
 
 
 def test_close_kv_action_names_the_executor_and_the_seat_and_the_receipt_is_null(
@@ -1112,6 +1167,9 @@ def test_close_flags_a_still_active_census_row_as_kv_retire_overdue(
         tmp_path, "census-overdue.json",
         {"wt.claim.house-lane": {"path": str(tree), "state": "active",
                                  "slug": "house-lane",
+                                 "release_version": "9.9.6",
+                                 "stage_tag": "v9.9.6",
+                                 "head_sha": fr["head6"],
                                  "owner_instance": "inst-creator"}},
         context_keys={"wt.claim.house-lane": "ctx-partition-1"})
     ist = write_instance_status(tmp_path, "is-overdue.json",
@@ -1198,3 +1256,324 @@ def test_close_receipt_names_the_ownership_leg_s2_o3(fixture_repo, tmp_path):
         f"S2-O3(owner=inst-cre,registry={tree})", record
     # the leg's own record rides along
     assert record["ownership_leg"] == "s2o3-creator-gone", record
+
+
+# ── THE CLOSE PATH'S OWNERSHIP AUTHORITY (2026-12-28, fix-round-2 M1) ──────
+#
+# The reviewer found the close path's authority UNGUARDED:
+#   * `close_ownership_leg_token` returned `S2-O2` for EVERY falsy leg, and
+#     on OWNERSHIP_NOT_OWNED `own_reason` stayed None (REFUSING_OWNERSHIP
+#     omits NOT_OWNED) — so a LEGACY stage tree with NO wt.claim.* row
+#     CLOSED with a receipt asserting the claim row carried it.  That
+#     receipt was a lie, and the gate did not fail closed;
+#   * the runbook's TWO claim-row refusals (claim-row-lacks-release /
+#     claim-row-stale) were documented but the executor never emitted them;
+#   * the post-close verification read the SAME static census, so one row
+#     could read `executor-receipted` AND `kv_retire_overdue: true`.
+#
+# Every test below is old-RED against the base script
+# (`git show 026d518ed:scripts/maintenance/retire_stage_trees.sh > /tmp/old-retire.sh`,
+# run with RETIRE_STAGE_TREES_SCRIPT_OVERRIDE=/tmp/old-retire.sh) and names
+# its mutant in the docstring.
+
+def not_owned_census(tmp_path, name="census-not-owned.json"):
+    """A COMPLETE census that names NO tree under test -> NOT_OWNED.
+
+    Every row parses (the read is COMPLETE) and no row's path is within the
+    candidate — exactly the legacy stage tree's shape.
+    """
+    return write_census(
+        tmp_path, name,
+        {"wt.claim.somebody-else": {"path": "/elsewhere/other-tree",
+                                     "state": "closed", "slug": "other"}},
+        context_keys={"wt.claim.somebody-else": "ctx-partition-9"})
+
+
+def test_close_refuses_a_legacy_tree_with_no_claim_row(fixture_repo, tmp_path):
+    """(B1a) NOT_OWNED NEVER CARRIES A CLOSE — reason=no-claim-row, rc=4.
+
+    The GENERIC reclaim contract is permissive on NOT_OWNED, but a CLOSE
+    asserts WHOSE claim row carried it.  A legacy stage tree with NO
+    owner-bearing census row at all has NO authority to close under: the
+    close refuses BEFORE the S4 gate / attestation / removal, and the tree
+    SURVIVES.  The old executor closed it and printed
+    `ownership-leg=S2-O2` — a claim row that does not exist.
+
+    MUTANT M-B1b (must be RED): drop the NOT_OWNED refusal — the close then
+    reaches the leg resolution and refuses `ownership-leg-undetermined`
+    instead of `no-claim-row` (the pin below fails).
+    """
+    fr = fixture_repo
+    tree = fresh_stage_tree(fr, tmp_path, "wt-stage-v9.9.6-legacy")
+    census = not_owned_census(tmp_path)
+    r = run(*base_args(fr), "--census", census, "--close", tree)
+    assert r.returncode == 4, (r.returncode, r.stdout, r.stderr)
+    assert (f"wt-stage-refuse: path={tree} guard=S2 "
+            f"reason=no-claim-row") in r.stdout, r.stdout
+    # NOTHING was removed: the tree survives, still registered
+    assert os.path.isdir(tree), "a refused close must not remove the tree"
+    registered = git("worktree", "list", "--porcelain", cwd=fr["src"])
+    assert tree in registered, registered
+    assert "wt-stage-close:" not in r.stdout, r.stdout
+    # no attestation was captured either (the refusal precedes the S6 write)
+    # and the census file was NEVER silently refreshed
+    with open(census, encoding="utf-8") as f:
+        after = json.load(f)
+    assert "wt.claim.house-lane" not in (after.get("rows") or {}), after
+
+
+def test_close_refuses_a_claim_row_that_lacks_the_release_fields(
+        fixture_repo, tmp_path):
+    """(S2) THE CLAIM ROW'S FIELD CONTRACT IS ENFORCED — refuse-only.
+
+    Three shapes, ONE token: the row lacks both release fields, or carries
+    a release_version other than the tree's version (the tag without its
+    leading `v`), or a stage_tag other than the tree's tag.  The row is
+    NEVER silently refreshed.
+
+    MUTANT M-S2 (must be RED): drop the lacks-release check — the close
+    then proceeds (rc=0, the tree is REMOVED), which the rc/tree pins below
+    fail.
+    """
+    fr = fixture_repo
+    for label, mutate in (
+            ("missing", lambda row: row.pop("release_version")
+             or row.pop("stage_tag", None)),
+            ("wrong-version", lambda row: row.update(release_version="9.9.7")),
+            ("wrong-tag", lambda row: row.update(stage_tag="v9.9.7"))):
+        tree = fresh_stage_tree(fr, tmp_path, f"wt-stage-v9.9.6-{label}")
+        census = close_census(tmp_path, tree, name=f"census-{label}.json",
+                              release_fields=False)
+        with open(census, encoding="utf-8") as f:
+            doc = json.load(f)
+        base_row = {"release_version": "9.9.6", "stage_tag": "v9.9.6",
+                    "head_sha": fr["head6"]}
+        doc["rows"]["wt.claim.house-lane"].update(base_row)
+        mutate(doc["rows"]["wt.claim.house-lane"])
+        with open(census, "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+        before = open(census, "rb").read()
+        r = run(*base_args(fr), "--census", census, "--close", tree)
+        assert r.returncode == 4, (label, r.returncode, r.stdout, r.stderr)
+        assert (f"wt-stage-refuse: path={tree} guard=S2 "
+                f"reason=claim-row-lacks-release") in r.stdout, (label, r.stdout)
+        assert os.path.isdir(tree), (label, "the tree must survive")
+        assert "wt-stage-close:" not in r.stdout, (label, r.stdout)
+        # the row was never silently refreshed to make it match
+        assert open(census, "rb").read() == before, label
+
+
+def test_close_refuses_a_stale_claim_row(fixture_repo, tmp_path):
+    """(S2) A CLAIM ROW WHOSE head_sha IS NOT THE TREE'S HEAD IS STALE.
+
+    The row EXISTS and names the right release, and still fails on the
+    head: `reason=claim-row-stale` — a THIRD reason, distinct from both
+    `no-claim-row` and `claim-row-lacks-release`.  A stale row is a fact
+    about the tree's state, not a clerical error to paper over: the row is
+    NEVER silently refreshed.
+
+    MUTANT M-S2 (must be RED): drop the stale check — the close then
+    proceeds (rc=0, the tree is REMOVED).
+    """
+    fr = fixture_repo
+    tree = fresh_stage_tree(fr, tmp_path, "wt-stage-v9.9.6-stale")
+    census = close_census(tmp_path, tree, name="census-stale.json",
+                          head_sha="0" * 40)
+    before = open(census, "rb").read()
+    r = run(*base_args(fr), "--census", census, "--close", tree)
+    assert r.returncode == 4, (r.returncode, r.stdout, r.stderr)
+    assert (f"wt-stage-refuse: path={tree} guard=S2 "
+            f"reason=claim-row-stale") in r.stdout, r.stdout
+    assert os.path.isdir(tree), "a refused close must not remove the tree"
+    assert "wt-stage-close:" not in r.stdout, r.stdout
+    assert open(census, "rb").read() == before, "the row was refreshed"
+
+
+def test_close_reconciles_a_receipted_active_row_as_not_overdue(
+        fixture_repo, tmp_path):
+    """(S1) AN EXECUTOR-RECEIPTED ACTION IS NOT OVERDUE.
+
+    The post-close verification re-reads the SAME STATIC census the actions
+    were derived from, so one row can read `active` in it AND carry an
+    executor receipt: the census file cannot see the committed jsonb_set.
+    A receipted still-active row is RECONCILED (a distinct STDERR token),
+    never overdue — overdue means STILL pending-executor — and the close
+    receipt records WHICH it was (`kv_retire_verification`).
+
+    MUTANT M-S1 (must be RED): re-use the stale read (flag every
+    still-active row) — the record then reads `kv_retire_overdue: true`
+    with an overdue STDERR line, which the pins below fail.
+    """
+    fr = fixture_repo
+    tree = fresh_stage_tree(fr, tmp_path, "wt-stage-v9.9.6-reconciled")
+    census = write_census(
+        tmp_path, "census-reconciled.json",
+        {"wt.claim.house-lane": {"path": str(tree), "state": "active",
+                                  "slug": "house-lane",
+                                  "release_version": "9.9.6",
+                                  "stage_tag": "v9.9.6",
+                                  "head_sha": fr["head6"],
+                                  "owner_instance": "inst-creator"}},
+        context_keys={"wt.claim.house-lane": "ctx-partition-1"})
+    ist = write_instance_status(tmp_path, "is-reconciled.json",
+                                 {"inst-creator": "completed"})
+    ev = os.path.join(str(tmp_path), "reconciled-evidence")
+    r = run(*base_args(fr), "--census", census, "--instance-status", ist,
+            "--close", tree, "--evidence-dir", ev,
+            "--kv-receipt", "repair-log-88")
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    # the printed action carries the receipt
+    kv = _kv_lines(r.stdout)
+    assert len(kv) == 1, r.stdout
+    assert "status=executor-receipted" in kv[0], kv[0]
+    # NO overdue line: the receipted row is NOT debt
+    assert "wt-stage-kv-overdue:" not in r.stderr, r.stderr
+    reconciled = [ln for ln in r.stderr.splitlines()
+                  if ln.startswith("wt-stage-kv-reconciled:")]
+    assert len(reconciled) == 1, r.stderr
+    assert f"path={tree}" in reconciled[0], reconciled[0]
+    assert "key=wt.claim.house-lane" in reconciled[0], reconciled[0]
+    assert "state=active" in reconciled[0], reconciled[0]
+    assert "reason=executor-receipted(repair-log-88)" in reconciled[0], \
+        reconciled[0]
+    # the record says WHICH it was
+    record = _close_record(ev, tree)
+    assert record["kv_receipt"] == "repair-log-88", record
+    assert record["kv_retire_overdue"] is False, record
+    assert record["kv_retire_overdue_keys"] == [], record
+    assert record["kv_retire_verification"] == "executor-receipted", record
+    assert record["kv_retire_reconciled_keys"] == ["wt.claim.house-lane"], \
+        record
+
+
+def test_close_receipt_s2_o2_needs_an_owner_bearing_row_on_a_dead_lane(
+        fixture_repo, tmp_path):
+    """(B1b) THE RECEIPT'S S2-O2 IS ONLY A DEAD-LANE CLOSE ON OWNER ROWS.
+
+    The dry-run candidate line of a NOT_OWNED tree names NO leg (`-`):
+    NOT_OWNED carries no claim row, so it can never carry a close.  (The
+    close path refuses such a tree — the sibling test above.)
+
+    MUTANT M-B1a (must be RED): make the token unconditional again
+    (`S2-O2` for EVERY falsy leg) — the `-` pin below then reads `S2-O2`
+    for a tree with NO row behind it.
+    """
+    fr = fixture_repo
+    tree = fr["tree"]
+    census = not_owned_census(tmp_path, "census-dryrun-not-owned.json")
+    r = run(*base_args(fr), "--census", census)
+    assert r.returncode == 0, r.stderr
+    line = verdicts(r.stdout)[tree]
+    assert "RETIRE" in line, line
+    assert fields(line)["ownership"] == "NOT_OWNED", line
+    assert fields(line)["ownership-leg"] == "-", line
+    assert "s2o3-creator-gone" not in line, line
+
+
+def test_dry_run_line_names_a_dash_when_no_leg_was_established(
+        fixture_repo, tmp_path):
+    """(N2) `-` ONLY WHEN NO LEG WAS ESTABLISHED — a failed leg is not one.
+
+    The creator-gone leg was CONSULTED and FAILED (creator-not-terminal):
+    it never established anything, so the candidate line names `-` — never
+    the raw internal record, never S2-O2.
+
+    MUTANT M-B1a (must be RED): make the token unconditional again — the
+    `-` pin then reads `S2-O2` for a tree whose leg FAILED.
+    """
+    fr = fixture_repo
+    tree = fr["tree"]
+    census = creator_gone_census(tmp_path, fr, tree, head_sha=fr["head6"],
+                                  name="census-dryrun-failedleg.json")
+    ist = write_instance_status(tmp_path, "is-failedleg.json",
+                                 {"inst-creator": "mystery"})
+    r = run(*base_args(fr), "--census", census, "--instance-status", ist)
+    assert r.returncode == 0, r.stderr
+    line = verdicts(r.stdout)[tree]
+    assert "REFUSE" in line, line
+    assert "s2o3-refuse(S2:creator-not-terminal)" in line, line
+    assert fields(line)["ownership-leg"] == "-", line
+
+
+def test_close_carries_the_creator_gone_shape_through_the_active_row(
+        fixture_repo, tmp_path):
+    """(B1b) THE CREATOR-GONE SHAPE: CLAIM ROW ABSENT + DISPATCH ROW PRESENT.
+
+    The tree's `wt.claim.<slug>` row is ABSENT and its
+    `wt.active.<branch>.<task-id>` row EXISTS with a TERMINAL creator:
+      * a COMPLETE census classifies the row DEAD (the owner-liveness leg)
+        and the ordinary gate CLEARS on it — the close is carried by the
+        row and the receipt names `S2-O2`;
+      * an INCOMPLETE census leaves the verdict UNKNOWN — the creator-gone
+        leg answers it, and the receipt names
+        `S2-O3(owner=<instance[:8]>,registry=<path>)`.
+
+    MUTANT M-B1a (must be RED): make the token unconditional again — the
+    DRY-RUN line pins below then read `-` / the raw record instead of the
+    receipt tokens (the old script printed `-` for the DEAD-lane candidate
+    and `s2o3-creator-gone` for the established leg).
+    """
+    fr = fixture_repo
+    key = "wt.active.feature/house-lane.house-reliability-pack"
+
+    def active_row_census(name, complete):
+        rows = {key: {"path": None, "state": "active", "slug": "house-lane",
+                      "owner_instance": "inst-creator"}}
+        garbage = {} if complete else {"wt.claim.garbage": "not-an-object"}
+        return rows, garbage
+
+    # ── the CLOSE receipts ────────────────────────────────────────────────
+    for label, complete in (("complete", True), ("incomplete", False)):
+        tree = fresh_stage_tree(
+            fr, tmp_path, f"wt-stage-v9.9.6-creatorgone-{label}")
+        rows, garbage = active_row_census(f"census-cg-{label}.json", complete)
+        rows[key]["path"] = str(tree)
+        census = write_census(tmp_path, f"census-cg-{label}.json",
+                              {**rows, **garbage},
+                              context_keys={key: "ctx-partition-1"})
+        ist = write_instance_status(tmp_path, f"is-cg-{label}.json",
+                                     {"inst-creator": "completed"})
+        ev = os.path.join(str(tmp_path), f"cg-{label}-evidence")
+        r = run(*base_args(fr), "--census", census, "--instance-status", ist,
+                "--close", tree, "--evidence-dir", ev)
+        assert r.returncode == 0, (label, r.stdout, r.stderr)
+        receipt = _close_fields(r.stdout)
+        if complete:
+            assert receipt["ownership-leg"] == "S2-O2", (label, receipt)
+        else:
+            assert receipt["ownership-leg"] == \
+                f"S2-O3(owner=inst-cre,registry={tree})", (label, receipt)
+        record = _close_record(ev, tree)
+        assert record["ownership_leg_receipt"] == \
+            receipt["ownership-leg"], (label, record)
+
+    # ── the DRY-RUN candidate lines carry the SAME tokens ────────────────
+    tree = fr["tree"]
+    rows, garbage = active_row_census("census-cg-dryrun.json", True)
+    rows[key]["path"] = str(tree)
+    census = write_census(tmp_path, "census-cg-dryrun.json", dict(rows),
+                          context_keys={key: "ctx-partition-1"})
+    ist = write_instance_status(tmp_path, "is-cg-dryrun.json",
+                                 {"inst-creator": "completed"})
+    r = run(*base_args(fr), "--census", census, "--instance-status", ist)
+    assert r.returncode == 0, r.stderr
+    line = verdicts(r.stdout)[tree]
+    assert "RETIRE" in line, line
+    assert fields(line)["ownership"] == "OWNED_BY_DEAD_LANE", line
+    assert fields(line)["ownership-leg"] == "S2-O2", line
+
+    rows_i, garbage_i = active_row_census("census-cg-dryrun-inc.json", False)
+    rows_i[key]["path"] = str(tree)
+    census_i = write_census(tmp_path, "census-cg-dryrun-inc.json",
+                            {**rows_i, **garbage_i},
+                            context_keys={key: "ctx-partition-1"})
+    ist_i = write_instance_status(tmp_path, "is-cg-dryrun-inc.json",
+                                   {"inst-creator": "completed"})
+    r = run(*base_args(fr), "--census", census_i, "--instance-status", ist_i)
+    assert r.returncode == 0, r.stderr
+    line = verdicts(r.stdout)[tree]
+    assert "RETIRE" in line, line
+    assert fields(line)["ownership"] == "OWNERSHIP_UNKNOWN", line
+    assert fields(line)["ownership-leg"] == \
+        f"S2-O3(owner=inst-cre,registry={tree})", line
+    assert "s2o3-creator-gone" not in line, line
