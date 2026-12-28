@@ -1,0 +1,347 @@
+"""Tests for the gated retention actions (house-reliability-pack): (C) stale
+.staging.* assembly reaping and (D) gated eviction of no-journal-evidence
+releases.
+
+All fixtures use mktemp scratch INSTALL_DIRs — never the live install path.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+LIBSH = REPO_ROOT / "scripts" / "upgrade" / "lib.sh"
+
+
+def _bash(script: str, env=None, timeout=180):
+    e = os.environ.copy()
+    if env:
+        e.update(env)
+    return subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, env=e, timeout=timeout
+    )
+
+
+def _read_journal(install_dir):
+    jp = Path(install_dir) / "releases" / "state.json"
+    return json.loads(jp.read_text())
+
+
+def _make_release(install_dir, name, manifest=True, staged_at=None):
+    import datetime
+    d = Path(install_dir) / "releases" / name
+    d.mkdir(parents=True, exist_ok=True)
+    if manifest:
+        sa = staged_at or datetime.datetime.now(datetime.timezone.utc).isoformat()
+        (d / "manifest.json").write_text(json.dumps({"staged_at": sa}))
+    return d
+
+
+def _backdate(path, days=10):
+    old = time.time() - days * 86400
+    os.utime(path, (old, old))
+
+
+def _fake_proc(tmp_path, pid, start_epoch, btime=1000000000):
+    """A fake proc-root carrying <pid>/stat (field 22 = starttime jiffies) and
+    a /proc/stat btime line — the SAME seam the liveness probe uses."""
+    root = tmp_path / "fakeproc"
+    pdir = root / str(pid)
+    pdir.mkdir(parents=True)
+    hz = 100
+    ticks = int((start_epoch - btime) * hz)
+    (pdir / "stat").write_text(
+        # field 22 (starttime) = token 20 after the ")" tail: state + 18 zeros
+        f"{pid} (fakeproc) R " + " ".join(["0"] * 18) + f" {ticks}\n"
+    )
+    (root / "stat").write_text(f"btime {btime}\n")
+    return root
+
+
+def _init_journal(install_dir, current=None, previous=None, quarantined=None):
+    releases = Path(install_dir) / "releases"
+    releases.mkdir(parents=True, exist_ok=True)
+    lines = [
+        f'export INSTALL_DIR="{install_dir}"',
+        f'. "{LIBSH}"',
+        "journal_init",
+    ]
+    if current is not None:
+        lines.append(f"journal_update current '{json.dumps(current)}'")
+    if previous is not None:
+        lines.append(f"journal_update previous '{json.dumps(previous)}'")
+    script = "\n".join(lines) + "\n"
+    r = _bash(script)
+    assert r.returncode == 0, r.stdout + r.stderr
+    if quarantined is not None:
+        jp = Path(install_dir) / "releases" / "state.json"
+        data = json.loads(jp.read_text())
+        data["quarantined"] = quarantined
+        jp.write_text(json.dumps(data))
+
+
+# ---------- (D) gated eviction ----------
+
+def test_default_hold_keeps_no_journal_evidence(tmp_path):
+    install = tmp_path / "install"
+    install.mkdir()
+    _make_release(install, "vCur")
+    _make_release(install, "vPrev")
+    _make_release(install, "vNoJeOld", staged_at="2020-01-01T00:00:00Z")
+    _make_release(install, "vNoJeNew")
+    _backdate(install / "releases" / "vNoJeOld")
+    _init_journal(install, current="vCur", previous="vPrev")
+    script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+    r = _bash(script, env={"INSTALL_DIR": str(install)})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (install / "releases" / "vNoJeOld").exists(), "default must hold no-journal-evidence dir"
+    j = _read_journal(install)
+    evicts = [h for h in j["history"] if h.get("event") == "retention_evict"]
+    assert not evicts, "default must not evict"
+    holds = [h for h in j["history"] if h.get("event") == "retention_pin_hold"]
+    assert holds, "the hold must be observable in the receipt"
+    assert "no-journal-evidence" in holds[-1]["detail"]
+
+
+def test_gated_evicts_no_journal_evidence(tmp_path):
+    install = tmp_path / "install"
+    install.mkdir()
+    _make_release(install, "vCur")
+    _make_release(install, "vPrev")
+    _make_release(install, "vNoJeOld", staged_at="2020-01-01T00:00:00Z")
+    _make_release(install, "vNoJeNew")
+    _backdate(install / "releases" / "vNoJeOld")
+    _init_journal(install, current="vCur", previous="vPrev")
+    env = {"INSTALL_DIR": str(install), "ENSEMBLE_RETENTION_APPLY": "1"}
+    script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+    r = _bash(script, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (install / "releases" / "vNoJeOld").exists(), "gated must evict no-journal-evidence dir"
+    j = _read_journal(install)
+    evicts = [h for h in j["history"] if h.get("event") == "retention_evict"]
+    assert evicts, "eviction must be journaled"
+    assert "no-journal-evidence-gated" in evicts[-1]["detail"]
+
+
+def test_gated_never_evicts_protected(tmp_path):
+    install = tmp_path / "install"
+    install.mkdir()
+    for n in ["vCur", "vPrev", "vInflight", "vPending", "vQuar", "vNoJeOld", "vNoJeNew"]:
+        _make_release(install, n)
+    _backdate(install / "releases" / "vNoJeOld")
+    # healthy pointer: target == journal current
+    (install / "current").symlink_to("releases/vCur")
+    (install / "releases" / "current").symlink_to("vCur")
+    _init_journal(install, current="vCur", previous="vPrev", quarantined=["vQuar"])
+    jp = install / "releases" / "state.json"
+    data = json.loads(jp.read_text())
+    data["in_flight"] = {"kind": "promote", "target": "vInflight", "started_at": "2026-01-01T00:00:00Z"}
+    data["pending_op"] = {"target": "vPending"}
+    jp.write_text(json.dumps(data))
+    env = {"INSTALL_DIR": str(install), "ENSEMBLE_RETENTION_APPLY": "1"}
+    script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+    r = _bash(script, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    for protected in ["vCur", "vPrev", "vInflight", "vPending", "vQuar"]:
+        assert (install / "releases" / protected).exists(), f"protected {protected} must survive"
+    # the journal-less non-protected dir IS evictable under the gate
+    assert not (install / "releases" / "vNoJeOld").exists()
+
+
+def test_gated_manifest_copied_to_evidence_root(tmp_path):
+    import datetime
+    install = tmp_path / "install"
+    install.mkdir()
+    _make_release(install, "vCur")
+    _make_release(install, "vPrev")
+    _make_release(install, "vNoJeOld", staged_at="2020-01-01T00:00:00Z")
+    _make_release(install, "vNoJeNew")
+    _backdate(install / "releases" / "vNoJeOld")
+    _init_journal(install, current="vCur", previous="vPrev")
+    env = {"INSTALL_DIR": str(install), "ENSEMBLE_RETENTION_APPLY": "1"}
+    script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+    r = _bash(script, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
+    ev = install / "data" / "evidence" / f"retention-evict-{today}" / "vNoJeOld.manifest.json"
+    assert ev.exists(), "manifest must be copied to evidence root"
+
+
+def test_gated_missing_manifest_refuses(tmp_path):
+    install = tmp_path / "install"
+    install.mkdir()
+    _make_release(install, "vCur")
+    _make_release(install, "vPrev")
+    _make_release(install, "vNoJeOld", manifest=False)
+    _make_release(install, "vNoJeNew")
+    _backdate(install / "releases" / "vNoJeOld")
+    _init_journal(install, current="vCur", previous="vPrev")
+    env = {"INSTALL_DIR": str(install), "ENSEMBLE_RETENTION_APPLY": "1"}
+    script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+    r = _bash(script, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (install / "releases" / "vNoJeOld").exists(), "missing manifest must refuse eviction"
+    j = _read_journal(install)
+    refuses = [h for h in j["history"] if h.get("event") == "retention_refuse"]
+    assert any("manifest-missing" in h["detail"] for h in refuses)
+
+
+# ---------- (C) staging reap ----------
+
+def test_staging_dry_run_default_reaps_nothing(tmp_path):
+    install = tmp_path / "install"
+    (install / "releases").mkdir(parents=True, exist_ok=True)
+    sd = install / "releases" / ".staging.v1.999999"
+    sd.mkdir()
+    _backdate(sd)
+    _init_journal(install)
+    script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+    r = _bash(script, env={"INSTALL_DIR": str(install)})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sd.exists(), "dry-run default must not reap"
+
+
+def test_staging_reaped_under_optin(tmp_path):
+    install = tmp_path / "install"
+    (install / "releases").mkdir(parents=True, exist_ok=True)
+    sd = install / "releases" / ".staging.v1.999999"
+    sd.mkdir()
+    _backdate(sd)
+    _init_journal(install)
+    env = {"INSTALL_DIR": str(install), "ENSEMBLE_RETENTION_APPLY": "1"}
+    script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+    r = _bash(script, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not sd.exists(), "opt-in must reap stale staging dir"
+    j = _read_journal(install)
+    reaps = [h for h in j["history"] if h.get("event") == "retention_staging_reap"]
+    assert reaps, "the reap must be journaled"
+    assert ".staging.v1.999999" in reaps[-1]["detail"]
+
+
+def test_staging_with_manifest_refused(tmp_path):
+    install = tmp_path / "install"
+    (install / "releases").mkdir(parents=True, exist_ok=True)
+    sd = install / "releases" / ".staging.v1.999999"
+    sd.mkdir()
+    (sd / "manifest.json").write_text("{}")
+    _backdate(sd)
+    _init_journal(install)
+    env = {"INSTALL_DIR": str(install), "ENSEMBLE_RETENTION_APPLY": "1"}
+    script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+    r = _bash(script, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sd.exists(), "staging dir with manifest must be refused"
+    j = _read_journal(install)
+    refuses = [h for h in j["history"] if h.get("event") == "retention_refuse"]
+    assert any("has-manifest" in h["detail"] for h in refuses)
+
+
+def test_staging_live_holder_refused(tmp_path):
+    install = tmp_path / "install"
+    (install / "releases").mkdir(parents=True, exist_ok=True)
+    sd = install / "releases" / ".staging.v1.999999"
+    sd.mkdir()
+    _backdate(sd)
+    _init_journal(install)
+    import subprocess as sp
+    proc = sp.Popen(["sleep", "60"], cwd=str(sd))
+    try:
+        env = {"INSTALL_DIR": str(install), "ENSEMBLE_RETENTION_APPLY": "1"}
+        script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+        r = _bash(script, env=env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert sd.exists(), "staging dir with live holder must be refused"
+        j = _read_journal(install)
+        refuses = [h for h in j["history"] if h.get("event") == "retention_refuse"]
+        assert any("live-process-holding-release" in h["detail"] for h in refuses)
+    finally:
+        proc.terminate()
+        proc.wait()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="/proc start-time identity is Linux-only")
+def test_staging_recycled_pid_must_be_reaped(tmp_path):
+    """A RECYCLED pid (its owner started AFTER the dir was created) must NOT
+    block the reap. The fake proc root carries the SAME seam the liveness
+    probe uses, so the identity probe and the holder probe agree on which
+    process table they inspect."""
+    install = tmp_path / "install"
+    (install / "releases").mkdir(parents=True, exist_ok=True)
+    sd = install / "releases" / ".staging.v1.999999"
+    sd.mkdir()
+    _backdate(sd)
+    _init_journal(install)
+    # the recorded pid's owner started AFTER the dir existed -> recycled
+    fake = _fake_proc(tmp_path, 999999, time.time() + 3600)
+    env = {
+        "INSTALL_DIR": str(install),
+        "ENSEMBLE_RETENTION_APPLY": "1",
+        "ENSEMBLE_RETENTION_PROC_ROOT": str(fake),
+    }
+    script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+    r = _bash(script, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not sd.exists(), f"a RECYCLED pid must NOT block the reap\nout={r.stdout}\nerr={r.stderr}"
+    j = _read_journal(install)
+    reaps = [h for h in j["history"] if h.get("event") == "retention_staging_reap"]
+    assert reaps, "the reap must be journaled"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="/proc start-time identity is Linux-only")
+def test_staging_creator_pid_alive_refused(tmp_path):
+    """A TRUE creator whose process is STILL ALIVE (its start time is not
+    newer than the dir's own ctime) must block the reap."""
+    import subprocess as sp
+    install = tmp_path / "install"
+    (install / "releases").mkdir(parents=True, exist_ok=True)
+    # a live creator: its start precedes the dir's creation
+    proc = sp.Popen(["sleep", "60"], cwd=str(tmp_path))
+    time.sleep(1.1)
+    sd = install / "releases" / f".staging.v1.{proc.pid}"
+    sd.mkdir()
+    _backdate(sd)   # age gate only; ctime stays kernel-owned (post-spawn)
+    _init_journal(install)
+    try:
+        env = {"INSTALL_DIR": str(install), "ENSEMBLE_RETENTION_APPLY": "1"}
+        script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+        r = _bash(script, env=env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert sd.exists(), "a live TRUE-creator pid must block the reap"
+        j = _read_journal(install)
+        refuses = [h for h in j["history"] if h.get("event") == "retention_refuse"]
+        assert any("creator-pid-alive" in h["detail"] for h in refuses)
+    finally:
+        proc.terminate()
+        proc.wait()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="/proc start-time identity is Linux-only")
+def test_staging_unreadable_pid_identity_refused(tmp_path):
+    """An unreadable pid start time refuses the reap (fail closed)."""
+    install = tmp_path / "install"
+    (install / "releases").mkdir(parents=True, exist_ok=True)
+    sd = install / "releases" / ".staging.v1.999999"
+    sd.mkdir()
+    _backdate(sd)
+    _init_journal(install)
+    fake = tmp_path / "fakeproc"
+    fake.mkdir()
+    (fake / "999999").mkdir()
+    (fake / "999999" / "stat").write_text("garbage-without-tail\n")
+    env = {
+        "INSTALL_DIR": str(install),
+        "ENSEMBLE_RETENTION_APPLY": "1",
+        "ENSEMBLE_RETENTION_PROC_ROOT": str(fake),
+    }
+    script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+    r = _bash(script, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sd.exists(), "an unreadable pid identity must refuse the reap"
+    j = _read_journal(install)
+    refuses = [h for h in j["history"] if h.get("event") == "retention_refuse"]
+    assert any("pid-identity-unreadable" in h["detail"] for h in refuses)
