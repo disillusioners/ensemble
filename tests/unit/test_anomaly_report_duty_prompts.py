@@ -49,10 +49,21 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import importlib.util
+import sys
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AGENTS_DIR = REPO_ROOT / "agents"
+
+#: The SHARED baseline path-set property helper — the single source of the
+#: runtime-derived versioned-artifact path set.  Loaded BY FILE PATH (see
+#: :func:`_baseline_prop` below); never imported as a package.
+BASELINE_PROP_PATH = (
+    REPO_ROOT / "tests" / "unit" / "_prompt_artifact_baseline_prop.py"
+)
 
 # ---------------------------------------------------------------------------
 # THE duty block — ONE template constant (AC-5.5).  Byte-identical in all
@@ -241,39 +252,93 @@ SEAL_UNTOUCHED_BASE_VALUES: dict[str, str] = {
 
 #: The baseline manifest (h) — the committed versioned-artifact anchor.
 #:
-#: 161 entries at the ceremony; 177 after the MERGE-FIRST step
-#: (origin/latest 97b76e20e — the v0.28.12 aegis release) added the four
-#: aegis-lane agents' artifacts (+16 versioned files).  197 after the
-#: sonic-team lane (2026-11-12, +16 sonic artifacts).  201 after the
-#: COMBINED v1.1+v1.2 rework (2026-11-13, +4 sonic-developer artifacts).
-#: MERGE 2026-11-13 (video-team -> latest): +16 video-team artifacts
-#: = 217, recounted from the merged manifest.
-#: 2026-12-22 (BA agent lane — the ``ba`` agent dir): +4 BA prompt
-#: artifacts = 221 (the manifest re-stamp happened in the SAME change —
-#: the pin is GREEN at 221 on both sides of the move; there is NO
-#: red-by-design window to chase).
-#: (Prior value before this change: 217.)
-#: 2026-12-22 (futurer agent lane — the ``futurer`` agent dir): +4
-#: futurer prompt artifacts (soul / rule / workflow / tools_note) =
-#: 225, re-stamped in the SAME change by the ONE generator run; the
-#: skill-set file and its template directory contribute ZERO rows (the
-#: generator covers DEPTH-2 prompt artifacts only).
-#: (Prior value before this change: 221.)
-#: The COUNT is pinned so a NEW versioned artifact cannot appear
-#: silently.  PIN = GENERATOR OUTPUT COUNT.
-#: 2026-12-26 (jober-retire lane): −4 jober prompt artifacts (soul /
-#: rule / workflow / tools_note), re-stamped in the SAME change by the
-#: ONE generator run → 233.  (Prior value before this change: 237.)
+#: The manifest's row COUNT is NOT pinned here: it was a ROSTER artifact,
+#: never a property — every prompt-artifact add/retire moved it (it moved
+#: six times in a month) and it went RED on the roster move alone, with NO
+#: behavioural change.  A COUNT was also a latent re-break bomb: GREEN at
+#: base, RED on the next roster change.
+#:
+#: What IS pinned is the manifest's PATH SET, against the versioned-
+#: artifact paths DERIVED AT RUNTIME from the tree (the shared helper,
+#: :func:`_assert_baseline_path_set`): a roster add/retire keeps the leg
+#: green until the manifest is re-stamped by the ONE generator run.
 BASELINE_FILE = AGENTS_DIR / ".prompt-artifacts.sha256"
-# 2026-12-23 (futurer overnight-sweep lane - the ``futurer[consult]``
-# profile dir): +4 consult-profile prompt artifacts = 253, re-stamped in
-# the SAME change by the ONE generator run.  (Prior value: 249.)
-BASELINE_EXPECTED_ENTRIES = 253
 
 
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
+
+
+#: The shared helper module, cached per process.
+_BASELINE_PROP_MODULE = None
+
+
+def _baseline_prop():
+    """The SHARED baseline path-set property helper, loaded BY FILE PATH.
+
+    Never imported as a package: the helper is loaded the same way the
+    committed generator loads ``daemon/tools/prompt_artifacts.py`` — by file
+    path, and REGISTERED in ``sys.modules`` BEFORE ``exec_module`` (it
+    declares @dataclass classes, and dataclass string-annotation resolution
+    looks up ``sys.modules[cls.__module__]``; without the registration
+    ``exec_module`` raises AttributeError).
+    """
+    global _BASELINE_PROP_MODULE
+    if _BASELINE_PROP_MODULE is not None:
+        return _BASELINE_PROP_MODULE
+    spec = importlib.util.spec_from_file_location(
+        "_prompt_artifact_baseline_prop", BASELINE_PROP_PATH
+    )
+    assert spec is not None and spec.loader is not None, (
+        f"cannot load the baseline property helper at {BASELINE_PROP_PATH}"
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    _BASELINE_PROP_MODULE = module
+    return module
+
+
+#: The helper's COMMITTED mutation matrix — the synthetic baseline/tree
+#: mutations the path-set comparison MUST detect.  Read at import time so
+#: the matrix leg below is parametrized over the REAL cases (never a
+#: hand-written copy of their ids).
+try:
+    _MUTATION_CASES = tuple(_baseline_prop().MUTATION_CASES)
+except OSError as exc:  # pragma: no cover — merge-order guard
+    raise AssertionError(
+        "the shared baseline property helper is missing at "
+        f"{BASELINE_PROP_PATH} — the baseline-pin-properties HELPER module "
+        "must be merged BEFORE this file (merge order 3)"
+    ) from exc
+
+
+def _assert_baseline_path_set() -> None:
+    """The baseline's PATHS must EQUAL the runtime-derived path set.
+
+    The BASELINE side is the REAL manifest (parsed by the shared helper, so
+    a malformed line is reported, never silently dropped); the DERIVED side
+    is derived at runtime from the TREE — never a literal.  BOTH directions,
+    and BOTH diffs named in the failure message.  A COUNT was never a
+    property here (it moved on every roster add/retire).
+    """
+    prop = _baseline_prop()
+    diff = prop.compare_baseline_text(
+        BASELINE_FILE.read_text(encoding="utf-8"),
+        prop.derived_versioned_paths(),
+    )
+    assert not diff.missing and not diff.extra, (
+        "the baseline's path set != the runtime-derived versioned-artifact "
+        "path set — MISSING from the baseline (in the tree, not stamped): "
+        f"{list(diff.missing) or '∅'}; EXTRA in the baseline (stamped, not "
+        f"in the tree): {list(diff.extra) or '∅'}"
+    )
+    assert not diff.malformed, (
+        "malformed baseline lines (generator-shape violations; a dropped "
+        "line would silently shrink the baseline path set): "
+        f"{list(diff.malformed) or '∅'}"
+    )
 
 
 def _agent_dirs() -> list[Path]:
@@ -629,10 +694,9 @@ class TestThePromptArtifactBaseline:
                 continue
             digest, _, rel = line.partition("  ")
             entries.append((digest, rel))
-        assert len(entries) == BASELINE_EXPECTED_ENTRIES, (
-            f"the baseline carries {len(entries)} entries, expected "
-            f"{BASELINE_EXPECTED_ENTRIES} — the ceremony adds NO artifact"
-        )
+        # The manifest's PATH SET must equal the runtime-derived set (a COUNT
+        # was a roster artifact, never a property).
+        _assert_baseline_path_set()
         bad = []
         for digest, rel in entries:
             path = REPO_ROOT / rel
@@ -659,6 +723,33 @@ class TestThePromptArtifactBaseline:
                 f"{rel} is not in the baseline — the ceremony's re-stamp "
                 "must cover every edited artifact"
             )
+
+
+class TestTheBaselinePathSetMutationMatrix:
+    """The COMMITTED mutation matrix of the baseline path-set property.
+
+    Four SYNTHETIC cases (a dropped baseline row, a removed artifact, a
+    malformed baseline line, a reordered baseline) run through the shared
+    comparison helper; each MUST be DETECTED — its expected diff field
+    non-empty.  A case that stays undetected is a VACUOUS leg = a FAIL,
+    never a skip.  No repo byte is touched.
+    """
+
+    @pytest.mark.parametrize(
+        "case",
+        _MUTATION_CASES,
+        ids=[case.case_id for case in _MUTATION_CASES],
+    )
+    def test_the_comparison_detects_each_mutation(self, case) -> None:
+        diff = case.run()
+        detected = getattr(diff, case.expected_field)
+        assert detected, (
+            f"VACUOUS LEG: the baseline path-set comparison did not detect "
+            f"the {case.case_id!r} mutation — expected a NON-EMPTY "
+            f"{case.expected_field!r} diff, got missing={list(diff.missing)} "
+            f"extra={list(diff.extra)} malformed={list(diff.malformed)} "
+            f"misordered={list(diff.misordered)}"
+        )
 
 
 if __name__ == "__main__":  # pragma: no cover

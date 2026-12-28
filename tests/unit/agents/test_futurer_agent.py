@@ -42,7 +42,8 @@ style:
      row, and the pointer discipline (the "skip when quick/simple" clause
      lives ONLY in the rule section, which is the policy home).
   8. **The baseline coverage** — the four futurer artifacts are in
-     ``agents/.prompt-artifacts.sha256`` and the manifest carries 253 rows.
+     ``agents/.prompt-artifacts.sha256`` and the manifest's PATH SET equals
+     the versioned-artifact path set DERIVED AT RUNTIME from the tree.
   9. **The ari seal rows** — the ``agents/ari/rule.md`` and
      ``agents/ari/workflow.md`` rows of ``tests/test_chart_image_delivery_e2e.py``
      (``SEALED_SHA_BASELINES``) match the REAL bytes of those two files.
@@ -75,6 +76,12 @@ lane ritual.
   M12                 plant the false Cardinal-3 sentence       cardinal-truth
   M13                 re-add the guidelines category            guidelines-absent
   ==================  ========================================  ===========
+
+The baseline path-set property carries its OWN committed matrix (four
+SYNTHETIC cases — a dropped baseline row, a removed artifact, a malformed
+baseline line, a reordered baseline), run through the shared comparison
+helper: each case MUST be DETECTED (its expected diff field non-empty).
+Committed, not described — a matrix leg that cannot go RED is a vacuous leg.
 """
 
 from __future__ import annotations
@@ -88,6 +95,8 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import pytest
 
 # ---------------------------------------------------------------------------
 # Path constants — resolved against THIS file's own location (never a
@@ -108,6 +117,13 @@ SEAL_FILE = REPO_ROOT / "tests" / "test_chart_image_delivery_e2e.py"
 
 #: The duty-block template — IMPORTED from the duty-pack, never re-typed.
 DUTY_PACK = REPO_ROOT / "tests" / "unit" / "test_anomaly_report_duty_prompts.py"
+
+#: The SHARED baseline path-set property helper — the single source of the
+#: runtime-derived versioned-artifact path set.  Loaded BY FILE PATH (see
+#: :func:`_baseline_prop` below); never imported as a package.
+BASELINE_PROP_PATH = (
+    REPO_ROOT / "tests" / "unit" / "_prompt_artifact_baseline_prop.py"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -333,12 +349,14 @@ FUTURER_VERSIONED_ARTIFACTS: tuple[str, ...] = (
     "agents/futurer/workflow.md",
 )
 
-#: The pinned manifest size (the house generator's output count).
-# 2026-12-23 (futurer overnight-sweep lane — the ``futurer[consult]``
-# profile dir): +4 consult-profile prompt artifacts (soul / rule / workflow /
-# tools_note) = 253, re-stamped in the SAME change by the ONE generator run.
-# (Prior value before this change: 249.)
-BASELINE_EXPECTED_ENTRIES = 253
+#: The manifest's row COUNT is NOT pinned here — it was a ROSTER artifact,
+#: never a property: every prompt-artifact add/retire moved it (it moved
+#: six times in a month) and it went RED on the roster move alone, with NO
+#: behavioural change.  What IS pinned is the manifest's PATH SET, against
+#: the versioned-artifact paths DERIVED AT RUNTIME from the tree (the
+#: shared helper, :func:`_assert_baseline_path_set`): a roster add/retire
+#: keeps the leg green until the manifest is re-stamped by the ONE
+#: generator run.
 
 #: The ari rows the seal table must carry, and whose REAL bytes it pins.
 ARI_SEAL_ROWS: tuple[str, ...] = (
@@ -466,6 +484,79 @@ def _baseline_rows() -> dict[str, str]:
         digest, _, rel = line.partition("  ")
         rows[rel] = digest
     return rows
+
+
+#: The shared helper module, cached per process.
+_BASELINE_PROP_MODULE = None
+
+
+def _baseline_prop():
+    """The SHARED baseline path-set property helper, loaded BY FILE PATH.
+
+    Never imported as a package: the helper is loaded the same way the
+    committed generator loads ``daemon/tools/prompt_artifacts.py`` — by file
+    path, and REGISTERED in ``sys.modules`` BEFORE ``exec_module`` (it
+    declares @dataclass classes, and dataclass string-annotation resolution
+    looks up ``sys.modules[cls.__module__]``; without the registration
+    ``exec_module`` raises AttributeError).
+    """
+    global _BASELINE_PROP_MODULE
+    if _BASELINE_PROP_MODULE is not None:
+        return _BASELINE_PROP_MODULE
+    spec = importlib.util.spec_from_file_location(
+        "_prompt_artifact_baseline_prop", BASELINE_PROP_PATH
+    )
+    assert spec is not None and spec.loader is not None, (
+        f"cannot load the baseline property helper at {BASELINE_PROP_PATH}"
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    _BASELINE_PROP_MODULE = module
+    return module
+
+
+#: The helper's COMMITTED mutation matrix — the synthetic baseline/tree
+#: mutations the path-set comparison MUST detect.  Read at import time so
+#: the matrix leg below is parametrized over the REAL cases (never a
+#: hand-written copy of their ids).
+try:
+    _MUTATION_CASES = tuple(_baseline_prop().MUTATION_CASES)
+except OSError as exc:  # pragma: no cover — merge-order guard
+    raise AssertionError(
+        "the shared baseline property helper is missing at "
+        f"{BASELINE_PROP_PATH} — the baseline-pin-properties HELPER module "
+        "must be merged BEFORE this file (merge order 3)"
+    ) from exc
+
+
+def _baseline_path_set_diff(baseline_rows):
+    """The path-set diff between the baseline's rows and the DERIVED set.
+
+    The DERIVED side is never a literal: it comes from the shared helper,
+    which derives the versioned-artifact paths from the TREE at runtime —
+    the same single source the committed generator uses.  The BASELINE side
+    keeps this file's own parser.
+    """
+    prop = _baseline_prop()
+    return prop.compare_baseline_paths(
+        baseline_rows, prop.derived_versioned_paths()
+    )
+
+
+def _assert_baseline_path_set(baseline_rows) -> None:
+    """The baseline's PATHS must EQUAL the runtime-derived path set.
+
+    BOTH directions, and BOTH diffs named in the failure message.  A COUNT
+    was never a property here (it moved on every roster add/retire).
+    """
+    diff = _baseline_path_set_diff(baseline_rows)
+    assert not diff.missing and not diff.extra, (
+        "the baseline's path set != the runtime-derived versioned-artifact "
+        "path set — MISSING from the baseline (in the tree, not stamped): "
+        f"{list(diff.missing) or '∅'}; EXTRA in the baseline (stamped, not "
+        f"in the tree): {list(diff.extra) or '∅'}"
+    )
 
 
 def _delegation_row(text: str) -> str | None:
@@ -827,11 +918,13 @@ def _check_front_door_routing(fx: FuturerFixture) -> None:
 
 
 def _check_baseline_coverage(fx: FuturerFixture) -> None:
-    """The four charter artifacts are in the manifest; the count is 253."""
-    assert len(fx.baseline) == BASELINE_EXPECTED_ENTRIES, (
-        f"the prompt-artifact baseline carries {len(fx.baseline)} rows, "
-        f"expected {BASELINE_EXPECTED_ENTRIES}"
-    )
+    """The four charter artifacts are in the manifest; the manifest's PATH SET
+    equals the runtime-derived versioned-artifact path set.
+
+    A row COUNT was a roster artifact, never a property: it moved on every
+    add/retire and went RED on the roster move alone.
+    """
+    _assert_baseline_path_set(fx.baseline)
     for rel in FUTURER_VERSIONED_ARTIFACTS:
         assert rel in fx.baseline, (
             f"{rel} is missing from the prompt-artifact baseline"
@@ -924,6 +1017,33 @@ class TestTheFrontDoorRouting:
 class TestTheBaselineCoverage:
     def test_the_manifest_covers_the_charter(self) -> None:
         _check_baseline_coverage(_real_fixture())
+
+
+class TestTheBaselinePathSetMutationMatrix:
+    """The COMMITTED mutation matrix of the baseline path-set property.
+
+    Four SYNTHETIC cases (a dropped baseline row, a removed artifact, a
+    malformed baseline line, a reordered baseline) run through the shared
+    comparison helper; each MUST be DETECTED — its expected diff field
+    non-empty.  A case that stays undetected is a VACUOUS leg = a FAIL,
+    never a skip.  No repo byte is touched.
+    """
+
+    @pytest.mark.parametrize(
+        "case",
+        _MUTATION_CASES,
+        ids=[case.case_id for case in _MUTATION_CASES],
+    )
+    def test_the_comparison_detects_each_mutation(self, case) -> None:
+        diff = case.run()
+        detected = getattr(diff, case.expected_field)
+        assert detected, (
+            f"VACUOUS LEG: the baseline path-set comparison did not detect "
+            f"the {case.case_id!r} mutation — expected a NON-EMPTY "
+            f"{case.expected_field!r} diff, got missing={list(diff.missing)} "
+            f"extra={list(diff.extra)} malformed={list(diff.malformed)} "
+            f"misordered={list(diff.misordered)}"
+        )
 
 
 class TestTheSealRows:
