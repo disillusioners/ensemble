@@ -1100,8 +1100,8 @@ class SkillInjectionService:
         # guard observes as the stale pre-selection.
         pre_selection_body: Any = None
         try:
-            pre_selection_body = self._skill_repo.get_by_name(
-                project_id, skill_name, 0
+            pre_selection_body = await asyncio.to_thread(
+                self._skill_repo.get_by_name, project_id, skill_name, 0
             )
         except Exception:  # noqa: BLE001 — never break the load
             pre_selection_body = None
@@ -1139,8 +1139,8 @@ class SkillInjectionService:
             # row actually exists before claiming absence.
             _found_row = None
             try:
-                _found_row = self._skill_repo.get_by_name(
-                    project_id, skill_name, 0
+                _found_row = await asyncio.to_thread(
+                    self._skill_repo.get_by_name, project_id, skill_name, 0
                 )
             except Exception:  # noqa: BLE001 — never break the load
                 _found_row = None
