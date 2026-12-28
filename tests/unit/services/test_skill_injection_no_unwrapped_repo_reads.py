@@ -55,26 +55,50 @@ comment, not a guard. G2 MUTATES the tree: it unwraps ONE of the two
 guard tests go RED against the mutated tree — then RESTORES the tree
 BYTE-IDENTICALLY and re-verifies GREEN.
 
-The mutation is applied to the REAL tree file (the guard reads that
-path, so the mutation has to land there to be a proof) and the
-mutation+restore pair is OWNED BY A CHILD PROCESS, not by this test:
+Since M14 the mutated "tree" is a SCRATCH COPY, never the real
+production file. The guard resolves its target file from the
+``SGHR_GUARD_ROOT`` environment variable, DEFAULTING TO THE REAL
+REPOSITORY ROOT — so normal (non-mutation) operation still asserts
+against the real production file — and the mutation leg builds a
+SCRATCH tree, COPIES the production file into it, and points
+``SGHR_GUARD_ROOT`` there. The scan and the mutation BOTH operate on
+the copy: the real production file is never opened for writing by any
+path. The copy fork closes a real hazard — under SIGKILL or a default
+SIGTERM neither ``finally`` nor ``atexit`` runs, and this host's
+RAM-guard sweep kills process trees, so a kill inside the mutation
+window could otherwise strand a MUTATED production file in the
+worktree; with the copy, the worst such a kill can strand is a
+mutated file inside a scratch temp directory. The teeth are unchanged
+— the leg still proves 3 reads / 0 violations clean, then 3 reads /
+EXACTLY 1 violation after the mutation with the read COUNT unchanged,
+RED on the unwrapped read and GREEN again after the restore — the
+copy is what makes the proof honest, not weaker.
+
+The mutation+restore pair is OWNED BY A CHILD PROCESS (the mutation
+driver), not by this test:
 
 * pytest's global ``timeout_method = "thread"`` kills a timed-out
   test with ``os._exit(1)`` — which unwinds NEITHER a ``finally``
   block NOR an ``atexit`` handler. A mutation owned by the test
-  process could therefore strand a MUTATED hot-path source file in
-  the tree. A child process is not killed by the parent's exit, so
-  the child finishes its restore;
+  process could therefore strand a MUTATED copy. A child process is
+  not killed by the parent's exit, so the child finishes its restore;
 * the child restores in a ``finally`` AND through an ``atexit`` net;
 * the write itself is ATOMIC (temp file + ``os.replace``), so a
   concurrent reader sees either the old bytes or the new ones, never
   a half-written file;
-* the leg carries the ``no_xdist`` marker: the mutation is visible to
-  the whole worktree, so a parallel worker must not be running
-  against it at the same time.
+* the leg carries the ``no_xdist`` marker: pytest-xdist skips such
+  tests on workers automatically, so the leg always runs serially.
+  Pre-M14 that mattered because the mutation was visible to the whole
+  worktree; since M14 the mutation lives in a scratch copy other
+  processes never see — what remains is load: nested pytest
+  subprocesses under wall-clock budgets (INNER < PARENT < MARK,
+  pinned) do not belong inside a parallel worker.
 
-The mutated tree is VALID Python (the file still imports) and the
-restore is asserted byte-identically by sha256 on both sides.
+The mutated copy is VALID Python (the file still imports) and the
+restore is asserted byte-identically by sha256 — the child reports
+the restored copy's hash, and the parent re-reads ``SERVICE_PATH``
+(the REAL production file) and asserts it never changed during the
+leg.
 
 TEST HYGIENE
 ------------
