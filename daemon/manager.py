@@ -18854,6 +18854,33 @@ class InstanceManager:
         Args:
             grace_period: Maximum seconds to wait for in-flight processing (default: 10s).
         """
+        # ── THE DRAIN GATE (2026-12-27) — ARM IT FIRST ──
+        # The daemon is going away, but turns may STILL be running tools.
+        # A mutating subprocess spawned NOW as a DIRECT CHILD of the
+        # daemon would be SIGKILLed MID-VERB by the launcher's cgroup
+        # kill (the 2026-12-27 v0.33.0 promote incident: ``git worktree
+        # remove`` died 0.985 s after its spawn — 2,919 tracked files
+        # deleted).  Arm the process-global drain latch BEFORE anything
+        # else: every in-flight turn's next spawn is then REFUSED with
+        # the typed reason ``daemon_draining``.
+        #
+        # The latch is PROCESS-WIDE, so only the PROCESS OWNER may arm
+        # it — the composition root (``daemon/api.py``) marks the
+        # daemon's own manager with ``_drain_latch_owner``.  A bare
+        # manager (a unit test, an embedded use) must NOT arm a
+        # process-global switch: the process keeps doing other work
+        # after that manager is done.
+        if getattr(self, "_drain_latch_owner", False):
+            try:
+                from daemon.services.ram_guard import set_spawn_draining
+
+                set_spawn_draining(True)
+            except Exception:  # noqa: BLE001 — shutdown keeps going
+                logger.exception(
+                    "shutdown: drain latch arm failed — an un-contained "
+                    "spawn during the drain is NOT gated"
+                )
+
         if self.is_shutting_down:
             logger.debug("Shutdown already in progress, skipping")
             return

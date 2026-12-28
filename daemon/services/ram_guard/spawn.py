@@ -54,11 +54,47 @@ from .reasons import (
     OWNERSHIP_ENV_VAR_BY_LANE,
     REASON_BUDGET_EXHAUSTED,
     REASON_CONTAINMENT_UNAVAILABLE,
+    REASON_DAEMON_DRAINING,
     REASON_ROOT_FS_SCAN_REFUSED,
     REASON_UNIT_SPAWN_REFUSED,
 )
 
 logger = logging.getLogger(__name__)
+
+# ── The DRAIN GATE (2026-12-27) ─────────────────────────────────────────────
+
+#: The envelope's containment label the drain gate acts on.  The
+#: platform seam owns the map (``daemon/services/ram_guard/platform/
+#: __init__.py``): ``service`` = the transient unit (a SIBLING unit — it
+#: survives the daemon's death), ``tracked`` = the sampling lane (the
+#: payload is a DIRECT CHILD of the daemon, inside the daemon's cgroup).
+#: ``containment_label()`` maps EVERY unknown enforcer name to
+#: ``tracked`` — so the gate fails closed on anything it cannot prove is
+#: contained elsewhere.
+CONTAINMENT_TRACKED = "tracked"
+
+#: The ACTIONABLE alternative the drain refusal carries — what the agent
+#: should do instead of the refused command.
+DRAIN_REFUSAL_HINT = (
+    "The daemon is DRAINING (shutting down): an un-contained execution "
+    "would be a DIRECT CHILD of the daemon and could be SIGKILLed "
+    "mid-verb by the launcher's cgroup kill, leaving partial state. "
+    "Wait for the daemon to come back and re-run the command; a "
+    "contained execution (the transient-unit lane) is unaffected."
+)
+
+
+def _drain_armed() -> bool:
+    """Is the daemon DRAINING?  (the facade's process-global latch).
+
+    The import is LAZY on purpose: the facade is the package's parent
+    module, and a module-level ``from . import ...`` here would couple
+    the core's import graph to the facade's initialisation order.
+    """
+    from . import is_spawn_draining
+
+    return bool(is_spawn_draining())
+
 
 #: The wrappers that may precede the real command token.  The tripwire
 #: looks past them.
@@ -1760,6 +1796,29 @@ def prepare_spawn(
     if guard is None:
         # The guard is OFF — the lanes spawn directly (the pre-existing
         # behaviour; the guard's OFF posture is a complete no-op).
+        #
+        # ── THE DRAIN GATE (2026-12-27) ──
+        # The daemon is DRAINING (shutting down).  This spawn would be a
+        # DIRECT CHILD of the daemon, inside the daemon's cgroup — the
+        # launcher's cgroup SIGKILL (70 s) would take it down MID-VERB
+        # (the 2026-12-27 promote incident: ``git worktree remove`` died
+        # 0.985 s after its spawn — 2,919 tracked files deleted).  The
+        # execution is REFUSED BEFORE it starts.
+        if _drain_armed():
+            logger.error(
+                "ram-guard: DRAIN gate REFUSED the spawn "
+                "(tracking_id=%s reason=%s) — the daemon is shutting "
+                "down; an un-contained execution would be a direct child "
+                "of the daemon and could be SIGKILLed mid-verb",
+                tracking_id,
+                REASON_DAEMON_DRAINING,
+            )
+            return PreparedSpawn(
+                admitted=False,
+                reason=REASON_DAEMON_DRAINING,
+                containment=CONTAINMENT_NONE,
+                refusal_hint=DRAIN_REFUSAL_HINT,
+            )
         return PreparedSpawn(admitted=True, containment="none")
 
     # ── 2. THE ADMISSION ──
@@ -1826,6 +1885,54 @@ def prepare_spawn(
             lane_key=outcome.lane_key,
         )
 
+    # The LABEL ("service" / "tracked"), NOT the enforcer's name
+    # ("linux-cgroup") — the record's ``containment`` is the value the
+    # ENVELOPE carries (the pinned set is "", "service", "tracked",
+    # "unavailable", "none") and the value the containment-aware
+    # liveness/kill branch keys on (fix cycle C1, M2/M4).
+    containment = containment_label(getattr(enforcer, "name", "unknown"))
+
+    # ── THE DRAIN GATE (2026-12-27) — the CONTAINED paths ──
+    # ``tracked`` = the sampling lane: the payload is spawned with
+    # ``create_subprocess_exec`` INSIDE the daemon's cgroup — a DIRECT
+    # CHILD of the daemon.  While the daemon is draining, the
+    # launcher's cgroup SIGKILL would take it down MID-VERB, so the
+    # execution is REFUSED before it starts.
+    #
+    # ``service`` = the transient unit — a SIBLING unit that SURVIVES
+    # the daemon's death; it is NOT refused (the drain does not put it
+    # at risk).
+    if containment == CONTAINMENT_TRACKED and _drain_armed():
+        logger.error(
+            "ram-guard: DRAIN gate REFUSED the spawn "
+            "(tracking_id=%s reason=%s) — the daemon is shutting down; "
+            "the tracked lane's payload would be a direct child of the "
+            "daemon and could be SIGKILLed mid-verb",
+            tracking_id,
+            REASON_DAEMON_DRAINING,
+        )
+        # The admission RESERVED — give it back (the ledger-first
+        # release by the reservation id), exactly as the
+        # containment-unavailable refusal does.
+        _release_reservation(
+            guard,
+            lane_key=outcome.lane_key,
+            reserved_bytes=outcome.reserved_bytes,
+            reservation_id=getattr(outcome, "reservation_id", "") or "",
+        )
+        return PreparedSpawn(
+            admitted=False,
+            reason=REASON_DAEMON_DRAINING,
+            containment=CONTAINMENT_NONE,
+            refusal_hint=DRAIN_REFUSAL_HINT,
+            ceiling_source=outcome.ceiling_source,
+            budget=outcome.budget,
+            lane_key=outcome.lane_key,
+            reservation_id=getattr(outcome, "reservation_id", "") or "",
+            holders_total=int(getattr(outcome, "holders_total", 0) or 0),
+            holders=str(getattr(outcome, "holders", "") or ""),
+        )
+
     request = MemoryRequest(
         argv=command_to_argv(command),
         cwd=workdir,
@@ -1849,7 +1956,7 @@ def prepare_spawn(
         # ENVELOPE carries (the pinned set is "", "service", "tracked",
         # "unavailable", "none") and the value the containment-aware
         # liveness/kill branch keys on (fix cycle C1, M2/M4).
-        containment=containment_label(getattr(enforcer, "name", "unknown")),
+        containment=containment,
         enforcer=enforcer,
         capability=capability,
         request=request,

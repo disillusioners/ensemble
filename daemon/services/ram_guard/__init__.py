@@ -62,6 +62,55 @@ def set_ram_guard(guard: Optional[RamGuard]) -> None:
         _guard = guard
 
 
+# ── The DRAIN GATE (the daemon's shutdown arm) ─────────────────────────────
+
+#: The PROCESS-GLOBAL drain latch.  ``True`` while the daemon is DRAINING
+#: (shutting down).
+#:
+#: **Why it exists (the 2026-12-27 v0.33.0 promote incident).**  The
+#: daemon entered its graceful shutdown while turns were still running
+#: tools.  The lifespan's ram-guard teardown clears the installed guard
+#: BEFORE the drain completes, so every in-flight turn's next spawn took
+#: the UN-CONTAINED fallback — a DIRECT CHILD of the daemon, inside the
+#: daemon's cgroup.  The launcher then SIGKILLed that cgroup at 70 s
+#: ("child pid ... still alive after 70s - SIGKILL last resort") and the
+#: kill landed on ``git worktree remove`` 0.985 s after its spawn: 2,919
+#: tracked files deleted, no git verb in any log.
+#:
+#: The latch closes that window: while it is armed, a spawn that would
+#: run UN-CONTAINED (a direct child of the daemon) is REFUSED with the
+#: typed reason ``daemon_draining`` BEFORE the child is started.  A
+#: CONTAINED execution (the transient-unit lane — a sibling unit that
+#: survives the daemon's death) is NOT refused.
+#:
+#: **It is armed by the SHUTDOWN paths only** — the FastAPI lifespan's
+#: shutdown handler (the TOP of its sequence, before the ram-guard
+#: teardown) and the manager's own ``shutdown()``.  It is never armed by
+#: a spawn, an admission or a tool call.
+_spawn_draining: bool = False
+_spawn_draining_lock = threading.Lock()
+
+
+def set_spawn_draining(flag: bool) -> None:
+    """Arm (or disarm) the drain gate — the shutdown paths' call.
+
+    Idempotent: arming an armed latch is a no-op, and disarming a
+    disarmed latch is a no-op.  The latch is deliberately NOT reset by
+    the guard's own teardown (``set_ram_guard(None)``) — that teardown is
+    exactly the moment the un-contained fallback OPENS, so the latch must
+    already be armed by then.
+    """
+    global _spawn_draining
+    with _spawn_draining_lock:
+        _spawn_draining = bool(flag)
+
+
+def is_spawn_draining() -> bool:
+    """``True`` while the daemon is DRAINING (shutting down)."""
+    with _spawn_draining_lock:
+        return _spawn_draining
+
+
 def register(**kwargs) -> Optional[SpawnRecord]:
     """Register a watched spawn (no-op when no guard is installed)."""
     guard = get_ram_guard()
@@ -115,9 +164,11 @@ __all__ = [
     "RamGuard",
     "SpawnRecord",
     "get_ram_guard",
+    "is_spawn_draining",
     "read_verdict",
     "register",
     "release",
     "release_grant",
     "set_ram_guard",
+    "set_spawn_draining",
 ]

@@ -1343,6 +1343,14 @@ async def lifespan(app: FastAPI):
         tmp_image_store=tmp_image_store,
         live_views_service=None,  # wired below after the manager is alive
     )
+    # ── THE DRAIN GATE (2026-12-27) — the PROCESS OWNER's mark ──
+    # The manager arms the process-global drain latch when it shuts down
+    # (the "every shutdown path" arming).  That latch is PROCESS-WIDE,
+    # so only the PROCESS OWNER may arm it: the composition root marks
+    # the manager as the daemon's own manager.  A bare manager (a unit
+    # test, an embedded use) must NOT arm a process-global switch — the
+    # process keeps doing other work after that manager is done.
+    manager._drain_latch_owner = True
     await manager.initialize()
 
     # ── SATELLITES (D10): the kingdom-node start-time satellite ensure ────
@@ -5593,6 +5601,28 @@ async def lifespan(app: FastAPI):
     # by a live process is never taken over. The pid-gated release helper in
     # daemon/services/port_ownership.py remains available for tests/manual
     # operator cleanup only.
+
+    # ── THE DRAIN GATE (2026-12-27) — ARM IT FIRST ──
+    # The daemon is going away, but turns may STILL be running tools.  A
+    # mutating subprocess spawned NOW as a DIRECT CHILD of the daemon
+    # would be SIGKILLed MID-VERB by the launcher's cgroup kill (the
+    # 2026-12-27 v0.33.0 promote incident: ``git worktree remove`` died
+    # 0.985 s after its spawn — 2,919 tracked files deleted, no git verb
+    # in any log).
+    #
+    # The ram-guard teardown BELOW (the ``set_ram_guard(None)`` a few
+    # hundred lines down) is what OPENS the un-contained fallback, so
+    # the latch is armed BEFORE it — the arming is the FIRST action of
+    # the shutdown sequence, and it is idempotent.
+    try:
+        from daemon.services.ram_guard import set_spawn_draining
+
+        set_spawn_draining(True)
+    except Exception:  # noqa: BLE001 — shutdown keeps going
+        logger.exception(
+            "[RamGuard] drain latch arm failed — an un-contained spawn "
+            "during the drain is NOT gated"
+        )
 
     # Shutdown sequence
     # Stop the disk watchdog FIRST (own thread, bounded join; the
