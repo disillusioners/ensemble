@@ -146,7 +146,7 @@ make_scratch() {
 #   Output: "<nodeid>" (one per line)
 extract_failed_nodeids() {
     sed -n 's/^FAILED[[:space:]]\{1,\}//p' \
-        | sed 's/ - .*//' \
+        | sed 's/ - [A-Za-z_][A-Za-z0-9_.]*:.*//' \
         | sed 's/[[:space:]]*$//'
 }
 
@@ -320,6 +320,16 @@ assert_eq "F2: synth extractor strips suffix (all three ids)" "tests/unit/test_e
 tests/unit/test_executor_family_retention_elements.py::test_line_accounting_reconciles
 tests/unit/test_executor_family_retention_elements.py::test_line_accounting_reconciles_v2" "$SYNTH_EXT"
 assert_eq "F2: synth near-miss survives subtraction" "tests/unit/test_executor_family_retention_elements.py::test_line_accounting_reconciles_v2" "$SYNTH_NR"
+
+IDP_ID="tests/unit/test_executor_family_retention_elements.py::test_element_present_exactly_once[census: literal membership - the FAMILY list check is grep -Fqx (MUT-E class, both sides)]"
+IDP_TRIMMED="FAILED ${IDP_ID}"
+IDP_UNTRIMMED="FAILED ${IDP_ID} - AssertionError: msg"
+IDP_EXT_TRIMMED="$(printf '%s\n' "$IDP_TRIMMED" | extract_failed_nodeids)"
+IDP_EXT_UNTRIMMED="$(printf '%s\n' "$IDP_UNTRIMMED" | extract_failed_nodeids)"
+assert_eq "F2: id-preserving trimmed form" "$IDP_ID" "$IDP_EXT_TRIMMED"
+assert_eq "F2: id-preserving untrimmed form" "$IDP_ID" "$IDP_EXT_UNTRIMMED"
+IDP_NR="$(printf '%s\n' "$IDP_UNTRIMMED" | extract_failed_nodeids | grep -v -x -F "$PREEXISTING_REDS" | sort -u)"
+assert_eq "F2: id-preserving survives subtraction" "$IDP_ID" "$IDP_NR"
 
 # ── summary ───────────────────────────────────────────────────────────────
 section "summary"
