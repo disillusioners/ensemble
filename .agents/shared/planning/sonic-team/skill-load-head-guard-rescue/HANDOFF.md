@@ -21,7 +21,7 @@ The held-out half (`docs/skill-bodies-s3/**`) remains excluded from the tree AND
   `tests/unit/`).
 - **Integration branch:** `feature/skill-load-head-guard-rescue` — **code tip `7bf62d6c4`** (the R8
   merge; its code commit is `4576d4a18`; the M14/M15 merge beneath it is `8defeef5c`, code commit
-  `62848cda4`). This HANDOFF's commit sits on top and touches ONLY this file, so the code surface
+  `62848cda4`). This HANDOFF's commits sit on top and touch ONLY this file, so the code surface
   under test is `7bf62d6c4` whatever the branch tip becomes.
 - **Integration worktree:** `/home/nea/ensemble-src-wt-skill-head-guard-rescue`
 - **Net delta vs the final base `b860158b1`:** **24 files changed, +12626 / -11**, EXCLUDING this
@@ -141,7 +141,7 @@ artifact · any `.sql` migration · `releases/**` · `CHANGELOG` · `.env` · an
 `daemon/constants.py` (content-SHA256 sealed).
 
 **Every test file in the diff is `A` (added).** Verified on the code tip `7bf62d6c4` (this
-handoff's docs-only commit sits on top of it and adds no test file): **13** test paths (11 test
+handoff's docs-only commits sit on top of it and add no test file): **13** test paths (11 test
 modules + 2 fixtures), **NO** modified, renamed or deleted pre-existing test. The only
 pre-existing-file edits are production files.
 
@@ -162,7 +162,7 @@ Reproduced by the developer directly from the object store (`git rev-parse <tree
 **All five are byte-identical in `daemon/` and in `scripts/`.** The M14/M15/R8 work therefore touched
 **NO production file at all** — it is confined to ONE test file
 (`tests/unit/services/test_skill_injection_no_unwrapped_repo_reads.py`). The five trees span the
-round-3 tip, the trunk-advance merge, the R7 merge, the R8 merge and this handoff's commit, so the
+round-3 tip, the trunk-advance merge, the R7 merge, the R8 merge and this handoff's commits, so the
 identity is not an accident of adjacent commits. *(The reviewer's own push-gate leg reached the same
 hashes independently; the developer's reproduction is the table above.)*
 
@@ -722,8 +722,8 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
 ## How to verify
 
 Run from the integration worktree (`/home/nea/ensemble-src-wt-skill-head-guard-rescue`) at code tip
-**`7bf62d6c4`** (the R8 merge — its code commit is `4576d4a18`; this handoff's commit on top
-is docs-only), using the canonical venv (`/home/nea/ensemble-src/.venv/bin/python` — the worktree has
+**`7bf62d6c4`** (the R8 merge — its code commit is `4576d4a18`; this handoff's commits on top
+are docs-only), using the canonical venv (`/home/nea/ensemble-src/.venv/bin/python` — the worktree has
 no `.venv` of its own). The base is **`b860158b1`**; the CODE diff range is
 **`b860158b1..7bf62d6c4`**. **Check out `7bf62d6c4` to verify the code surface** — the earlier
 `c125de972` named here in a previous revision was 4 commits behind and would have exercised a tree
