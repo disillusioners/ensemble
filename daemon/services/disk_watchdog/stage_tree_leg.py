@@ -410,10 +410,27 @@ def build_stage_tree_commission(
         "RETIRE SHAPES: the GIT LANE's Worktree-Mode shape DELETES the key "
         "(one key per call, read back `{}`); the RETIRE-EXECUTOR shape retires "
         "the row IN PLACE — the row's state is set to \"retired\" with the ROW "
-        "KEPT, so the audit trail survives (the executor is database free: it PRINTS "
-        "the exact statement for the owning partition and the applying lane "
-        "runs it). NEVER a bulk delete of claim rows; never the other lane's "
-        "shape applied silently."
+        "KEPT, so the audit trail survives. NEVER a bulk delete of claim rows; "
+        "never the other lane's shape applied silently."
+    )
+    parts.append(
+        "     THE RETIRE-EXECUTOR'S VERB AND SEAT ARE NAMED, NOT IMPPLIED: the "
+        "executor is DATABASE FREE — it PRINTS the exact statement "
+        "(`UPDATE shared_context_metadata SET meta_value = "
+        "jsonb_set(meta_value,'{state}','\"retired\"') WHERE id = <row id> AND "
+        "meta_key = '<key>';`) and RECORDS it; it NEVER runs it. THE VERB IS "
+        "`ens_db_repair_execute` — the only in-house DML verb that can reach a "
+        "row in ANOTHER lane's partition (`shared_meta_kv` resolves the "
+        "CALLER's context_key and CANNOT reach a foreign one). THE SEAT IS "
+        "`maintenancer` — the only seat holding the `ens-db` category. THE "
+        "VERB'S THREE GATES: the kill-switch `ENSEMBLE_REPAIR_ENABLED`, input "
+        "validation (no .sql filename, no non-idempotent DML, no self-surgery) "
+        "and the single-use confirm nonce (5-minute TTL, action-bound; the "
+        "dry-run call MINTS it, the confirm call CONSUMES it). ITS RECEIPT IS "
+        "THE `repair_log` ROW ID the verb writes in the SAME transaction as "
+        "the repair. Until such a receipt exists, the printed action stays "
+        "`status=pending-executor` and the close receipt's `kv_receipt` stays "
+        "null — the debt is VISIBLE, never silent."
     )
     parts.append(
         "  3. `git branch -d` for the branch this lane created — NEVER its "
@@ -450,6 +467,15 @@ def build_stage_tree_commission(
         "path=<path> guard=<S#> reason=<short>` for a refusal; `wt-stage-void: "
         "version=<v> tag=<tag> reason=void-by-absence` beside a void-by-absence "
         "refusal. A closed tree must be distinguishable from a vanished one."
+    )
+    parts.append(
+        "THE RECEIPT NAMES THE OWNERSHIP LEG THAT CARRIED THE CLOSE — "
+        "`ownership-leg=S2-O2` (the claim row) or `ownership-leg=S2-O3("
+        "owner=<instance[:8]>,registry=<path>)` (the creator-gone leg). NEVER "
+        "`-`, NEVER null: a close whose leg cannot be established refuses "
+        "instead of removing anything. S2-O1 IS NOT A RECEIPT LEG HERE — the "
+        "executor never reads the journal, so it never emits that leg; S2-O1 "
+        "is an OPERATOR check."
     )
     parts.append("")
     parts.append(

@@ -402,11 +402,37 @@
 #       registry before/after counts; the receipt's `git_head` RESOLVES a
 #       SYMBOLIC head ref (`ref: refs/heads/…` is not a sha — POK
 #       wt-receipt-01);
+#     * the RECEIPT NAMES THE OWNERSHIP LEG that carried the close —
+#       `ownership-leg=S2-O2` (the claim row) or
+#       `ownership-leg=S2-O3(owner=<instance[:8]>,registry=<path>)` (the
+#       creator-gone leg).  NEVER `-`, NEVER null: a close whose leg
+#       cannot be established REFUSES (guard=S2,
+#       reason=ownership-leg-undetermined) and removes NOTHING — a receipt
+#       without a leg is a bug, not a receipt.  S2-O1 IS NOT A VERDICT
+#       HERE: the executor never reads the journal, so it never emits that
+#       leg (S2-O1 is an OPERATOR check — see the runbook §S2-O1);
 #     * the KV ROW ACTION is PRINTED and RECORDED — the RETIRE-EXECUTOR
-#       shape (jsonb_set(meta_value,'{state}','"retired"') with the row KEPT
-#       — POK wt-claim-01) for the owning partition, NEVER the git lane's
-#       Worktree-Mode delete shape and NEVER a bulk delete: the executor
-#       stays DB-free.
+#       shape (SHAPE B: `UPDATE shared_context_metadata SET meta_value =
+#       jsonb_set(meta_value,'{state}','"retired"') WHERE id = <row id>
+#       AND meta_key = '<key>';` — the row's OWN id, the row KEPT for
+#       audit — POK wt-claim-01), NEVER the git lane's Worktree-Mode
+#       delete shape and NEVER a bulk delete: the executor stays DB-free.
+#       When the census row carries no id, the action prints the exact
+#       RESOLUTION SELECT first and is marked `id=unresolved`;
+#     * the KV ACTION NAMES ITS EXECUTOR AND SEAT — `ens_db_repair_execute`
+#       (the ONLY in-house DML verb that can reach a FOREIGN partition;
+#       `shared_meta_kv`'s context_key auto-resolves to the CALLER) and
+#       the `maintenancer` seat (the only seat holding `ens-db`) — with the
+#       verb's THREE GATES and its `repair_log` receipt.  Every action
+#       stays `status=pending-executor` until a receipt exists
+#       (`--kv-receipt <token>`); the close receipt carries `kv_receipt`
+#       (null until one exists);
+#     * the POST-CLOSE VERIFICATION LEG re-reads the census rows for the
+#       closed path and flags every row that is STILL `active` on STDERR
+#       as `wt-stage-kv-overdue: path=… key=… state=active
+#       reason=kv-retire-overdue`, and records `kv_retire_overdue` in the
+#       close receipt: the removal succeeded, the retire did not, and the
+#       debt is VISIBLE, never silent.
 #
 # PER-TREE VERIFICATION, all axes recorded per candidate:
 #   clean/dirty  (git status --porcelain)   — dirty is REPORTED and REFUSED
@@ -453,6 +479,8 @@
 #                         [--evidence-dir PATH]
 #                         [--apply] [--json] [--ceremony-closed]
 #                         [--close PATH]        # SINGLE-TREE CLOSE (see above)
+#                         [--kv-receipt TOKEN]  # the executor's KV-retire
+#                                                # receipt (repair_log id)
 set -euo pipefail
 
 REPO="${ENSEMBLE_REPO:-/home/nea/ensemble-src}"
@@ -492,6 +520,13 @@ JSON=0
 # attestation, the house receipt line, the printed KV row action).  Empty
 # means "the whole-class pass" (unchanged behaviour).
 CLOSE_PATH=""
+# THE EXECUTOR'S RECEIPT for the KV retire (--kv-receipt <token>): the
+# `repair_log` id (or the read-back) the applying lane's
+# `ens_db_repair_execute` call produced.  The executor is DB-free and NEVER
+# runs the verb, so this is EMPTY by default — the close receipt then
+# carries `kv_receipt: null` and every kv action stays
+# `status=pending-executor` until a receipt exists.
+KV_RECEIPT=""
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 while [[ $# -gt 0 ]]; do
@@ -508,10 +543,11 @@ while [[ $# -gt 0 ]]; do
     --pid-probe-fixture) PID_PROBE_FIXTURE_CLI="$2"; shift 2 ;;   # TEST SEAM ONLY — never in prod
     --evidence-dir) EVIDENCE_DIR="$2"; shift 2 ;;
     --close) CLOSE_PATH="$2"; shift 2 ;;
+    --kv-receipt) KV_RECEIPT="$2"; shift 2 ;;
     --apply) APPLY=1; shift ;;
     --json) JSON=1; shift ;;
     --ceremony-closed) shift ;;   # legacy no-op — NOT required to act
-    --help|-h) sed -n '1,419p' "$0"; exit 0 ;;
+    --help|-h) sed -n '1,445p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -545,7 +581,7 @@ fi
 python3 - "$REPO" "$CURRENT" "$ROLLBACK" "$STAGED" "$APPLY" "$JSON" \
           "$INSTALL_ROOT" "$CENSUS" "$PROC_ROOT" "$SCRIPT_DIR" \
           "$LSOF_FIXTURE" "$INSTANCE_STATUS" "$INSTANCE_STATUS_CLI" "$PID_PROBE_FIXTURE_CLI" \
-          "$EVIDENCE_DIR" "$CLOSE_PATH" <<'PYEOF'
+          "$EVIDENCE_DIR" "$CLOSE_PATH" "$KV_RECEIPT" <<'PYEOF'
 import json, os, re, subprocess, sys, time, hashlib
 from typing import Mapping
 from datetime import datetime, timezone
@@ -563,6 +599,13 @@ evidence_dir_arg = sys.argv[15].strip() if len(sys.argv) > 15 else ""
 #: THE SINGLE-TREE CLOSE PATH's target (--close <path>).  Empty means the
 #: whole-class pass (unchanged behaviour).
 close_path = sys.argv[16].strip() if len(sys.argv) > 16 else ""
+#: THE EXECUTOR'S RECEIPT for the KV retire (--kv-receipt <token>): the
+#: `repair_log` id (or the read-back) the applying lane's
+#: `ens_db_repair_execute` call produced.  The executor NEVER runs the verb
+#: (it is DB-free), so this is EMPTY by default — the close receipt then
+#: carries `kv_receipt: null` and every kv action stays
+#: `status=pending-executor` until a receipt exists.
+kv_receipt = sys.argv[17].strip() if len(sys.argv) > 17 else ""
 #: THE SINGLE-TREE CLOSE PATH IS AN ACTION MODE: --close REMOVES a tree, so
 #: the action-mode disciplines apply to it exactly as they do to --apply
 #: (the ENV-derived fixture seam is refused at the shell boundary, the
@@ -1881,8 +1924,8 @@ def _norm_branch(value):
     return text
 
 
-def census_rows_for_path(ctx, path):
-    """THE CENSUS ROWS THAT CLAIM THIS PATH.
+def census_rows_for_rows(rows, path):
+    """THE CENSUS ROWS THAT CLAIM THIS PATH — from an explicit row map.
 
     The SAME component-wise containment rule the canonical ownership core
     uses (`path_is_within`, either direction) — so the row found here is the
@@ -1891,8 +1934,8 @@ def census_rows_for_path(ctx, path):
     ``wt.active.<branch>.<task-id>`` row.
     """
     target = os.path.realpath(path).rstrip("/")
-    rows = []
-    for key, row in sorted((ctx.census_rows or {}).items()):
+    hits = []
+    for key, row in sorted((rows or {}).items()):
         if not isinstance(row, dict):
             continue
         raw = row.get("path")
@@ -1900,8 +1943,13 @@ def census_rows_for_path(ctx, path):
             continue
         other = os.path.realpath(raw).rstrip("/")
         if path_is_within(target, other) or path_is_within(other, target):
-            rows.append((key, row))
-    return rows
+            hits.append((key, row))
+    return hits
+
+
+def census_rows_for_path(ctx, path):
+    """THE CENSUS ROWS THAT CLAIM THIS PATH — from the decision pass."""
+    return census_rows_for_rows(ctx.census_rows, path)
 
 
 def owner_rows_for_tree(ctx, block, path):
@@ -2047,6 +2095,10 @@ def evaluate_s2o3_creator_gone(path, block, ctx, decision, occ, tag):
         status = (statuses or {}).get(owner_id)
         if status is not None and status in TERMINAL_INSTANCE_STATUSES:
             terminal = f"owner_terminal:{status}"
+            # THE CREATOR the leg named — recorded so the close receipt can
+            # carry `S2-O3(owner=<instance[:8]>,registry=<path>)` without
+            # re-deriving it.
+            detail["creator_instance"] = owner_id
             break
     if terminal is None:
         detail["creator"] = "not-confirmed-terminal"
@@ -2565,32 +2617,135 @@ def build_identity(tag, sidecar_fields):
     return "UNPROVEN"
 
 
+#: THE RETIRE-EXECUTOR's DML VERB — the ONLY in-house verb that can reach
+#: a KV row in ANOTHER lane's partition.  `shared_meta_kv` (set_kv /
+#: delete_keys / clear_all) CANNOT: its context_key auto-resolves to the
+#: CALLER, so it never reaches the creator's partition.  The verb is the
+#: privileged `ens-db` tool (daemon/tools/ens_db_tools.py) — a plain,
+#: nonce-gated DML verb.
+KV_RETIRE_VERB = "ens_db_repair_execute"
+#: THE SEAT that holds the `ens-db` category — the ONLY seat that can call
+#: the verb above (agents/maintenancer/meta.json).
+KV_RETIRE_SEAT = "maintenancer"
+#: THE VERB's THREE GATES — named on every printed action and on the close
+#: receipt so a reader knows the shape of the execution the executor did
+#: NOT perform.
+KV_RETIRE_GATES = (
+    "kill-switch:ENSEMBLE_REPAIR_ENABLED",
+    "input-validation:no-sql-filename,no-non-idempotent-dml,no-self-surgery",
+    "confirm-nonce:single-use,5min-ttl,action-bound",
+)
+
+
+def kv_shape_b_statement(key, row_id):
+    """THE RUNBOOK'S SHAPE B PREDICATE — verbatim, never a paraphrase.
+
+    ``UPDATE shared_context_metadata SET meta_value =
+    jsonb_set(meta_value,'{state}','"retired"') WHERE id = <row id> AND
+    meta_key = '<key>';`` — the row's OWN id (never a
+    meta_key+context_key pair), the row KEPT for audit.
+    """
+    return ("UPDATE shared_context_metadata SET meta_value = "
+            "jsonb_set(meta_value,'{state}','\"retired\"') "
+            f"WHERE id = {row_id} AND meta_key = '{key}';")
+
+
+def kv_resolution_select(key, partition):
+    """THE RESOLUTION SELECT — the statement the applying lane runs FIRST
+    to learn the row's id when the census row carries none.
+
+    ``SELECT id FROM shared_context_metadata WHERE meta_key = '<key>' AND
+    context_key = '<partition>';`` — the partition pins the row when the
+    key is ambiguous.  A partition the census could not resolve stays the
+    visible ``<partition>`` placeholder (the action is marked
+    ``partition=unresolved``), never a guess.
+    """
+    return ("SELECT id FROM shared_context_metadata WHERE meta_key = "
+            f"'{key}' AND context_key = '{partition or '<partition>'}';")
+
+
 def kv_retire_actions(ctx, path):
     """THE KV ROW ACTIONS this close performed — PRINTED and RECORDED.
 
     The executor stays DB-free: it PRINTS the exact statement for the
     owning partition and RECORDS it in the close receipt.  The shape is the
-    RETIRE-EXECUTOR one (POK wt-claim-01):
-    jsonb_set(meta_value,'{state}','"retired"') with the ROW KEPT — never
-    the git lane's Worktree-Mode delete shape, never a bulk delete.
+    RETIRE-EXECUTOR one (SHAPE B — POK wt-claim-01):
+    jsonb_set(meta_value,'{state}','"retired"') on the row's OWN id, with
+    the ROW KEPT — never the git lane's Worktree-Mode delete shape, never a
+    bulk delete, and NEVER a predicate that is not the runbook's shape.
+
+    THE VERB + THE SEAT ARE NAMED on every action: the only in-house DML
+    verb that can reach a FOREIGN partition is `ens_db_repair_execute`, and
+    the only seat holding it is `maintenancer`.  The action stays
+    `status=pending-executor` until a receipt exists — the executor never
+    runs the verb, so it never mints one.
+
+    THE ROW ID: the census row carries the KV row's `id` only when the
+    producer put it there.  When it does not, the action carries the
+    RESOLUTION SELECT followed by the UPDATE with the id placeholder and is
+    marked `id=unresolved` — never a predicate that is not the runbook's
+    shape.
     """
     actions = []
     for key, row in census_rows_for_path(ctx, path):
-        partition = str(row.get("_context_key") or "").strip()
-        statement = (
-            "UPDATE shared_context_metadata SET meta_value = "
-            "jsonb_set(meta_value,'{state}','\"retired\"') "
-            f"WHERE meta_key = '{key}'"
-        )
-        if partition:
-            statement += f" AND context_key = '{partition}'"
+        partition = str(row.get("_context_key") or "").strip() or None
+        state_before = str(row.get("state") or "").strip() or None
+        row_id = row.get("id")
+        if row_id is None:
+            row_id = row.get("_id")
+        row_id = str(row_id).strip() if row_id is not None else ""
+        if row_id:
+            resolution = None
+            statement = kv_shape_b_statement(key, row_id)
+        else:
+            resolution = kv_resolution_select(key, partition)
+            statement = (resolution + " "
+                         + kv_shape_b_statement(key, "<row id>"))
         actions.append({
             "key": key,
-            "partition": partition or None,
+            "partition": partition,
+            "id": row_id or "unresolved",
+            "state_before": state_before,
             "action": "retire-claim-row",
             "statement": statement,
+            "resolution": resolution,
+            "executor": KV_RETIRE_VERB,
+            "seat": KV_RETIRE_SEAT,
+            "status": "pending-executor",
+            "gates": list(KV_RETIRE_GATES),
+            "receipt": None,
         })
     return actions
+
+
+def close_ownership_leg_token(fresh, target):
+    """THE OWNERSHIP LEG that carried this close — NEVER `-`, NEVER null.
+
+    ``S2-O2`` — the CLAIM ROW carried the close (the ordinary ownership
+    gate cleared on the tree's claim row).
+    ``S2-O3(owner=<instance[:8]>,registry=<path>)`` — the CREATOR-GONE leg
+    carried it.
+
+    S2-O1 IS NOT A VERDICT HERE: the executor never performs a journal
+    read, so it never emits that leg — S2-O1 is an OPERATOR check (§S2-O1).
+
+    None means the leg could not be established: a close with no leg is a
+    BUG, not a receipt — the caller fails loud and removes NOTHING.
+    """
+    leg = (fresh or {}).get("ownership_leg")
+    if leg == "s2o3-creator-gone":
+        detail = ((fresh or {}).get("s2o3") or {}).get("detail") or {}
+        owner = str(detail.get("creator_instance") or "").strip()
+        if not owner:
+            candidates = detail.get("creator_candidates") or []
+            owner = str(candidates[0]).strip() if candidates else ""
+        if not owner:
+            owner = str((fresh or {}).get("owner_instance") or "").strip()
+        return f"S2-O3(owner={owner[:8] or 'unknown'},registry={target})"
+    if leg:
+        # an UNKNOWN leg token is a bug, not a verdict — never printed.
+        return None
+    return "S2-O2"
 
 
 def close_mode():
@@ -2657,6 +2812,18 @@ def close_mode():
             guard, reason = close_refusal(fresh)
         emit_close_refuse(target, guard, reason)
         return 4
+    # ── THE OWNERSHIP LEG — resolved BEFORE the removal, fail loud ───────
+    # A close with no ownership leg named is a BUG, not a receipt: the leg
+    # is resolved here (before anything is removed) so an undetermined leg
+    # REFUSES the close rather than emitting a legless receipt.
+    ownership_leg = close_ownership_leg_token(fresh, target)
+    if not ownership_leg:
+        emit_close_refuse(target, "S2", "ownership-leg-undetermined")
+        sys.stderr.write(
+            f"REFUSE(ownership-leg-undetermined) {target} "
+            "reason=the close carries no ownership leg — a receipt without "
+            "a leg is a bug, not a receipt\n")
+        return 4
     # ── THE PER-REMOVAL OCCUPANCY GATE (S4, fail closed) ─────────────────
     gate = fresh_ctx.occupancy_merged(
         os.path.realpath(target).rstrip("/"))
@@ -2714,18 +2881,58 @@ def close_mode():
         ("rb_source", str(rb_source_for_tag(fresh_ctx, tag) or "-")),
         ("rc", str(removed.returncode)),
         ("build-identity", identity),
+        # THE OWNERSHIP LEG IS NAMED ON THE RECEIPT — a reader can tell
+        # WHICH leg carried the close.  Never `-`, never null: an
+        # undetermined leg refuses the close (above), so a receipt without
+        # a leg is unreachable.
+        ("ownership-leg", ownership_leg),
     ]
     emit_close_line("wt-stage-close: "
                     + " ".join(f"{k}={v}" for k, v in receipt_fields))
     emit_close_line(f"registry: before={before} after={after}")
     # ── THE KV ROW ACTION — printed and recorded (never executed here) ──
     actions = kv_retire_actions(fresh_ctx, target)
+    if kv_receipt:
+        # A RECEIPT EXISTS (the applying lane's `repair_log` id, or the
+        # read-back): the action is no longer pending — it carries the
+        # receipt that closed it.
+        for action in actions:
+            action["status"] = "executor-receipted"
+            action["receipt"] = kv_receipt
     for action in actions:
         emit_close_line(
             f"wt-stage-kv: path={target} action={action['action']} "
             f"key={action['key']} "
             f"partition={action['partition'] or 'unresolved'} "
+            f"id={action['id']} "
+            f"state-before={action['state_before'] or 'unknown'} "
+            f"executor={action['executor']} "
+            f"seat={action['seat']} "
+            f"status={action['status']} "
             f"statement={action['statement']}")
+    # ── THE POST-CLOSE KV VERIFICATION LEG (2026-12-27) ──────────────────
+    # The executor is DB-free: it NEVER ran the jsonb_set, so the debt is
+    # VISIBLE — every census row for the closed path that is STILL `active`
+    # is flagged on STDERR and recorded in the close receipt.  A silent
+    # debt is the failure mode this leg exists to prevent: the removal
+    # succeeded, the retire did not, and the receipt says so.
+    post_rows, post_err, _post_meta = read_census(census_arg)
+    overdue = []
+    if post_err:
+        # the VERIFICATION could not be performed — the debt is UNKNOWN,
+        # never silently "fine".
+        sys.stderr.write(
+            f"wt-stage-kv-overdue: path={target} key=- state=unknown "
+            f"reason=kv-retire-unverified({_spacefree(str(post_err))})\n")
+    else:
+        for key, row in census_rows_for_rows(post_rows, target):
+            state = str(row.get("state") or "").strip().lower()
+            if state != "active":
+                continue
+            overdue.append(key)
+            sys.stderr.write(
+                f"wt-stage-kv-overdue: path={target} key={key} "
+                f"state={state} reason=kv-retire-overdue\n")
     # ── THE DURABLE CLOSE RECORD (machine-written, never a hand-written
     #    RECEIPT.md) ──────────────────────────────────────────────────────
     record = {
@@ -2751,7 +2958,19 @@ def close_mode():
         "attestation": attestation.get("attestation_path"),
         "evidence_dir": evidence,
         "kv_actions": actions,
+        # THE EXECUTOR'S RECEIPT for the KV retire — the `repair_log` id
+        # (or the read-back) the applying lane's `ens_db_repair_execute`
+        # call produced.  The executor is DB-free: it NEVER runs the verb,
+        # so the receipt is `null` until one exists.
+        "kv_receipt": kv_receipt or None,
+        # THE POST-CLOSE VERIFICATION's verdict — `true` when a census row
+        # for the closed path is STILL `active` (the retire is overdue),
+        # `false` when every row was already settled, `null` when the
+        # verification itself could not be performed.
+        "kv_retire_overdue": (None if post_err else bool(overdue)),
+        "kv_retire_overdue_keys": overdue,
         "ownership_leg": fresh.get("ownership_leg"),
+        "ownership_leg_receipt": ownership_leg,
         "s2o3": fresh.get("s2o3"),
         "script": attestation.get("script"),
     }

@@ -34,8 +34,10 @@ fe_index legs also run inside the tree.
 ⇒ Closing BEFORE the ceremony makes S1 **unrunnable**, not stale.
 
 ⇒ **THE CLOSE FIRES AFTER THE PROMOTE CEREMONY COMPLETES.** The creator creates and
-hands over; the ceremony lane closes (ownership: the creation receipt, or the tree's claim
-row — §S2). Standing footprint between releases is still 0.
+hands over; the ceremony lane closes (ownership: the tree's claim row — §S2-O2 — or, for
+a tree with no claim row, the creator-gone leg §S2-O3; the journal-derived creation
+receipt §S2-O1 is an OPERATOR check, never an executor-emitted leg — §S2). Standing
+footprint between releases is still 0.
 
 ### THE ONE AUTHORITY PER TREE (2026-12-27) — CREATOR, CLOSER, CREATOR-GONE
 
@@ -55,8 +57,8 @@ ONE rule with ONE narrow exception — and the exception is named, bounded and g
 IS ALIVE.** It is the normal-case statement, not a permanent prohibition: when the creator
 is gone, S2-O3 carries the close and the close receipt says which leg carried it.
 **OWNERSHIP IS NEVER ATTRIBUTED BY TREE NAME** — the creator is proven by the claim row
-it wrote at creation (§S2-O2), by the journal-derived creation receipt (§S2-O1), or by the
-creator-gone leg (§S2-O3).
+it wrote at creation (§S2-O2), by the journal-derived creation receipt (§S2-O1 — an
+OPERATOR check the executor never performs), or by the creator-gone leg (§S2-O3).
 
 ---
 
@@ -258,14 +260,28 @@ interchangeable:**
     | grep -F -- "<path>"
   ```
 
-  A non-empty match IS the receipt; its evidence token is
-  `creation-receipt=journal(unit=<ensemble-exec-*>,path=<path>)` and it is recorded in
-  the close receipt beside the other legs.
+  **A NON-EMPTY MATCH IS AN INDICATOR, NOT PROOF.** The grep can match an ECHO or a
+  dry-run that merely MENTIONS `worktree add` and the path; only the OPERATOR can
+  confirm that the matching line is the ADD ITSELF. The operator CONFIRMS the
+  indicator and records the evidence token
+  `creation-receipt=journal(unit=<ensemble-exec-*>,path=<path>)` in their OWN operator
+  note.
+  **S2-O1 IS AN OPERATOR/HUMAN CHECK — THE EXECUTOR NEVER PERFORMS IT AND NEVER EMITS
+  THAT TOKEN.** The retire executor is DB-free AND journal-free: it never runs
+  `journalctl`, and its `wt-stage-close:` receipt carries `ownership-leg=S2-O2` or
+  `ownership-leg=S2-O3(owner=…,registry=…)` — NEVER `S2-O1`, and NEVER a
+  `creation-receipt=` token. A close receipt that carries no `creation-receipt=` claim
+  is not a gap in the executor: the executor never made that claim.
   **WHY IT IS A FALLBACK:** a tree created by `scripts/maintenance/create_stage_tree.sh`
-  runs in the lane's own shell and therefore leaves NO `ensemble-exec-*` journal line —
-  such a tree is carried by S2-O2, whose claim row is written AT CREATION. S2-O1 exists
-  for trees created BEFORE the helper existed (2026-12-27 and earlier) and for trees
-  created outside a lane's tool call (an operator terminal).
+  runs in the lane's own shell and therefore leaves NO `ensemble-exec-*` journal line
+  **whose argv carries `worktree add`** — such a tree is carried by S2-O2, whose claim
+  row is written AT CREATION. **PRECISION (2026-12-28):** a tree created by that helper
+  and run **THROUGH THE BASH TOOL** DOES leave a `Started ensemble-exec-*` journal line
+  — but that line carries `create_stage_tree.sh`, NOT `worktree add`, so it does NOT
+  match the receipt grep above. The earlier "leaves NO `ensemble-exec-*` journal line"
+  wording was IMPRECISE; the CONCLUSION (such a tree is carried by S2-O2) still holds.
+  S2-O1 exists for trees created BEFORE the helper existed (2026-12-27 and earlier) and
+  for trees created outside a lane's tool call (an operator terminal).
   **A TREE WITH NO JOURNAL RECEIPT AND NO CLAIM ROW IS `reason=no-claim-row`** — it is
   refused, never attributed by name.
 
@@ -1105,6 +1121,42 @@ UPDATE shared_context_metadata
 NEVER deletes the row: the retired row IS the audit trail. One row per call, and the
 receipt names the row it closed (`meta_key` + `id` + the state the row carried before).
 
+**THE VERB AND THE SEAT ARE NAMED — THE EXECUTOR NEVER RUNS THE STATEMENT.** The retire
+executor is DB-free: it PRINTS the statement and RECORDS it; it NEVER executes it. The
+statement is executed by the ONLY in-house DML verb that can reach a row in ANOTHER
+lane's partition:
+
+- **THE VERB: `ens_db_repair_execute`** (the privileged `ens-db` tool,
+  `daemon/tools/ens_db_tools.py`). **`shared_meta_kv` CANNOT do this job** — its
+  `context_key` auto-resolves to the CALLER, so it never reaches the creator's
+  partition.
+- **THE SEAT: `maintenancer`** — the only seat holding the `ens-db` category
+  (`agents/maintenancer/meta.json`).
+- **THE THREE GATES:** the kill-switch `ENSEMBLE_REPAIR_ENABLED`; input validation
+  (no `.sql` filename, no non-idempotent DML, no self-surgery); and the single-use
+  confirm nonce (5-minute TTL, action-bound — the DRY-RUN call MINTS the nonce, the
+  CONFIRM call CONSUMES it).
+- **THE RECEIPT: the `repair_log` ROW ID** the verb writes in the SAME
+  `BEGIN/COMMIT` as the repair (every dry-run AND every committed repair writes one).
+
+**UNTIL A RECEIPT EXISTS, THE DEBT IS VISIBLE.** The printed action carries
+`executor=ens_db_repair_execute`, `seat=maintenancer` and `status=pending-executor`;
+the close receipt's `kv_receipt` is `null`. A receipt (the `repair_log` id, or the
+read-back) changes the action to `status=executor-receipted` and fills `kv_receipt`.
+
+**THE ROW ID, AND WHAT TO PRINT WHEN IT IS UNKNOWN.** The predicate is keyed on the
+row's OWN `id` — never on a `meta_key`+`context_key` pair. The census row carries that
+`id` only when the census producer put it there. **WHEN THE CENSUS ROW CARRIES NO ID,
+THE EXECUTOR PRINTS THE RESOLUTION SELECT FIRST AND MARKS THE ACTION `id=unresolved`:**
+
+```sql
+SELECT id FROM shared_context_metadata WHERE meta_key = 'wt.claim.<slug>' AND context_key = '<partition>';
+UPDATE shared_context_metadata SET meta_value = jsonb_set(meta_value,'{state}','"retired"') WHERE id = <row id> AND meta_key = 'wt.claim.<slug>';
+```
+
+**A PREDICATE THAT IS NOT THE RUNBOOK'S SHAPE IS NEVER PRINTED** — no `meta_key`+
+`context_key` UPDATE, no bulk statement, no delete.
+
 **WHICH SHAPE, WHERE:** the closing lane's OWN rows -> SHAPE A (delete, one key per
 call, read-back `{}`); a FOREIGN row the closer must still settle (a creator-gone tree's
 row, a stale row left by a finished lane) -> SHAPE B (retire in place, row kept, receipt
@@ -1118,8 +1170,9 @@ claim: **a stale row is closed per-row, with a receipt.**
 One line per stage tree — a closed tree must be distinguishable from a vanished one.
 
 ```text
-wt-stage-close: path=<path> version=<v> tag=<tag> tip=<sha8> git_head=<40hex> git_dirty=<true|false> build_at=<ISO-Z> build_tool=<tool> binary_sha256=<sha> fe_sha256=<sha> rb_source=<source> rc=<rc of git worktree remove> build-identity=<PROVEN|UNPROVEN>
+wt-stage-close: path=<path> version=<v> tag=<tag> tip=<sha8> git_head=<40hex> git_dirty=<true|false> build_at=<ISO-Z> build_tool=<tool> binary_sha256=<sha> fe_sha256=<sha> rb_source=<source> rc=<rc of git worktree remove> build-identity=<PROVEN|UNPROVEN> ownership-leg=<S2-O2|S2-O3(owner=<instance[:8]>,registry=<path>)>
 registry: before=<N> after=<M>
+wt-stage-kv: path=<path> action=retire-claim-row key=<meta_key> partition=<context_key|unresolved> id=<row id|unresolved> state-before=<state the row carried> executor=ens_db_repair_execute seat=maintenancer status=<pending-executor|executor-receipted> statement=<the SHAPE B statement>
 ```
 
 **`build-identity` is mandatory on every close** — it is the verdict of the ATTRIBUTION
@@ -1136,10 +1189,27 @@ leg, not a restatement of the gate:
 N/M = `git worktree list --porcelain | grep -c '^worktree '`.
 
 **THE OWNERSHIP LEG IS NAMED ON THE RECEIPT** — so a reader can tell WHICH leg carried
-the close: `ownership-leg=S2-O2` (the claim row), `ownership-leg=S2-O1` (the
-journal-derived creation receipt) or
+the close: `ownership-leg=S2-O2` (the claim row) or
 `ownership-leg=S2-O3(owner=<instance[:8]>,registry=<path>)` (the creator-gone leg).
-A close with no ownership leg named is an incomplete receipt.
+**THE LEG IS NEVER `-` AND NEVER NULL** — a close with no ownership leg named is an
+incomplete receipt, so the executor REFUSES instead of removing anything:
+`wt-stage-refuse: path=<path> guard=S2 reason=ownership-leg-undetermined`.
+**`ownership-leg=S2-O1` IS NEVER EMITTED BY THE EXECUTOR** — S2-O1 is an OPERATOR check
+(§S2-O1): the executor never reads the journal, so it never performs that leg and never
+writes a `creation-receipt=` token into a close receipt. The executor's receipt names
+S2-O2 or S2-O3 — never S2-O1.
+
+**THE KV ROW ACTION IS PRINTED, NOT EXECUTED.** The `wt-stage-kv:` line carries the
+SHAPE B statement (§THE TWO RETIRE SHAPES) together with the VERB, the SEAT and the
+action's status. **THE POST-CLOSE VERIFICATION LEG (2026-12-27)** re-reads the census
+rows for the closed path after the removal and flags every row that is STILL `active`:
+
+```text
+wt-stage-kv-overdue: path=<path> key=<meta_key> state=active reason=kv-retire-overdue
+```
+
+That line goes to **STDERR**, and the close receipt records `kv_retire_overdue: true`
+(the removal succeeded, the retire did not). **THE DEBT IS VISIBLE, NEVER SILENT.**
 
 A refusal is:
 
