@@ -227,7 +227,7 @@ which this module READS at runtime through
 :func:`load_protection_markers` — the same LAZY, CACHED, FAIL-SOFT
 pattern as the class registry (:func:`load_disk_class_registry`). When
 the spec file cannot be reached, the report says the markers are
-``unresolved-by-seam``: never a guess, never an invented count, and
+``marker_spec_unavailable``: never a guess, never an invented count, and
 never a second copy of the strings inside the daemon module.
 
 WHY THE SPEC FILE IS NOT BESIDE THE CLASS REGISTRY
@@ -288,6 +288,7 @@ from .skill_class_registry import (
     classify_destructive_capability,
     destructive_class_keys,
 )
+from .skill_deactivation import is_open_ab_shadowed
 from .skill_deactivation_manifest import is_excluded_from_injection
 from .skill_lineage_head import parse_frontmatter_version
 
@@ -581,8 +582,21 @@ _MARKER_SPEC_SCRIPTS_FILENAME: str = "disk_class_protection_markers.json"
 PROTECTION_MARKERS_STATUS_RESOLVED: str = "resolved"
 
 #: The status reported when the marker spec CANNOT be reached. NOT a
-#: value and NOT a guess — the seam is unresolved.
-PROTECTION_MARKERS_STATUS_UNRESOLVED: str = "unresolved-by-seam"
+#: value and NOT a guess — the spec is unavailable.
+#:
+#: ONE SPELLING for the ONE condition. The canonical token in this
+#: codebase is ``marker_spec_unavailable`` — the same token the
+#: selection resolver carries as
+#: ``skill_head_selection.REASON_MARKER_SPEC_UNAVAILABLE`` — and the
+#: status field and the missing-markers sentinel below name the SAME
+#: physical condition, so they must NOT carry two spellings of it.
+PROTECTION_MARKERS_STATUS_UNRESOLVED: str = "marker_spec_unavailable"
+
+#: Alias reason tokens for the unavailable marker spec (exact string
+#: required by the stale-skill-body lane). All resolve to the same value.
+REASON_MARKER_SPEC_UNAVAILABLE: str = "marker_spec_unavailable"
+MARKER_SPEC_UNAVAILABLE: str = "marker_spec_unavailable"
+MARKER_SPEC_UNAVAILABLE_REASON: str = "marker_spec_unavailable"
 
 #: The status reported for a skill the spec carries no entry for (the
 #: skill is not a destructive-capability family).
@@ -590,7 +604,8 @@ PROTECTION_MARKERS_STATUS_NOT_APPLICABLE: str = "not-applicable"
 
 #: The sentinel returned by :func:`missing_protection_markers` when the
 #: spec file cannot be reached. It says "unknown", never a count.
-PROTECTION_MARKERS_UNRESOLVED_BY_SEAM: str = "unresolved-by-seam"
+#: Same ONE spelling as :data:`PROTECTION_MARKERS_STATUS_UNRESOLVED`.
+PROTECTION_MARKERS_UNRESOLVED_BY_SEAM: str = "marker_spec_unavailable"
 
 _marker_spec_cache: Optional[dict[str, tuple[str, ...]]] = None
 _marker_spec_loaded: bool = False
@@ -627,7 +642,8 @@ def load_protection_markers() -> Optional[dict[str, tuple[str, ...]]]:
     LAZY (the first destructive report pays for it), CACHED, and
     FAIL-SOFT — the same pattern as :func:`load_disk_class_registry`.
     ``None`` means the spec file could not be reached; every caller then
-    reports ``unresolved-by-seam`` rather than inventing a marker set.
+    reports ``marker_spec_unavailable`` rather than inventing a marker
+    set.
 
     The daemon module holds NO copy of the marker strings: this file is
     the single source of truth for them.
@@ -705,7 +721,7 @@ DESTRUCTIVE_SCOPES: frozenset[str] = frozenset(
 #: ``daemon/services/skill_load_head_guard_markers.json`` — read at
 #: runtime by :func:`load_protection_markers` (LAZY, CACHED,
 #: FAIL-SOFT). This module holds NO copy of the strings: an
-#: unreachable spec is reported as ``unresolved-by-seam``, never a
+#: unreachable spec is reported as ``marker_spec_unavailable``, never a
 #: guess and never an invented count.
 #:
 #: SOURCE (per entry — every marker is present in the canonical body
@@ -932,12 +948,12 @@ class HeadGuardReport:
             the registry could not be reached).
         missing_protection_markers: The protection markers the served
             body does NOT carry (destructive-capability skills only).
-            The sentinel ``unresolved-by-seam`` when the marker spec
-            file could not be reached — never a guess, never an
+            The sentinel ``marker_spec_unavailable`` when the marker
+            spec file could not be reached — never a guess, never an
             invented count.
         protection_markers_status: ``resolved`` /
-            ``unresolved-by-seam`` / ``not-applicable`` — whether the
-            marker spec was reachable for this skill.
+            ``marker_spec_unavailable`` / ``not-applicable`` — whether
+            the marker spec was reachable for this skill.
         ab_arm_allocation: True when the served row and the head row
             are two arms of the SAME A/B group — a deliberate
             experiment allocation, never reported as staleness.
@@ -1109,6 +1125,8 @@ def resolve_head_with_scope_class(
     *,
     project_id: Optional[str],
     name: str,
+    skill_repo: Any = None,
+    ab_test_repo: Any = None,
 ) -> HeadResolution:
     """Resolve the servable head of ``name`` and CLASSIFY its scope (⑥).
 
@@ -1135,6 +1153,11 @@ def resolve_head_with_scope_class(
             regardless of the order the rows arrive in.
         project_id: The caller's scope.
         name: The bare family key.
+        skill_repo: The ``SkillRepository`` — enables the P5 belt (the
+            open A/B shadow filter). ``None`` disables the belt.
+        ab_test_repo: The ``SkillABTestRepository`` — enables the P5
+            belt (the open A/B shadow filter). ``None`` disables the
+            belt.
 
     Returns:
         The :class:`HeadResolution`.
@@ -1161,6 +1184,20 @@ def resolve_head_with_scope_class(
         # body either.
         if is_excluded_from_injection(row):
             continue
+        # P5 belt (open A/B shadow): a row that is believed replaced
+        # but is actually shadowed (open A/B test) must NOT be elected
+        # as the reference head — same filter as the serving path
+        # (skill_injection_service.py). Applied only when the repos are
+        # available; otherwise the filter is skipped (no fabrication).
+        if skill_repo is not None and ab_test_repo is not None:
+            try:
+                shadowed, _blocking = is_open_ab_shadowed(
+                    row, skill_repo, ab_test_repo
+                )
+            except Exception:  # noqa: BLE001 — never break the guard
+                shadowed = False
+            if shadowed:
+                continue
         scope_class = _classify_scope(
             getattr(row, "project_id", None), project_id, system_default
         )
@@ -1257,7 +1294,7 @@ def protection_markers_status(name: Any) -> str:
     ``resolved`` — the spec file was read and carries an entry for the
     skill; ``not-applicable`` — the spec was read and carries NO entry
     for the skill (it is not a destructive-capability family);
-    ``unresolved-by-seam`` — the spec file could not be reached.
+    ``marker_spec_unavailable`` — the spec file could not be reached.
     """
     spec = load_protection_markers()
     if spec is None:
@@ -1278,8 +1315,8 @@ def missing_protection_markers(name: Any, content: Any) -> tuple[str, ...]:
     The marker strings are READ from the checked-in spec file
     (:func:`load_protection_markers`) — this module holds no copy of
     them. When the spec file cannot be reached the result is the single
-    sentinel ``unresolved-by-seam``: never a guess, never an invented
-    count.
+    sentinel ``marker_spec_unavailable``: never a guess, never an
+    invented count.
     """
     spec = load_protection_markers()
     if spec is None:
@@ -1516,6 +1553,8 @@ async def check_explicit_load_head(
     project_id: Optional[str],
     load_class: str,
     rows_provider: Callable[[str, Optional[str]], Awaitable[Any]],
+    skill_repo: Any = None,
+    ab_test_repo: Any = None,
 ) -> HeadGuardReport:
     """Observe one explicit load against its servable head.
 
@@ -1545,6 +1584,12 @@ async def check_explicit_load_head(
             never disagree about which scope they are in. The rows MAY
             span scopes: the resolution classifies each row's scope
             (⑥) and never elects an other-project row.
+        skill_repo: The ``SkillRepository`` — enables the P5 belt (the
+            open A/B shadow filter) in the head resolution. ``None``
+            disables the belt.
+        ab_test_repo: The ``SkillABTestRepository`` — enables the P5 belt
+            (the open A/B shadow filter) in the head resolution. ``None``
+            disables the belt.
 
     Returns:
         The :class:`HeadGuardReport`.
@@ -1556,7 +1601,8 @@ async def check_explicit_load_head(
             scope = project_id
         rows = await rows_provider(name, scope)
         resolution = resolve_head_with_scope_class(
-            rows, project_id=scope, name=name
+            rows, project_id=scope, name=name,
+            skill_repo=skill_repo, ab_test_repo=ab_test_repo,
         )
         report = compare_served_to_head(
             served=served,
