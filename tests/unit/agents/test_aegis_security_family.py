@@ -70,6 +70,11 @@ Design notes that matter to every leg:
   roster add/retire moves nothing by hand and the leg stays green until the
   baseline is re-stamped (AM-11). The generator's ``--check`` exits 0 both
   when clean AND when the file is absent, so ``rc=0`` alone proves nothing.
+* **The baseline property's non-vacuity matrix is COMMITTED here** (not
+  throwaway evidence): the shared helper's SYNTHETIC mutation cases — a
+  dropped derived row, a removed artifact, a malformed baseline line and
+  reordered baseline rows — each RED their own diff leg, so a green baseline
+  leg means the property can tell a broken baseline from a working one.
 """
 
 from __future__ import annotations
@@ -2634,6 +2639,14 @@ class TestAegisDoctrinePins:
 # sha256sum -c, the generator's --check reports modified/missing/added,
 # and api.py lifespan WARNs at boot — a digest pin here would red on
 # uncommitted local prompt edits, the wrong blast radius for this file.
+#
+# The DERIVATION + COMPARISON now run through the SHARED helper
+# (tests/unit/_prompt_artifact_baseline_prop.py — module bpp-helper), so
+# this file and the sibling baseline legs execute ONE implementation of the
+# property instead of a private copy. The SEMANTICS below are UNCHANGED:
+# the malformed-line rejection still comes FIRST, the comparison is still
+# TWO-WAY, and the failure message still names BOTH diffs (MISSING from
+# baseline / EXTRA in baseline).
 # ---------------------------------------------------------------------------
 
 _PROMPT_ARTIFACTS_MODULE = None
@@ -2671,6 +2684,93 @@ def _prompt_artifacts_module():
     return module
 
 
+# ---------------------------------------------------------------------------
+# The SHARED baseline-property helper (module bpp-helper) — ONE derivation +
+# ONE comparison, shared by this file and the sibling baseline legs. Loaded BY
+# FILE PATH (never a package import: the helper must stay stdlib-only and
+# importable without touching the package tree) and REGISTERED in sys.modules
+# BEFORE exec_module — the helper declares @dataclass classes
+# (``BaselineDiff``, ``MutationCase``) under ``from __future__ import
+# annotations``, so the SAME string-annotation resolution discipline as
+# ``_prompt_artifacts_module()`` applies: without the registration exec_module
+# raises AttributeError. The registration is load-bearing here too.
+# ---------------------------------------------------------------------------
+
+_BASELINE_PROP_MODULE = None
+_BASELINE_PROP_ERROR = None
+
+
+def _baseline_prop_module():
+    """Load tests/unit/_prompt_artifact_baseline_prop.py BY FILE PATH.
+
+    REGISTER in sys.modules BEFORE exec_module — load-bearing for the
+    helper's @dataclass classes under ``from __future__ import annotations``
+    (same discipline, same reason, as ``_prompt_artifacts_module()`` above).
+    """
+    global _BASELINE_PROP_MODULE
+    if _BASELINE_PROP_MODULE is not None:
+        return _BASELINE_PROP_MODULE
+    import importlib.util
+
+    module_path = REPO_ROOT / "tests" / "unit" / "_prompt_artifact_baseline_prop.py"
+    spec = importlib.util.spec_from_file_location(
+        "_prompt_artifact_baseline_prop_under_test", module_path
+    )
+    assert spec is not None and spec.loader is not None, (
+        f"cannot build import spec for {module_path}"
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    _BASELINE_PROP_MODULE = module
+    return module
+
+
+try:
+    _BASELINE_PROP = _baseline_prop_module()
+    BASELINE_MUTATION_CASES = tuple(_BASELINE_PROP.MUTATION_CASES)
+except Exception as exc:  # the helper lands in the SIBLING module bpp-helper
+    _BASELINE_PROP = None
+    BASELINE_MUTATION_CASES = ()
+    _BASELINE_PROP_ERROR = exc
+
+
+def _require_baseline_prop():
+    """The shared helper module — or a LOUD failure naming the merge gap.
+
+    The helper lands in the sibling module bpp-helper and must merge BEFORE
+    this branch (merge order). Until it does, the matrix below fails ONCE
+    with this message instead of the whole file erroring at collection.
+    """
+    if _BASELINE_PROP is None:
+        raise AssertionError(
+            "tests/unit/_prompt_artifact_baseline_prop.py is not loadable in this "
+            "tree — the shared baseline-property helper (module bpp-helper) must "
+            f"merge BEFORE this branch; loader error: {_BASELINE_PROP_ERROR!r}"
+        )
+    return _BASELINE_PROP
+
+
+class _HelperUnavailableCase:
+    """Sentinel matrix case: the shared helper is absent from this tree.
+
+    Keeps the parametrized matrix leg RUNNABLE (and failing ONCE, with the
+    merge-order reason) instead of collapsing into an empty-parameter-set
+    collection error that would take the file's other legs down with it.
+    """
+
+    case_id = "helper-unavailable"
+    expected_field = "missing"
+
+    def run(self):
+        """Always fails — the sentinel is only used when the helper is absent."""
+        _require_baseline_prop()
+        raise AssertionError("unreachable: the shared helper loaded after all")
+
+
+BASELINE_MATRIX_CASES = BASELINE_MUTATION_CASES or (_HelperUnavailableCase(),)
+
+
 class TestBaselineArithmetic:
     def test_baseline_file_exists(self):
         assert BASELINE_PATH.is_file(), (
@@ -2687,19 +2787,25 @@ class TestBaselineArithmetic:
         compute_versioned_artifact_hashes keys). A roster add/retire leaves
         this green until the baseline is re-stamped. MEMBERSHIP only — no
         digest assertion here (covered by tests/test_prompt_artifact_baseline.py
-        sha256sum -c + the generator's --check)."""
-        pa = _prompt_artifacts_module()
-        entries, malformed = pa.parse_baseline(
-            BASELINE_PATH.read_text(encoding="utf-8")
+        sha256sum -c + the generator's --check).
+
+        The DERIVATION + COMPARISON run through the SHARED helper
+        (tests/unit/_prompt_artifact_baseline_prop.py — module bpp-helper):
+        one implementation of the property, shared with the sibling baseline
+        legs. The SEMANTICS are UNCHANGED — the malformed-line rejection
+        still comes FIRST, the comparison is still TWO-WAY, and the failure
+        message still names BOTH diffs."""
+        prop = _require_baseline_prop()
+        diff = prop.compare_baseline_text(
+            BASELINE_PATH.read_text(encoding="utf-8"),
+            prop.derived_versioned_paths(AGENTS_DIR),
         )
-        assert not malformed, (
+        assert not diff.malformed, (
             "malformed baseline lines (generator-shape violations; a dropped "
-            f"line would silently shrink the baseline path set): {sorted(malformed)}"
+            f"line would silently shrink the baseline path set): {sorted(diff.malformed)}"
         )
-        baseline_paths = set(entries)
-        computed_paths = set(pa.compute_versioned_artifact_hashes(AGENTS_DIR))
-        missing = sorted(computed_paths - baseline_paths)
-        extra = sorted(baseline_paths - computed_paths)
+        missing = sorted(diff.missing)
+        extra = sorted(diff.extra)
         assert not missing and not extra, (
             "baseline path set != derived versioned-artifact path set — "
             "MISSING from baseline (in tree, not stamped): "
@@ -2722,6 +2828,108 @@ class TestBaselineArithmetic:
         (each would silently move the 177 count)."""
         for name in ("memory.md", "growth.md", "tools.md", "skill.md"):
             assert not (_agent_dir(agent) / name).exists(), f"{agent}/{name} must not exist (AM-11)"
+
+
+# ---------------------------------------------------------------------------
+# The baseline property's NON-VACUITY matrix — COMMITTED evidence, not a
+# transcript.
+#
+# The aegis leg's mutant evidence used to live ONLY in a transcript: the leg
+# was green-in-suite and load-bearing by one-shot manual evidence alone. This
+# class is the COMMITTED form of that evidence, in the house's own shape (the
+# room-commission pattern: a PURE checker over SYNTHETIC inputs, each leg
+# asserting its SPECIFIC violation fires). The helper's synthetic cases run the
+# SAME comparison the live leg runs, so a green matrix means the comparison can
+# tell a broken baseline from a working one.
+# ---------------------------------------------------------------------------
+
+
+class TestBaselinePropertyMutationMatrix:
+    """The committed mutation matrix over the shared helper's synthetic cases.
+
+    The cases are the shared helper's OWN (module bpp-helper) — the ids and
+    the expected leg are read from the helper, never hand-listed here.
+    """
+
+    @pytest.mark.parametrize(
+        "case",
+        BASELINE_MATRIX_CASES,
+        ids=[case.case_id for case in BASELINE_MATRIX_CASES],
+    )
+    def test_mutation_case_fires_its_own_leg(self, case):
+        """Each synthetic mutation REDs its OWN diff leg.
+
+        The matrix IS the non-vacuity proof: a green live leg means "the
+        baseline path set equals the derived path set" ONLY if the comparison
+        can still tell a broken baseline from a working one. The case id and
+        the leg it must fire are both named in the failure.
+        """
+        diff = case.run()
+        fired = getattr(diff, case.expected_field)
+        assert fired, (
+            f"mutation case {case.case_id!r} did NOT fire its "
+            f"{case.expected_field!r} leg — the baseline property is VACUOUS "
+            f"for that mutation; diff={diff!r}"
+        )
+
+    def test_matrix_covers_every_diff_leg(self):
+        """The committed matrix covers ALL FOUR legs of the comparison.
+
+        A dropped case would silently narrow the evidence; this pin keeps the
+        committed matrix's coverage explicit (missing / extra / malformed /
+        misordered).
+        """
+        covered = {case.expected_field for case in BASELINE_MATRIX_CASES}
+        assert {"missing", "extra", "malformed", "misordered"} <= covered, (
+            "the committed mutation matrix must cover every diff leg "
+            f"(missing/extra/malformed/misordered); it covers {sorted(covered)}"
+        )
+
+    def test_helper_derives_from_this_tree(self):
+        """The shared helper derives the SAME paths from THIS tree as this
+        file's own prompt_artifacts loader — one single source, and the file's
+        own sys.modules-registered loader stays load-bearing in the suite."""
+        pa = _prompt_artifacts_module()
+        prop = _require_baseline_prop()
+        derived = prop.derived_versioned_paths(AGENTS_DIR)
+        assert set(derived) == set(pa.compute_versioned_artifact_hashes(AGENTS_DIR)), (
+            "the shared helper derived a different path set than "
+            "daemon/tools/prompt_artifacts.py over THIS tree — the two sides "
+            "of the property would no longer share ONE source"
+        )
+
+    def test_live_leg_reds_on_a_perturbed_baseline(self, monkeypatch, tmp_path):
+        """The LIVE leg's own BODY has teeth — committed evidence, not a
+        transcript.
+
+        The matrix above proves the COMPARISON; this proves the live leg's
+        ASSERTION wiring: a copy of the real baseline with one row dropped
+        and one ghost row added must RED the live leg, and the failure must
+        name BOTH sides (MISSING from baseline / EXTRA in baseline). The
+        perturbation is IN-MEMORY + a tmp_path scratch file — the committed
+        ``agents/.prompt-artifacts.sha256`` is never written.
+        """
+        rows = [
+            line
+            for line in BASELINE_PATH.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        assert len(rows) > 1, "the committed baseline must carry rows to perturb"
+        perturbed = tmp_path / "perturbed-baseline.sha256"
+        perturbed.write_text(
+            "\n".join(rows[1:] + ["0" * 64 + "  agents/zzz/ghost.md"]) + "\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(sys.modules[__name__], "BASELINE_PATH", perturbed)
+        with pytest.raises(AssertionError) as excinfo:
+            TestBaselineArithmetic().test_baseline_paths_match_derived_versioned_artifacts()
+        message = str(excinfo.value)
+        assert "MISSING from baseline" in message, (
+            f"the live leg did not name the MISSING side: {message}"
+        )
+        assert "EXTRA in baseline" in message, (
+            f"the live leg did not name the EXTRA side: {message}"
+        )
 
 
 # ---------------------------------------------------------------------------
