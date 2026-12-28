@@ -1,79 +1,119 @@
-# HANDOFF — the skill-load head guard: RESCUE + LAND the guard half (Features A + C)
+# HANDOFF-v2 — the skill-load head guard: RESCUE + LAND the guard and the S1 resolver
 
-**Commission:** front door 2293e729, 2026-12-28 — "RESCUE AND LAND AN UNLANDED FEATURE: the skill-load
-head guard", project 83da04de. Lane: sonic-developer (STANDARD path), 4 modules across 3 phases,
-4 `merge --no-ff` merges, 1 introduced defect found at integration and fixed before the tip was frozen.
+**REFRESHED after REVIEW round 1 (`REVIEW: NEEDS-REVISION`).** Both blocking findings and all five
+non-blocking findings are closed; the three wording corrections the reviewer demanded are applied.
+The held-out half (`docs/skill-bodies-s3/**`) remains excluded from the tree AND from the history.
 
-- **Base:** `origin/latest` moved TWICE during the commission: `d2a657f5` (brief's base) -> `a93e52b25`
-  -> **`cffc72735`** (final). Both advances are absorbed by `--no-ff` merge (no rebase, no history
-  rewrite). Measured: neither advance touches any file of the guard half.
-- **Integration branch:** `feature/skill-load-head-guard-rescue` — **prepared tip `c414eeccf`**.
+- **Commission:** front door 2293e729, 2026-12-28 — "RESCUE AND LAND AN UNLANDED FEATURE: the
+  skill-load head guard", project 83da04de. Lane: sonic-developer (STANDARD path). 8 modules across
+  4 phases, 8 `merge --no-ff` merges, 3 bounces, 1 defect the unit introduced (found at integration,
+  fixed before the tip was frozen).
+- **Base:** `origin/latest` moved TWICE during the commission — `d2a657f5` (the brief's base) ->
+  `a93e52b25` -> **`cffc72735`** (final). Both advances are absorbed by `--no-ff` merge (no rebase, no
+  history rewrite). Measured: neither advance touches any file of this unit.
+- **Integration branch:** `feature/skill-load-head-guard-rescue` — **code tip `a40e015a1`**
+  (this HANDOFF commit sits on top of it).
 - **Integration worktree:** `/home/nea/ensemble-src-wt-skill-head-guard-rescue`
-- **Net delta vs the final base `cffc72735`:** **17 files changed, 9160 insertions(+), 5 deletions(-)**.
-- **Complexity verdict: MEDIUM** — restated in the last section, NOT softened. No handover raised, no
-  override applied. One module (M3) self-flagged `high`; that flag is recorded, not absorbed.
+- **Net delta vs the final base `cffc72735`:** **23 files changed, +12271 / -11** (of which this
+  HANDOFF is +510).
+- **Complexity verdict: MEDIUM** — restated in the last section, NOT softened. Module-level flags
+  (one `high`, three `medium`, one `low`) are recorded there, not absorbed.
 - **STATUS: PREPARED, NOT PUSHED.** The release cycle is FENCED OFF by the front door for this
   commission: no tag, no stage, no promote, no daemon restart, no `releases/**`, no CHANGELOG edit, no
-  floor re-pin, no force-push. The push happens only after the reviewer + tester wave PASSES, with an
-  explicit refspec (`git push origin feature/skill-load-head-guard-rescue:latest`) and the tip
-  re-verified immediately before it.
-- **The unit lands the GUARD HALF ONLY.** `docs/skill-bodies-s3/**` is held out of the tree AND out of
-  the history — see the held-out-half report at the end of `## What changed`.
+  floor re-pin, no force-push. The push happens only after a FRESH reviewer and a FRESH tester pass on
+  the new tip, with an explicit refspec (`git push origin feature/skill-load-head-guard-rescue:latest`)
+  and the tip re-verified immediately before it.
+
+## WHAT THIS UNIT IS — stated honestly
+
+**This unit is the guard PLUS the S1 resolver AND its three live serving wirings.** It is NOT "the
+guard half". The reviewer's wording is adopted here, and the earlier phrase "the unit lands the GUARD
+HALF ONLY" was INACCURATE and has been removed.
+
+- **The guard (Feature A):** `daemon/services/skill_load_head_guard.py` (2,088 lines) — the
+  explicit-load stale-body guard, its marker spec, and the ONE shared head-election rule set.
+- **The S1 resolver (Feature C):** `daemon/services/skill_head_selection.py` (1,412 lines) plus
+  `daemon/services/skill_class_registry.py` (262) — the head-preferred serving resolver.
+- **Its three live serving wirings:** P1 `daemon/services/skill_clone_service.py::clone_on_miss_sync`,
+  P2 `daemon/services/skill_injection_service.py::_resolve_servable_sibling`, P6
+  `daemon/services/context_messages.py::_build_auto_load_block`. Each can replace the served body
+  with another row (possibly in another project) or deliver **nothing**.
+- They are entangled through the shared class registry and the two marker specs; they are **not
+  separable inside this unit** without a split, and the split was NOT attempted.
+
+**What IS held out** is the third feature: `docs/skill-bodies-s3/**` (12 markdown files) — another
+lane's document-only content. See the held-out-half report at the end of `## What changed`.
 
 ## Files touched across modules
 
 **The guard half's own commits (cherry-picked onto the trunk base — the unit's foundation):**
-`70be5301c` -> `0990d7f01` (Feature A, SEAM 2) · `c601fe86a` -> `ae4f0be6e` (Feature A, correction pass)
-· `c297b9926` -> `f4eff8b31` (Feature C, the S1 resolver). The three docs-only commits
+`70be5301c` -> `0990d7f01` (Feature A, SEAM 2) · `c601fe86a` -> `ae4f0be6e` (Feature A, correction
+pass) · `c297b9926` -> `f4eff8b31` (Feature C, the S1 resolver). The three docs-only commits
 (`92dc0412b`, `d340b5f44`, `6351ce9b6`) were **skipped**, not merged-then-deleted.
 
-**M1 — `sghr-m1-guard-delta`** (branch `feature/sghr-m1-guard-delta` @ `1f0660648`, merged as `c85de8c2a`):
-- `daemon/services/skill_load_head_guard.py` (+74/-14 net on top of the cherry-picked file)
-- `daemon/services/skill_injection_service.py` (+2)
+**Phase 1 — M1 `sghr-m1-guard-delta`** (`feature/sghr-m1-guard-delta` @ `1f0660648` -> `c85de8c2a`):
+`daemon/services/skill_load_head_guard.py`, `daemon/services/skill_injection_service.py`.
+**M2 `sghr-m2-marker-contract`** (`0064141e2` -> `881e03d47`):
+`daemon/services/skill_load_head_guard_markers.json`, `tests/unit/services/test_skill_load_head_guard.py`.
+**M3 `sghr-m3-soundness`** (`4109e6b13` -> `3815e85d8`):
+`tests/unit/services/test_skill_head_guard_soundness.py` (NEW), `daemon/services/skill_load_head_guard.py`
+(PROSE), `daemon/services/skill_load_head_guard_markers.json` (PROSE).
+**M4 `sghr-m4-logarity`** (`96a8969e0` -> `59ca91f1a`): `daemon/services/skill_head_selection.py`
+(+1 line), `tests/unit/services/test_guard_log_arity.py` (NEW).
 
-**M2 — `sghr-m2-marker-contract`** (branch `feature/sghr-m2-marker-contract` @ `0064141e2`, merged as `881e03d47`):
-- `daemon/services/skill_load_head_guard_markers.json` (+19/-14 net)
-- `tests/unit/services/test_skill_load_head_guard.py` (+5/-5 net)
+**Phase 2 — REVIEW ROUND 1, fix attempt #1 (the single code re-dispatch):**
+**R1 `sghr-r1-head-election`** (`f9b49c7f0` -> `59d5af1ec`; bounce `8721237774` -> `03d0cb741`):
+`daemon/services/skill_load_head_guard.py`, `daemon/services/skill_head_selection.py`,
+`tests/unit/services/test_destructive_marker_spec.py`, `tests/unit/services/test_skill_load_head_guard.py`.
+**R2 `sghr-r2-seam`** (`a6526b6db` -> `4d097f4c7`; docstring follow-up `8157907fd` -> `a40e015a1`):
+`daemon/services/skill_injection_service.py`, `tests/unit/services/test_skill_guard_composed.py` (NEW).
+**R3 `sghr-r3-autoload`** (`1e7592949`; bounce `ad0c290b9` -> `b08597895`):
+`daemon/services/context_messages.py`, `daemon/services/skill_injection_metrics.py`,
+`tests/unit/services/test_context_messages_refusal_observability.py` (NEW).
+**R4 `sghr-r4-callsites`** (`dbf4ae239` -> `022aa774e`): `daemon/services/skill_clone_service.py`,
+`daemon/manager.py`, `daemon/services/skill_injection_service.py`, `daemon/services/context_messages.py`,
+`tests/unit/services/test_skill_head_belt_at_call_sites.py` (NEW).
 
-**M3 — `sghr-m3-soundness`** (branch `feature/sghr-m3-soundness` @ `4109e6b13`, merged as `3815e85d8`):
-- `tests/unit/services/test_skill_head_guard_soundness.py` (NEW, 997 lines)
-- `daemon/services/skill_load_head_guard.py` (PROSE ONLY, 20 lines of `#:` comments)
-- `daemon/services/skill_load_head_guard_markers.json` (PROSE ONLY, one quoted token)
-
-**M4 — `sghr-m4-logarity`** (branch `feature/sghr-m4-logarity` @ `96a8969e0`, merged as `59ca91f1a`):
-- `daemon/services/skill_head_selection.py` (**+1 line** — the introduced defect's fix)
-- `tests/unit/services/test_guard_log_arity.py` (NEW, 665 lines)
-
-**THE UNION (17 files, +9160/-5 vs `cffc72735`):**
+**THE UNION — 23 files, +12271 / -11 vs `cffc72735`:**
 
 | file | delta |
 |---|---|
-| `daemon/services/skill_load_head_guard.py` | A +1875 |
-| `daemon/services/skill_head_selection.py` | A +1314 |
+| `daemon/services/skill_load_head_guard.py` | A +2088 |
+| `daemon/services/skill_head_selection.py` | A +1412 |
 | `daemon/services/skill_class_registry.py` | A +262 |
 | `daemon/services/skill_load_head_guard_markers.json` | A +44 |
 | `daemon/services/destructive_marker_spec.json` | A +25 |
-| `daemon/services/skill_injection_service.py` | M +258/-3 |
-| `daemon/services/skill_clone_service.py` | M +66/-2 |
-| `daemon/services/context_messages.py` | M +83 |
+| `daemon/services/skill_injection_service.py` | M +315/-8 |
+| `daemon/services/skill_clone_service.py` | M +91/-2 |
+| `daemon/services/context_messages.py` | M +227/-1 |
+| `daemon/services/skill_injection_metrics.py` | M +88 |
+| `daemon/manager.py` | M +7 |
 | `scripts/maintenance/disk_class_budget.py` | M +86 |
-| `tests/unit/services/test_skill_load_head_guard.py` | A +1850 |
+| `tests/unit/services/test_skill_load_head_guard.py` | A +2626 |
 | `tests/unit/services/test_skill_head_guard_soundness.py` | A +997 |
 | `tests/unit/services/test_skill_head_selection.py` | A +721 |
 | `tests/unit/services/test_guard_log_arity.py` | A +665 |
-| `tests/unit/services/test_destructive_marker_spec.py` | A +192 |
-| `tests/unit/services/test_skill_class_registry.py` | A +148 |
+| `tests/unit/services/test_skill_head_belt_at_call_sites.py` | A +622 |
 | `tests/unit/services/fixtures/lane_disk_sweep_head_2f735f66.md` | A +562 (the pinned head body, verbatim) |
+| `tests/unit/services/test_context_messages_refusal_observability.py` | A +326 |
+| `tests/unit/services/test_skill_guard_composed.py` | A +207 |
+| `tests/unit/services/test_destructive_marker_spec.py` | A +205 |
+| `tests/unit/services/test_skill_class_registry.py` | A +148 |
 | `tests/unit/services/fixtures/lane_disk_sweep_head_2f735f66.meta.json` | A +12 (the RICHER sidecar) |
+| `.agents/shared/planning/sonic-team/skill-load-head-guard-rescue/HANDOFF.md` | A +510 (this file) |
 
 **NOT touched, deliberately:** `docs/skill-bodies-s3/**` (12 files, held out) · any `agents/**` prompt
-artifact · any `.sql` migration · `releases/**` · `CHANGELOG` · `.env` · any version pin.
+artifact · any `.sql` migration · `releases/**` · `CHANGELOG` · `.env` · any version pin ·
+`daemon/constants.py` (content-SHA256 sealed).
+
+**Every test file in the diff is `A` (added).** Verified on the final tip: there is **NO** modified,
+renamed or deleted pre-existing test. The only pre-existing-file edits are production files.
 
 ## What changed
 
-### What the guard does (the integrated behaviour change)
+### What the guard does
 
-On the **explicit** skill-load path (`<meta>` / `load_skill`), the seam now asks: *is the body I am about
+On the **explicit** skill-load path (`<meta>` / `load_skill`), the seam asks: *is the body I am about
 to serve the servable head of this skill name, in a legitimate scope?* The comparison base is the
 servable head — max `generation` among rows with the same name, in a legitimate scope, passing the one
 servable predicate (`is_servable_skill`). Three-class scope: `same-scope` / `system-default`
@@ -93,50 +133,110 @@ incident in which a destructive disk-reclaim lane was served lane-disk-sweep v1.
 `ab_testing`, generation 1) instead of the active head `2f735f66` (v1.12.0, generation 10), carrying
 only 2 of the 10 STEP-0 protection markers and no self-check section.
 
-### The four modules, integrated
+### THE FIX ROUND — every finding closed
 
-- **M1** brought the **P5 open-A/B shadow belt**: `is_open_ab_shadowed` is wired into
-  `resolve_head_with_scope_class` and `check_explicit_load_head` through keyword-only
-  `skill_repo` / `ab_test_repo`; a row that is shadowed by an open A/B test is never elected as the
-  reference head. The filter applies only when BOTH repos are present, and a failure inside
-  `is_open_ab_shadowed` degrades to "not shadowed" — it never raises into the guard. The repos are
-  threaded into the single `check_explicit_load_head` call site in `SkillInjectionService`.
-- **M2** made the **marker contract converge**. The guard's spec
-  (`skill_load_head_guard_markers.json`) held a 9-item fence vocabulary for lane-disk-sweep while the
-  sibling spec the S1 resolver reads (`destructive_marker_spec.json`) already held the canonical **12**
-  (ten `<!-- BEGIN ADDED ... -->` lead-ins + the two untagged lead-ins `MANDATORY COLUMN` and
-  `THE SECOND READER`, pinned to generation 10 / row `2f735f66`). M2 replaced the 9 with the 12,
-  added `pinned_row_id` / `pinned_generation`, and repointed `source_of_truth["lane-disk-sweep"]` at the
-  digest-pinned fixture. The trailing newline the archived patch dropped was restored.
-- **M3** committed the **Q1-Q5 soundness proof** (997 lines) and repaired two prose blocks the merge
-  made stale.
-- **M4** fixed the **defect this unit introduced** (see below) and pinned the defect class.
+**F1 (BLOCKING) — the two halves elected the reference head by DIFFERENT rule sets. CLOSED.**
+The guard applied the P5 open-A/B belt and no status rule; the resolver applied `status=='active'` and
+no belt. With a skill in an open A/B group the belt excluded BOTH A/B rows, the guard's head fell back
+to the stale `generation=0` clone, and the resolver-delivered arm became `generation_mismatch` -> the
+guard TYPED-REFUSED a body the resolver had deliberately upgraded.
+The fix is **ONE shared rule set in ONE home**: the guard's `is_shared_head_candidate` (servable +
+not-excluded-from-injection + the P5 belt + an optional `active_only` flag), which BOTH halves elect
+through — the resolver delegates via `_is_head_candidate(active_only=True)`. There is no second copy
+of the rule anywhere, and no import cycle (AST-pinned).
+The **ruling-A reconciliation** is the load-bearing part: the guard's typed refusal is now
+**DIRECTION-AWARE** — a served body NEWER than the head (`generation_delta < 0`) is the cohort running
+forward, so it is REPORTED and **never refused**; backward/divergent still refuse. That closes the
+reviewer's harm unconditionally, before any call-site wiring.
+Then R4 made the resolver's belt **LIVE at the three production call sites** (P1 `skill_clone_service`,
+P2 `skill_injection_service`, P6 `context_messages`), because R1 disclosed that its acceptance only
+held when the repositories were passed by hand — in production P1/P2/P6 passed neither. P1 needed an
+optional keyword-only `ab_test_repo` on `SkillCloneService` (default `None` => today's exact
+behaviour) plus ONE construction line in `daemon/manager.py`; P2 already held `self._ab_test_repo`;
+P6 reads `manager._skill_ab_test_repo`. The manager init order is verified in the tree and pinned by a
+test (`_skill_ab_test_repo` is created at `manager.py:3122`, inside the same block that constructs the
+clone service at `:3255`).
 
-### The defect this unit introduced — found at integration, fixed before the tip was frozen
+**F2 (BLOCKING) — the guard could not observe the BACKWARD case. CLOSED.**
+The resolver ran BEFORE the guard observed (`served=selected`), so the guard's
+`SKILL_STALE_DESTRUCTIVE_HEAD` was unreachable for the backward case that motivated the arc and its
+mismatch counter/event never fired for it. The seam now captures the **pre-selection** body (the row
+the name resolution started from, before the servable gate / S1 resolution substitutes it) and hands
+it to the guard as `pre_selection_body`. The guard compares it against the **same** elected head in
+**one** resolution, emits its own detection line (event `skill_explicit_load_pre_selection_mismatch`),
+and carries it on the report as `pre_selection_outcome` / `pre_selection_mismatch_kind`. The
+guard's `refusal` remains about the **served** body only — a stale pre-selection body never refuses a
+fresh served body.
+
+**F3 (REQUIRED) — the composed test. DONE.**
+`tests/unit/services/test_skill_guard_composed.py` goes END-TO-END through `inject_explicit_skill`
+**with the clone service wired** (the guard's own end-to-end tests use `make_service(skill_repo=repo)`
+and never put S1 in the chain; the S1 tests call the resolver directly — so neither half alone could
+observe the arc's case). It asserts the FRESH body is delivered (`ids == ["gen3"]`) AND the stale-body
+detection is recorded (`get_head_mismatch_total() >= 1`).
+
+**F4 — the refusal was opaque. BOTH halves CLOSED.**
+P1: the operator log said *"Skill 'X' not found in project ... or skill bank"* for a skill that WAS
+found and was REFUSED. It now distinguishes **found-but-REFUSED** (naming the typed token and the
+reason) from **not found**. The agent-visible refusal envelope text is unchanged.
+P6: the auto-load row was dropped **silently**. It is now dropped with an operator-visible WARNING at
+the drop site naming the skill, the scope and the refusal's own S1 reason — never a "not found" story —
+and the counter is homed in `daemon/services/skill_injection_metrics.py`, the codebase's own home for
+that shape. What is SERVED is unchanged (fail-closed) and the agent-visible block is byte-identical.
+
+**F5 — an undisclosed hot-path cost. CLOSED, with its cost stated.**
+`gather_family_rows` issued the cross-scope `list_by_name_all_scopes` query BEFORE the registry gate —
+a cross-scope query per auto-load skill, for every skill, on every message. The gather is now gated on
+`is_destructive_class_skill`, so a non-registry skill never pays it.
+**THE STATED COST:** a non-registry skill loses its cross-scope classification entirely (no
+`head_unavailable_no_scope_head` other-scope tail, no `OTHER_PROJECT` classification) — warn-only
+observability. S1 never changed such a selection, and the guard's own cross-scope reporting is
+unaffected.
+
+**F6 — the belt blocked the event loop. CLOSED.** The P5 belt called the **sync** `get_by_group` /
+`get_ab_variants` from the guard's async path; the guard now resolves through `asyncio.to_thread`.
+The "both repos required" rule and the "a failure inside `is_open_ab_shadowed` degrades to
+not-shadowed" rule are unchanged and pinned.
+
+**F7 — the marker-spec token was split across two modules. CLOSED.** The guard emitted
+`marker_spec_unavailable` while the resolver's internal helper returned `unresolved-by-seam`. Both now
+use `marker_spec_unavailable`. The assertion that pinned the old literal lived in
+`tests/unit/services/test_destructive_marker_spec.py` — a file **NEW in this unit**, so unifying it
+touched no pre-existing test.
+
+### The defect this unit INTRODUCED — found at integration, fixed before the tip was frozen
 
 `daemon/services/skill_head_selection.py::_resolve_rows` (the S1 resolver's R8 branch) logged the
 served-head verdict with a format string carrying **ten `%s` conversions and nine positional
-arguments**, and the arguments were **misaligned from position 6** — `scope=%s` consumed `scope_class`,
-so the real serving scope was never printed. The fault was not cosmetic: `resolve_for_serving` is
-fail-soft, so the emit-time `TypeError` was swallowed and the resolution silently degraded to
-`reason=resolution_error` / `action=SERVE_SERVED` — **the resolver stopped resolving without saying
-so**. It was also **order-dependent**: the INFO branch only formats when the module logger is enabled,
-so the defect surfaced only when a sibling suite had already turned INFO logging on (6 reds of
-`test_skill_head_selection.py` in a full-directory run; the suite passed in isolation).
-
+arguments**, and the arguments were **misaligned from position 6** — `scope=%s` consumed
+`scope_class`, so the real serving scope was never printed. The fault was not cosmetic:
+`resolve_for_serving` is fail-soft, so the emit-time `TypeError` was swallowed and the resolution
+silently degraded to `reason=resolution_error` / `action=SERVE_SERVED` — **the resolver stopped
+resolving without saying so**. It was also **order-dependent**: the INFO branch only formats when the
+module logger is enabled, so the defect surfaced only when a sibling suite had already turned INFO
+logging on (6 reds of `test_skill_head_selection.py` in a full-directory run; the suite passed in
+isolation).
 This defect is **introduced by the landing, not inherited**: `daemon/services/skill_head_selection.py`
-does not exist on `origin/latest` (measured: `git ls-tree -r --name-only origin/latest | grep -c
-skill_head_selection.py` -> **0**); the file arrives with this unit. The fix is one inserted argument —
-`project_id` as the sixth argument, so `scope=%s` consumes the serving scope (`project_id` IS the
-serving scope in that module; every other envelope there passes `serving_scope=project_id`, and there
-is no variable named `scope` anywhere in the file). The format string, the log level and every other
-statement are untouched.
+does not exist on `origin/latest` (measured: 0 hits); the file arrives with this unit. The fix is one
+inserted argument — `project_id` as the sixth argument, so `scope=%s` consumes the serving scope
+(`project_id` IS the serving scope in that module; every other envelope there passes
+`serving_scope=project_id`, and there is no variable named `scope` anywhere in the file). The format
+string, the log level and every other statement are untouched.
 
-### WHAT WAS RE-DERIVED during the replay (the three-way resolution, by intent)
+### A regression the FIX ROUND introduced — caught at integration, fixed
 
-The archived delta is a **unique +226/-158 working-tree layer** that is reachable from **NO git ref**;
-it survived only as a patch file. It applied cleanly to 2 of its 4 files and conflicted on 2. The
-resolution was by intent, not by taking a side:
+R2's seam capture made the mismatch counter read **2 instead of 1** in two of the guard's own rows:
+the pre-selection body and the served body were the **same** stale row, so one physical staleness was
+observed twice. Neither module could see it alone (R1's branch was green because R2's seam was not
+merged into it). The counter now counts **LOADS with a mismatch**, at most one bump per explicit load:
+the pre-selection EMIT is suppressed when the served verdict is already a mismatch, and KEPT otherwise
+(the backward case, where the pre-selection observation is the only evidence). The report fields stay
+computed and truthful. **No assertion was changed** — the implementation was.
+
+### WHAT WAS RE-DERIVED during the replay (resolved by intent, not by taking a side)
+
+The archived delta is a **unique +226/-158 working-tree layer** reachable from **NO git ref**; it
+survived only as a patch file. It applied cleanly to 2 of its 4 files and conflicted on 2.
 
 1. **The delta's re-added local destructive-class map was DROPPED.** The patch re-introduces
    `DESTRUCTIVE_SKILL_CLASS_EXECUTES`, `DESTRUCTIVE_SKILL_CLASS_DELEGATING`,
@@ -144,27 +244,26 @@ resolution was by intent, not by taking a side:
    `classify_destructive_capability` and `destructive_class_keys` into `skill_load_head_guard.py` —
    while its own comment says the map "now lives in `daemon/services/skill_class_registry.py` — the ONE
    enumeration surface, imported by this module and by the selection resolver". The tree ALREADY did
-   that: the module imports those names from `.skill_class_registry`. Keeping both would have created
-   two sources of truth for the skill->class map — precisely the defect that registry exists to
-   prevent. **Resolution: keep the import, drop the duplicated table, keep the delta's improved prose.**
-   (The archived patch's own post-image is internally inconsistent here: it adds the table and the
-   "MOVED ... IMPORTED below" prose but no import. Filed as anomaly `cf5aced0`.)
+   that. Keeping both would have created two sources of truth for the skill->class map — precisely the
+   defect that registry exists to prevent. **Resolution: keep the import, drop the duplicated table,
+   keep the delta's improved prose.**
 2. **The token vocabulary was RE-DERIVED past the delta's literal content.** The delta left the guard
-   with TWO spellings for ONE condition (`PROTECTION_MARKERS_STATUS_UNRESOLVED` = "unresolved-by-seam",
-   `PROTECTION_MARKERS_UNRESOLVED_BY_SEAM` = "marker_spec_unavailable"), and both feed the SAME report
-   (`protection_markers_status` vs `missing_protection_markers`). The canonical token in this codebase
-   is "marker_spec_unavailable" (`skill_head_selection.REASON_MARKER_SPEC_UNAVAILABLE`, and the
-   description in `destructive_marker_spec.json`). **Resolution: one spelling — "marker_spec_unavailable"
-   — for both guard constants plus the three new aliases.** No consumer breaks: the only other literal
-   consumer of the old string in the repo is `tests/unit/services/test_destructive_marker_spec.py:192`,
-   which pins the **resolver's** internal helper (a different module's function), untouched.
-3. **`source_of_truth` was RE-POINTED and the exemplar body CHANGED** — see Q2. This is a behavioural
-   change to a **pre-existing test's subject body** and is reported as a finding, not a quiet rewrite.
-4. **The delta's import-block blank-line removal was NOT forced** — the newer code had already reshaped
-   that area; the intent (a tidy import block) was already satisfied.
+   with TWO spellings for ONE condition, both feeding the SAME report. The canonical token in this
+   codebase is `marker_spec_unavailable`. **Resolution: one spelling — for both guard constants plus the
+   three new aliases**, and in F7 the resolver's helper was brought onto the same spelling.
+3. **`source_of_truth` was RE-POINTED and the exemplar body CHANGED** — see Q2. A behavioural change to
+   a **pre-existing test's subject body**, reported as a finding, never a quiet rewrite.
+4. **The delta's import-block blank-line removal was NOT forced** — the newer code had already
+   reshaped that area; the intent was already satisfied.
 5. **The guard's "SOURCE (per entry ...)" docstring was RE-DERIVED** to name the pinned head row
    `2f735f66` (generation 10, `__system_default__` project `71931ae0`), its frozen fixture and the
-   canonical 12, instead of the old template path and the old fence vocabulary.
+   canonical 12.
+
+**The REVIEWER independently re-derived two of these and confirmed the third** — (a) that the delta
+really dropped the duplicated class table into the new leaf, (b) the token unification, and (c) that
+the delta's own inconsistency (it added the table AND the "MOVED ... IMPORTED below" prose but no
+import) was correctly resolved to **one enumeration surface**. That confirmation is recorded here as
+the reviewer's, not the developer's.
 
 ### Q1 — dead fields? (ANSWERED)
 
@@ -178,8 +277,6 @@ lose the only statement of which body the 12 markers describe. Pinned in
 
 ### Q2 — is the marker contract WEAKENED? (ANSWERED: NO — it is CONVERGED)
 
-Three independent measurements:
-
 - **(a) Convergence.** The guard spec's `skills["lane-disk-sweep"]` is **LIST-IDENTICAL** (order and
   content) to `destructive_marker_spec.json`'s canonical 12; the set-difference is EMPTY in both
   directions. The branch alone carried two divergent specs — the guard checking a superseded 9-item
@@ -191,67 +288,73 @@ Three independent measurements:
   `agents/ari/skills-template/resource-threshold-response.md`. The live template
   `agents/maintenancer/skills-template/lane-disk-sweep.md` also carries **12/12** — but it does NOT
   carry `tmp-first-level-unattended`, which is exactly why the branch half alone was RED.
-- **(c) The `source_of_truth` consumer.** A repo-wide grep of `daemon/`, `scripts/`, `agents/`,
-  `tests/` finds the key at: the markers JSON's own definition, the sibling spec's own key, and
-  **`tests/unit/services/test_skill_load_head_guard.py:843` — the ONLY consumer**, which reads
-  `repo_root / payload["source_of_truth"][skill]`. **Zero production `.py` hits. The repoint is
-  TEST-ONLY; the runtime is unaffected.**
+- **(c) The `source_of_truth` consumer — CORRECTED COUNT.** A repo-wide grep of `daemon/`, `scripts/`,
+  `agents/` and `tests/` finds the key at: the markers JSON's own definition, the sibling spec's own
+  key, the guard's prose (`skill_load_head_guard.py:737`), and **TWO test files** —
+  `tests/unit/services/test_skill_load_head_guard.py:843` AND
+  `tests/unit/services/test_skill_head_guard_soundness.py`. The earlier handoff said "the ONLY
+  consumer"; that was one short. **The production claim still holds: zero runtime readers** — the
+  repoint is TEST-ONLY and the runtime is unaffected.
 
 **So: the repoint changes WHAT BODY THE TEST uses as the exemplar (the digest-pinned head row instead
 of the live seeding template), not what the runtime checks.** The runtime guard still checks the SERVED
-body against the pinned 12. What changes is the test's reference artifact — and it changes to the
-artifact the spec itself DEFINES (the pinned head), rather than to a different artifact (the template)
-that advances independently. The scope change is real and is recorded under `## Known risks`: a later
-edit of the live template is no longer re-checked against the marker set. The alternative (checking the
-live template) is what produced the red.
+body against the pinned 12. The test's reference artifact changes to the one the spec itself DEFINES
+(the pinned head) rather than to a different artifact (the template) that advances independently. The
+scope change is real and is recorded under `## Known risks`: a later edit of the live template is no
+longer re-checked against the marker set. The alternative (checking the live template) is what produced
+the red.
 
 **The pre-existing test whose subject changed** —
 `test_skill_load_head_guard.py::TestTheDestructiveRegistry::test_every_marker_is_present_in_its_canonical_body`
-— was RED at the branch half and is GREEN now, with **no assertion rewritten**. The ONLY assertion
-change in the whole unit is the archived delta's own 5-line hunk. Reported as a finding, not a quiet
-rewrite.
+— was RED at the branch half and is GREEN now, with **no assertion rewritten**. The only assertion
+change in the whole unit is the archived delta's own 5-line hunk.
 
 **The two destructive skills are checked on different vocabularies — and that is coherent.** Each skill
-has its OWN marker list, keyed by its own body: lane-disk-sweep's list is its own protection-marker
-vocabulary; worktree-reclaim's list is its own fence vocabulary; resource-threshold-response's is its
-own pointer vocabulary. They are different contracts over different bodies, and both remaining bodies
-were measured to carry their own list in full (9/9 and 4/4). The single spec file is a map keyed by
-skill name, not one shared vocabulary.
+has its OWN marker list, keyed by its own body; they are different contracts over different bodies, and
+both remaining bodies were measured to carry their own list in full (9/9 and 4/4). The spec file is a
+map keyed by skill name, not one shared vocabulary.
 
-### Q3 — P5 belt vs S1 resolver: conflict or complement? (ANSWERED: COMPLEMENTARY)
+### Q3 — P5 belt vs S1 resolver: conflict or complement? (ANSWERED, and CORRECTED)
 
-The two rules operate on **disjoint predicates at two different seams**:
+**CORRECTION — the earlier handoff claimed the two predicates are "disjoint". They are NOT disjoint in
+the strict set-theoretic sense: a row can be excluded by BOTH.** The unit's own test says so
+(`test_skill_head_guard_soundness.py:625-631`). What was actually proven, and what the earlier handoff's
+table hid, is this:
 
-| | predicate | seam |
-|---|---|---|
-| **S1** (`skill_head_selection._is_head_candidate`) | `status == "active"` AND servable — an `ab_testing` **arm** is never a head | WHICH BODY IS SERVED |
-| **P5 belt** (`skill_load_head_guard.resolve_head_with_scope_class`) | `is_open_ab_shadowed(row, skill_repo, ab_test_repo)` — an **ACTIVE** row in an open A/B group with >= 2 same-name active variants | WHICH ROW IS THE REFERENCE HEAD |
-
-Neither subsumes the other, proven **in both directions**: a row can be excluded by one and not the
-other, in either direction. The belt catches a class S1 misses (an active-but-R1-shadowed row); S1
-catches a class the belt misses (an `ab_testing` arm that is not R1-shaped). The **degrade path** is
-also proven: when EVERY candidate is shadowed the guard elects **no** reference head and reports an
-unresolved / head-unavailable outcome — it does **NOT** refuse the load and does **NOT** raise; and
-when the repos are absent the belt is skipped entirely (no fabrication). Proven in
-`tests/unit/services/test_skill_head_guard_soundness.py`, **mutation-proven**: neutralising the belt
-turns the new suite red in exactly 3 places, dropping `_skill_repo` from `__init__` in exactly 2,
-dropping the forwarding inside `check_explicit_load_head` in exactly 2.
+- **Non-subsumption is proven in BOTH directions**: S1's `status=='active'` rule excludes a row the
+  belt admits, and the belt excludes a row S1's rule admits. Neither rule subsumes the other.
+- **THE LOAD-BEARING ASYMMETRY: the belt lived only in the OBSERVER.** `skill_head_selection._resolve_rows`
+  had no belt and carried a `status=='active'` rule the guard lacked. The belt constrained the
+  observer, never the decider. **That asymmetry WAS F1, and F1 is now closed:** one shared rule set
+  (`is_shared_head_candidate`), both halves elect through it, and the belt is live at all three
+  production call sites.
+- The **degrade path** is proven: when EVERY candidate is shadowed the guard elects **no** reference
+  head and reports an unresolved outcome — it does **NOT** refuse and does **NOT** raise; when the
+  repositories are absent the belt is **skipped, never fabricated**, and the row
+  `test_the_belt_is_skipped_when_the_ab_test_repo_is_absent` pins that on BOTH halves (and states
+  plainly that in that state the halves may still differ, because of the resolver's own `active` rule —
+  an `ab_testing` arm is never the head the resolver delivers).
 
 ### Q4 — the `source_of_truth` consumer (ANSWERED)
 
-See Q2(c). The read path is the repointed fixture, and it is the only consumer. Asserted in the
-soundness file.
+See Q2(c). The read path is the repointed fixture; there are **two** test consumers and **zero**
+production consumers. Asserted in the soundness file.
 
-### Q5 — does the threading hold on the merged tree? (ANSWERED: CONFIRMED, not assumed)
+### Q5 — does the threading hold on the merged tree? (ANSWERED, with one gap recorded)
 
-`SkillInjectionService.__init__` sets `self._ab_test_repo` (:321) and `self._skill_repo` (:322);
-`is_open_ab_shadowed` was ALREADY used in that module (:719, import :154) before this unit, so the
-delta's threading adds no new dependency; `check_explicit_load_head` has exactly **ONE** call site
-(:930, inside `_observe_explicit_body` — the funnel for all three explicit-load classes), so the
-threading reaches the whole explicit-load path; and `_rows_for_name_all_scopes` (:774) calls
-`SkillRepository.list_by_name_all_scopes(name)` — "filter is on name ONLY. No project_id, no status,
-no is_active filter" (`repository.py:738-758`) — so the rows span ALL scopes, which the guard's scope
-rule depends on. A runtime spy proves both repos actually reach `resolve_head_with_scope_class`.
+`SkillInjectionService.__init__` sets `self._ab_test_repo` and `self._skill_repo`; `is_open_ab_shadowed`
+was already used in that module before this unit; `check_explicit_load_head` has exactly **one** call
+site (the funnel for all three explicit-load classes); `_rows_for_name_all_scopes` uses the name-only
+cross-scope lister, so the rows span ALL scopes, which the guard's scope rule depends on. A runtime spy
+proves both repositories reach `resolve_head_with_scope_class`, and R4's tests read the elected head off
+the resolution each CALL SITE actually produced and compare it with the guard half's head — ids EQUAL at
+P1, P2 and P6.
+**GAP, recorded by the reviewer and NOT closed:** Q5 covers the GUARD's threading. It does **not** cover
+the S1 threading at P6, where the auto-load site reaches into `manager._skill_clone_service._skill_repo`
+— a **private attribute of another object** — with a `manager._skill_repo` fallback. R3 made that
+reach-in *observably safe* (a repository that cannot be resolved now warns and is counted under
+`auto_load_guard_repository_unresolved`, so a missing repository is never reported as a missing head) but
+did **not** restructure it.
 
 ### The held-out half — `docs/skill-bodies-s3/**` (the front door's upward carry)
 
@@ -263,19 +366,20 @@ rule depends on. A runtime spy proves both repos actually reach `resolve_head_wi
 bytes**, staged corrected evidence-write skill bodies plus a MANIFEST. It is **a different lane's
 content**, from 3 commits of the "skill-bodies-s3" lane dated 2026-12-24: `92dc0412b` (stage 11
 corrected evidence-write bodies), `d340b5f44` (drop undefined INSTALL_ROOT/--install-root),
-`6351ce9b6` (body 09 adopts the seam's emitted target).
+`6351ce9b6` (body 09 adopts the seam's emitted target). (The brief's "~1,535 lines" was low; the
+measured figure is 1,724.)
 
 **Does anything reference it?** **NO.** `git grep -c "skill-bodies-s3" 6351ce9b6` -> **0 hits**; no
 daemon code, test, script, agent or plugin path points at `docs/skill-bodies-s3/`. It is inert
 document-only content.
 
 **The exclusion is REAL, not cosmetic.** It was excluded by **skipping the three docs-only commits**
-during the cherry-pick — not by merging and then `git rm`-ing. Proof:
+during the cherry-pick — not by merging and then `git rm`-ing. Verified on the final tip:
 `git rev-list --objects feature/skill-load-head-guard-rescue | grep -c skill-bodies-s3` -> **0** (the
-blobs never entered the integration branch's object graph) and `git log --oneline -- docs/skill-bodies-s3/`
-on that branch -> **EMPTY**. The three cherry-picked commits touch **0** `docs/` paths. The live
-template `agents/maintenancer/skills-template/lane-disk-sweep.md` — a DIFFERENT artifact — is untouched
-and still present.
+blobs never entered the object graph), `git ls-tree -r --name-only HEAD | grep -c skill-bodies-s3` ->
+**0**, and `git log --oneline -- docs/skill-bodies-s3/` on that branch -> **EMPTY**. The three
+cherry-picked commits touch **0** `docs/` paths. The live template
+`agents/maintenancer/skills-template/lane-disk-sweep.md` — a DIFFERENT artifact — is untouched.
 
 **Nothing is lost.** `git ls-tree -r --name-only refs/heads/fix/skill-load-active-head-guard | grep -c
 skill-bodies-s3` -> **12**, and that ref is **UNTOUCHED at `6351ce9b6`** (left in place deliberately; it
@@ -284,96 +388,138 @@ is the second copy of the unpublished commits). The archived delta is unaffected
 
 **What it would take to land it cleanly.** It is document-only and **independently landable** — it
 needs its own decision on whether staged skill bodies belong in mainline. It can be dropped or landed
-with **zero coupling** to this arc. The rich committed `.meta.json` sidecar rides with the guard half
-(the archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT used).
+with **zero coupling** to this arc. The rich committed `.meta.json` sidecar rides with the unit (the
+archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT used).
 
 ## What is UNTESTED
 
 **Per module:**
-- **M1** — the P5 belt's real-DB path (the repos were duck-typed doubles; no live Postgres A/B group
-  was exercised); the belt's event-loop cost under a live A/B group; no daemon boot / runtime exercise
-  of the explicit-load seam.
-- **M2** — the full `tests/unit/services/` directory timed out at 580 s in-module, so other service
-  tests were unverified against its change in-module (closed at integration — see `## How to verify`);
-  no live-DB exercise; the live row was not re-verified (the fixture's digest sidecar is the evidence).
+- **M1** — the P5 belt's real-DB path (duck-typed doubles only; no live Postgres A/B group); the belt's
+  event-loop cost under a live A/B group; no daemon boot of the explicit-load seam.
+- **M2** — the full `tests/unit/services/` directory timed out at 580 s in-module (closed at
+  integration); no live-DB exercise; the live row was not re-verified (the fixture's digest sidecar is
+  the evidence).
 - **M3** — nothing in its own deliverable; the whole-directory sweep's residual failures were not
   re-verified at its base (closed at integration by the `origin/latest` comparison).
-- **M4** — the 102 residual failures / 5 errors in its whole-directory sweep are pre-existing
-  lineage-pin and environment-sensitive tests (none touch its files); it did not investigate them.
-  The behavioural pin depends on pytest's `LogCaptureHandler` re-raising at emit time
-  (`logging.raiseExceptions=True`, the default) — confirmed empirically in this environment.
+- **M4** — the residual failures / errors in its whole-directory sweep are pre-existing and it did not
+  investigate them; the behavioural pin depends on pytest's `LogCaptureHandler` re-raising at emit
+  time (`logging.raiseExceptions=True`, the default) — confirmed empirically in this environment.
+- **R1** — no live-daemon / real-DB run; the F1 acceptance passes the repositories to BOTH halves
+  explicitly, and R4's call-site tests are what cover the production shape.
+- **R2** — the end-to-end detection assertion could not pass in its own tree (the guard half had not
+  merged); it was verified by the DEVELOPER on the merged tree and is green there.
+- **R3** — the new log line and counter were exercised ONLY through unit doubles; the live log sink
+  (stderr + rotating file) was not observed end-to-end; the live manager shape
+  (`manager._skill_clone_service._skill_repo`) was not exercised at runtime; a real skill row with an
+  empty body was not exercised against the store; no interaction measurement with the S1 counters.
+- **R4** — no live-daemon boot (no store contact, no daemon restart, no network); the manager wiring is
+  pinned by source/order assertions, not by constructing an `InstanceManager`; no belt behaviour was
+  exercised against a live DB.
 
 **Integration seams this lane created (the honest part):**
-- **The three-way replay's prose resolutions** (the docstring re-derivation, the token unification, the
-  import-block intent) are reviewed by eye, not proven by a test. The token unification changes an
+- **The replay's prose resolutions** (the docstring re-derivation, the token unification, the
+  import-block intent) are reviewed by eye, not proven by a test. The token unification changed an
   **operator-visible report field's value** (`protection_markers_status`: "unresolved-by-seam" ->
   "marker_spec_unavailable"); no in-repo consumer breaks, but an **out-of-tree** consumer (an operator
   log scraper, a POK row) matching the old literal would now read the new one.
-- **The `source_of_truth` repoint is asserted for the ONE known consumer.** The guarantee "no
-  production consumer" rests on a repo-wide grep at a point in time, not on a mechanism that would
-  fail loudly if a consumer were added later.
-- **The whole-directory comparison was run on `a93e52b25` as the unit's base and re-run on the final
-  base `cffc72735`**; the trunk moved during the commission, so the comparison is anchored to a named
-  base, not to a moving target.
+- **The `source_of_truth` repoint is asserted for the TWO known test consumers.** The guarantee "no
+  production consumer" rests on a repo-wide grep at a point in time, not on a mechanism that would fail
+  loudly if a consumer were added later.
+- **The whole-directory comparison is anchored to a named base** (`cffc72735`), not to a moving target;
+  the trunk moved twice during the commission.
 - **No live-database, no daemon boot, no running-daemon exercise** of the guard on the real
   explicit-load seam. Every guard exercise is at the unit level with doubles.
 - **The `__system_default__` scope is exercised by unit doubles only** — no live row from
   `71931ae0-0f25-5fbf-853b-2a78cc978d7e` was read.
+- **The pre-selection capture costs one extra indexed row lookup per explicit load**
+  (`get_by_name(project_id, name, 0)` before the clone-on-miss call). Bounded, and on the explicit path
+  only — but it is new work on a hot seam. The F4 branch adds a second such lookup, on the refusal path
+  only.
 
 ## Known risks
 
-1. **The marker set is now a FROZEN snapshot pinned to generation 10 / row `2f735f66`.** A later edit of
-   the live template is **not** re-checked against it. The runtime guard is unaffected (it checks the
-   SERVED body, not the template), but the test's exemplar is the pinned head. If the template gains a
-   new protection marker, the spec will not know about it until someone re-pins it. **Mitigation:** the
-   spec carries `pinned_row_id` + `pinned_generation` precisely so a re-pin is an explicit, dated act.
+1. **The marker set is a FROZEN snapshot pinned to generation 10 / row `2f735f66`.** A later edit of the
+   live template is **not** re-checked against it. The runtime guard is unaffected (it checks the SERVED
+   body, not the template), but the test's exemplar is the pinned head. **Mitigation:** the spec carries
+   `pinned_row_id` + `pinned_generation` precisely so a re-pin is an explicit, dated act.
 2. **The pre-existing test's subject body changed** (Q2). Reported as a finding; not a quiet rewrite.
-3. **The `unresolved-by-seam` / `marker_spec_unavailable` vocabulary is still split across two modules.**
-   The guard reports "marker_spec_unavailable"; the resolver's internal helper
-   `skill_head_selection.marker_spec_status()` still returns "unresolved-by-seam" — pinned by the
-   pre-existing literal assertion at `tests/unit/services/test_destructive_marker_spec.py:192`, which
-   C4 forbids rewriting. The **user-visible** token is consistent (the resolver's envelope reason is
-   `REASON_MARKER_SPEC_UNAVAILABLE` = "marker_spec_unavailable"); only the internal helper differs.
-4. **The P5 belt calls SYNCHRONOUS repository methods (`get_by_group`, `get_ab_variants`) from the
-   guard's synchronous resolver, which the explicit-load seam runs on the event loop.** Bounded:
-   `is_open_ab_shadowed` returns early for a row with no `ab_test_group` (no DB call), so only
-   A/B-participating rows pay the read — but a live A/B group would add two DB round-trips per
-   explicit load on the event loop. The serving path wraps its resolver in `asyncio.to_thread`; the
-   guard's does not. **This is the delta's design, faithfully replayed** — worth the reviewer's eye.
-5. **The defect M4 fixed was introduced by this unit** (the S1 resolver arrives with it). It was
-   order-dependent and therefore invisible to isolated runs — the 31-suite set passed it. It was found
-   only by a whole-directory sweep. **Any future whole-directory sweep is the only thing that will catch
-   this class here**, which is why the AST arity pin + the behavioural pin were added.
-6. **Three pre-existing reds are NOT fixed and NOT re-pinned** (C4). They are identical in count and
-   cause on `origin/latest`:
-   - `tests/unit/services/disk_watchdog/test_skill_head_guard.py` — **2 failed, 17 passed**
-     (`test_actuator_hook_no_spend`, `test_dispatch_seam_pin_raising_lister`): the refusal text is
-     `'refused: host facts unresolved - protected set unknown (fail-closed; no destructive reclaim)'`
-     instead of the expected `STALE_SKILL_HEAD` / `SKILL_HEAD_UNKNOWN`.
-   - `tests/unit/test_disk_class_budget.py` — **3 failed, 42 passed**: POLICY TRIPWIRE DISARMED — the
-     live policy frontmatter is `1.3.4` while `EXPECTED_POLICY_VERSION` is `1.3.3`. The guard half
-     touches `disk_class_budget.py` but leaves `EXPECTED_POLICY_VERSION` **unchanged**, and the fence
-     forbids a floor re-pin.
-   - `tests/unit/test_blueprint_scope.py` — **2 failed, 44 passed**: derived 60 receivers, expected 56
-     — a receiver-count drift unrelated to the skill path.
-7. **The trunk moved twice under this commission** (`d2a657f5` -> `a93e52b25` -> `cffc72735`). The
-   prepared tip is a descendant of `cffc72735`, but the tip MUST be re-verified immediately before the
-   push; if it moved again, merge and re-run the suites — never force.
-8. **The whole-directory sweep's residual 102 failures / 5 errors are pre-existing** (identical count on
-   `origin/latest`), but they are NOT individually attributed file-by-file in this handoff; the
-   comparison is by SET and COUNT. The 5 errors are the postgres legs gated on `PG_TEST_PASSWORD`.
-9. **`skill_head_selection.py` and `skill_load_head_guard.py` are new hot-path modules** (1,314 and
-   1,875 lines) landing in one commit alongside a 1,850-line test file. The reviewer should read them as
-   new code, not as a modification.
+3. **BEHAVIOUR CHANGE under an open A/B group — disclosed by R4, not smoothed over.** Threading the
+   belt at the three call sites changes what production elects: the reference head becomes the
+   `generation=0` clone rather than the group's own active row. That IS the F1 convergence with the
+   guard half — it is **not** a no-op, and a reviewer should read it as a deliberate change of the
+   reference head under A/B.
+4. **A degraded state remains reachable at P6.** `manager._skill_ab_test_repo` is set in both `__init__`
+   branches, so after a successful init it can never be *absent* — only `None`, and then the clone
+   service is `None` too. It is absent only for a manager double or a partially-initialised manager: the
+   belt is then skipped (never fabricated), which means the resolver's half would elect the open-A/B
+   group's own row while the guard's half (belted) elects the belt-fallback row — the exact divergence
+   F1 closed, in a degraded state. Not a wrong answer, but not the converged one either.
+5. **The P5 belt calls SYNCHRONOUS repository methods from the guard's synchronous resolver, which the
+   explicit-load seam runs on the event loop.** F6 moved the resolution through `asyncio.to_thread`, so
+   the DB reads leave the loop; the remaining cost is bounded (the belt returns early for a row with no
+   `ab_test_group`).
+6. **The `unresolved-by-seam` / `marker_spec_unavailable` vocabulary is now unified across the two
+   modules** (F7) — but the constant NAME `PROTECTION_MARKERS_UNRESOLVED_BY_SEAM` still carries the old
+   spelling while its VALUE is the new one. A name/value mismatch kept for API compatibility.
+7. **The mismatch counter now counts LOADS, not OBSERVATIONS.** The suppression gate mirrors `_emit`'s
+   mismatch branch exactly; if a future verdict kind starts bumping the same counter, the gate must be
+   widened with it. It is one branch in one place today.
+8. **The `context_messages.py` 3000-line ceiling pin is RED — and it was ALREADY red at the trunk.**
+   The trunk's file is **3557** lines (the pin is `tests/unit/services/test_context_module_split.py::test_context_messages_is_under_three_thousand_lines`);
+   this unit's tip carries it at **3783**. The unit did not flip a green to red, but it moved a file that
+   is already 19% over its ceiling. R3 moved the counter machinery into `skill_injection_metrics.py` to
+   cut its own addition from +184 to +129. **A module-split lane should extract the P6 auto-load block
+   (seam + drop ledger) into its own module.** Not fixed here; not re-pinned.
+9. **The dropped row's id REMAINS in the auto-load block's `auto_load_skill_ids` metadata** (the ids
+   come from the fetch, not the drop). Not changed — it is metadata, not agent-visible content, and
+   changing it would alter dedup/REPLACE bookkeeping. Disclosed, not closed.
+10. **In the repo-unresolved case the P6 row is still DROPPED (fail-closed) while the S1 token says "no
+    head"** — the P6 reason plus `s1_reason=` in the detail is the corrective; an operator reading only
+    the S1 counter still sees the "head" story.
+11. **A body-less skill logs a WARNING per message assembly** (drop-path logging is sanctioned by the
+    brief; no dedupe/rate-limit was added).
+12. **THREE pre-existing reds are NOT fixed and NOT re-pinned** (C4). Identical in count and cause on
+    `origin/latest`:
+    - `tests/unit/services/disk_watchdog/test_skill_head_guard.py` — **2 failed, 17 passed**: the
+      refusal text is `'refused: host facts unresolved - protected set unknown (fail-closed; no
+      destructive reclaim)'` instead of the expected `STALE_SKILL_HEAD` / `SKILL_HEAD_UNKNOWN`.
+    - `tests/unit/test_disk_class_budget.py` — **3 failed, 42 passed**: POLICY TRIPWIRE DISARMED — the
+      live policy frontmatter is `1.3.4` while `EXPECTED_POLICY_VERSION` is `1.3.3`. The unit touches
+      `disk_class_budget.py` but leaves `EXPECTED_POLICY_VERSION` **unchanged**, and the fence forbids a
+      floor re-pin.
+    - `tests/unit/test_blueprint_scope.py` — **2 failed, 44 passed**: derived 60 receivers, expected 56.
+13. **The trunk moved twice under this commission** (`d2a657f5` -> `a93e52b25` -> `cffc72735`). The
+    prepared tip is a descendant of `cffc72735`, but the tip MUST be re-verified immediately before the
+    push; if it moved again, merge and re-run the suites — never force.
+14. **The whole-directory sweep's residual 102 failures / 5 errors are pre-existing** (identical node IDs
+    on `origin/latest`), but they are NOT individually attributed file-by-file here; the comparison is by
+    SET and COUNT. The 5 errors are the postgres legs gated on `PG_TEST_PASSWORD`.
+15. **`skill_head_selection.py` (1,412 lines) and `skill_load_head_guard.py` (2,088 lines) are new
+    hot-path modules** landing alongside ~5,700 lines of tests. The reviewer should read them as new code,
+    not as a modification.
 
 ## How to verify
 
-Run from the integration worktree (`/home/nea/ensemble-src-wt-skill-head-guard-rescue`) at tip
-`c414eeccf`, using the canonical venv (`/home/nea/ensemble-src/.venv/bin/python` — the worktree has no
+Run from the integration worktree (`/home/nea/ensemble-src-wt-skill-head-guard-rescue`) at code tip
+`a40e015a1`, using the canonical venv (`/home/nea/ensemble-src/.venv/bin/python` — the worktree has no
 `.venv` of its own).
 
-**The 31-suite set (the C4 scope) — measured on tip `c414eeccf`: 929 passed, 7 failed, 2 skipped.**
-The 7 failures are exactly the 3 pre-existing reds in risk 6; **all four new guard suites are green.**
+**The unit's own suites (all nine NEW files) — measured on the final tip: 216 passed, 1 skipped, 0 failed.**
+
+| suite | result |
+|---|---|
+| `tests/unit/services/test_skill_load_head_guard.py` | **92 passed** |
+| `tests/unit/services/test_skill_head_selection.py` | **33 passed** |
+| `tests/unit/services/test_skill_class_registry.py` | **6 passed** |
+| `tests/unit/services/test_destructive_marker_spec.py` | **6 passed, 1 skipped** |
+| `tests/unit/services/test_skill_head_guard_soundness.py` | **34 passed** |
+| `tests/unit/services/test_guard_log_arity.py` | **19 passed** |
+| `tests/unit/services/test_skill_guard_composed.py` | **2 passed** |
+| `tests/unit/services/test_skill_head_belt_at_call_sites.py` | **17 passed** |
+| `tests/unit/services/test_context_messages_refusal_observability.py` | **7 passed** |
+
+**The 31-suite relevant set — measured on the final tip: 949 passed, 7 failed, 2 skipped.** The 7
+failures are exactly the three pre-existing reds in Known risks 12; **every new guard suite is green.**
 
 ```
 bash /tmp/sghr_run_suites.sh /home/nea/ensemble-src-wt-skill-head-guard-rescue $(cat /tmp/sghr_suite_list.txt | tr '\n' ' ')
@@ -381,12 +527,6 @@ bash /tmp/sghr_run_suites.sh /home/nea/ensemble-src-wt-skill-head-guard-rescue $
 
 | suite | result |
 |---|---|
-| `tests/unit/services/test_skill_load_head_guard.py` | **72 passed** |
-| `tests/unit/services/test_skill_head_selection.py` | **33 passed** |
-| `tests/unit/services/test_skill_class_registry.py` | **6 passed** |
-| `tests/unit/services/test_destructive_marker_spec.py` | **6 passed, 1 skipped** |
-| `tests/unit/services/test_skill_head_guard_soundness.py` | **34 passed** (M3) |
-| `tests/unit/services/test_guard_log_arity.py` | **19 passed** (M4) |
 | `tests/unit/services/test_skill_injection_capability_gate.py` | 11 passed |
 | `tests/unit/services/test_skill_injection_metrics.py` | 13 passed |
 | `tests/unit/services/test_skill_injection_prefix_probe.py` | 7 passed |
@@ -415,23 +555,33 @@ bash /tmp/sghr_run_suites.sh /home/nea/ensemble-src-wt-skill-head-guard-rescue $
 | `tests/unit/test_question_deferred_pause_edge_cases.py` | 5 passed |
 | `tests/unit/test_question_deferred_pause_callback.py` | 6 passed |
 
-**The whole-directory comparison (the decisive "no regression" evidence).** The whole
-`tests/unit/services/` directory was run on the unit's tip and on `origin/latest` and the failure SETS
-compared:
+**The whole-directory comparison (the decisive "no regression" evidence) — measured on the FINAL tip:**
 
 | tree | result |
 |---|---|
-| `origin/latest @ a93e52b25` (the unit's base) | **102 failed, 8302 passed, 23 skipped, 5 errors** (37:46) |
-| unit tip (after M4) | **102 failed, 8472 passed, 24 skipped, 5 errors** (38:22) |
+| `origin/latest @ cffc72735` | **102 failed, 8302 passed, 23 skipped, 5 errors** (40:53) |
+| this unit's tip `a40e015a1` | **102 failed, 8518 passed, 24 skipped, 5 errors** (37:24) |
 
-Identical failure count, identical error count, and the +170 passing is **exactly** the unit's new
-tests (72 + 33 + 6 + 6 + 34 + 19). **The unit introduces ZERO test failures.** Before M4's fix the
-unit's tip carried 108 failures (8413 passed) — the extra 6 being the order-dependent
-`test_skill_head_selection.py` reds that M4 removed. Re-run on the final base `cffc72735`:
+The **FAILED node-ID sets are IDENTICAL** (the single differing line is the same test id with a
+trailing `RuntimeWarning` suffix on the origin side) and the ERROR sets are identical. The +216 passing
+is exactly the unit's new tests (170 in the first phase + 46 in the fix round) and the +1 skipped is
+`test_destructive_marker_spec`'s skip. **The unit introduces ZERO test failures** across the whole
+`tests/unit/services/` directory. Re-run:
 `cd <wt> && /home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/services/ -q --no-header
 -p no:cacheprovider --tb=no -rf` (~38 min; run it in the background).
 
-**The held-out-half exclusion — the three commands a reviewer should run:**
+**ATTRIBUTION — stated plainly, as the front door required.** The whole-directory figures above are
+**the DEVELOPER'S OWN measurement**. The independent tester leg confirmed the **33-file RELEVANT SET
+only** (929 passed / 7 failed / 2 skipped on the PRE-fix tip `35394b773`, zero new failures, every test
+file `A`, and a sensitivity proof on the log-arity path: reverting the `project_id` argument drove
+`test_guard_log_arity` RED at 6F/13P, then reverted and re-verified 19/19 green). That tester's
+whole-directory sweep was **KILLED BY THE RAM GUARD at ~11% progress and it did NOT run the base
+comparison** — so the directory figures are mine alone. **The tester's PASS is a verdict on
+`35394b773`, NOT on this tip**, and the reviewer's F1 and F2 were NOT addressed by it: both are logic
+defects that a green suite passes straight through (the belt was never mutated). This tip needs a
+**fresh reviewer and a fresh tester**.
+
+**The held-out-half exclusion — the commands a reviewer should run:**
 ```
 git rev-list --objects feature/skill-load-head-guard-rescue | grep -c skill-bodies-s3        # -> 0
 git log --oneline -- docs/skill-bodies-s3/ feature/skill-load-head-guard-rescue              # -> empty
@@ -452,59 +602,62 @@ they are NOT published anywhere):**
 | `c297b9926` | `refs/heads/fix/skill-load-active-head-guard` |
 | `6351ce9b6` (branch tip) | `refs/heads/fix/skill-load-active-head-guard` |
 
-`git for-each-ref --contains 6351ce9b6 refs/remotes/` -> **empty**. The held tree's HEAD `d340b5f44`
-IS an ancestor of the branch tip. The **archived delta is reachable from NO ref at all** — it survived
-only as a working-tree delta and is preserved **ONLY** by the archive `/home/nea/agents-ensemble/data/evidence/reclaim/wt-landing-20261228T120724Z/` (`sha256sum -c
-SHA256SUMS` -> all OK; the archive was not modified by this lane).
+`git for-each-ref --contains 6351ce9b6 refs/remotes/` -> **empty**. The held tree's HEAD `d340b5f44` IS
+an ancestor of the branch tip. The **archived delta is reachable from NO ref at all** — it survived only
+as a working-tree delta and is preserved **ONLY** by the archive `/home/nea/agents-ensemble/data/evidence/reclaim/wt-landing-20261228T120724Z/` (`sha256sum -c SHA256SUMS`
+-> all OK; the archive was not modified by this lane).
 
-**The archive is the source of the delta:**
-`/home/nea/agents-ensemble/data/evidence/reclaim/wt-landing-20261228T120724Z/tracked.diff`.
+**The archive is the source of the delta:** `/home/nea/agents-ensemble/data/evidence/reclaim/wt-landing-20261228T120724Z/tracked.diff`.
 
-**The push (held; for the front door, after the reviewer + tester wave PASSES):**
+**The push (held; for the front door, after a FRESH reviewer + FRESH tester pass):**
 ```
 git ls-remote origin refs/heads/latest          # re-verify the tip immediately before
 git push origin feature/skill-load-head-guard-rescue:latest
 ```
 Explicit refspec. **Never** `--tags`, **never** `--force`, **never** `--force-with-lease`. If
-`origin/latest` moved again, merge it in, re-run the 31-suite set, and fast-forward.
+`origin/latest` moved again, merge it in, re-run the suite set, and fast-forward.
 
 ## Bash-raises used
 
-**none.** Every command ran under the default 600 s ceiling. The two long runs (the whole
+**none.** Every command ran under the default 600 s ceiling. The long runs (the whole
 `tests/unit/services/` directory, ~38 min each) went to `proc` with `timeout 0` rather than a blocking
-call, per the bash rule. No raise was consumed by this lane.
+call, per the bash rule. No raise was consumed by this lane, in either phase.
 
-*(One tooling note for the next lane: `proc_stop` refused to kill this lane's own long runs — the
-PID-ownership tracking-marker check aborted the kill — so the runs had to be terminated by a direct
-`kill` from bash. A stopped-by-tool report can therefore be misleading; verify with `pgrep`.)*
+*(Two tooling notes for the next lane: `proc_stop` refused to kill this lane's own long runs — the
+PID-ownership tracking-marker check aborts the kill — so the runs had to be terminated by a direct
+`kill` from bash, and a stopped-by-tool report can be misleading; verify with `pgrep`. And a child
+coder's `grep -rn "<pattern>" /home/nea/` walked the entire home tree for 15+ minutes because the match
+count stayed below the `head -40` early-exit threshold — scope recursive searches to the worktree or
+use `git -C <worktree> grep`.)*
 
 ## Complexity self-assessment
 
 **MEDIUM** — the commission's verdict, unchanged from the pre-dispatch assessment and NOT softened.
 
-Why it was MEDIUM and not LOW: the unit is large (17 files, +9160/-5, two hot-path modules and 1,850
-lines of tests landing at once); the landing unit MIXED TWO FEATURES and had to be split by the front
-door's ruling; the archived delta is a ref that exists nowhere and had to be replayed with an
-intent-level resolution, not a mechanical application; the marker-contract judgement required
-measuring two specs against three bodies; and Q3 required a NEW proof test rather than a re-run.
+Why it was MEDIUM and not LOW: the unit is large (23 files, +12271/-11, two new hot-path modules and
+~5,700 lines of tests landing at once); the landing unit MIXED TWO FEATURES and had to be split by the
+front door's ruling; the archived delta is a ref that exists nowhere and had to be replayed with an
+intent-level resolution, not a mechanical application; the marker-contract judgement required measuring
+two specs against three bodies; and Q3 required a NEW proof test rather than a re-run.
 
 Why it was MEDIUM and not HIGH: the branch merge onto the trunk was **conflict-free** (measured before
 dispatch); the delta conflicted on only 2 of 4 files, and one of those was mechanical; the conflict
 surface was enumerated and bounded before any dispatch; the archive protecting the work was verified
-intact; the supporting modules form ONE linear dependency chain that must land together (no
-speculative split was attempted); and the definition of done was bounded by the front door's "prepare,
-do not push" fence.
+intact; the supporting modules form ONE linear dependency chain that must land together (no speculative
+split was attempted); and the definition of done was bounded by the front door's "prepare, do not push"
+fence.
 
-**One module self-flagged `high`** — M3 (`sghr-m3-soundness`), because the whole-directory verification
-surface was far larger than the brief implied (a 38-minute sweep with 108 failures to attribute). That
-flag is recorded here rather than absorbed: the module's own DELIVERABLE was complete and honest, and
-the gap it named (46 unattributed residual failures) was closed at integration by the `origin/latest`
-whole-directory comparison — the attribution is in `## How to verify`. **The commission verdict remains
-MEDIUM; no handover was raised and no override was applied.**
+**Module-level flags, recorded rather than absorbed:** M3 self-flagged `high` (the whole-directory
+verification surface was far larger than its brief implied); R1, R2, R3 and R4 each self-flagged
+`medium`, R2's docstring follow-up `low`. The reviewer's blocking findings were closed in the fix round,
+and the module that discovered the unit's own introduced defect (R1, via M3's whole-directory sweep) is
+the same one that closed the regression the merge exposed.
+
+**The commission verdict remains MEDIUM; no handover was raised and no override was applied.**
 
 **What this lane did NOT do, by fence:** no version bump, no tag, no stage, no promote, no daemon
 restart, no `.env` touch, no `releases/**` change, no CHANGELOG edit, no floor re-pin, no unrelated file
 change, no force-push, no bundle created, no ref deleted or moved, no `git gc`/`prune`/`repack`, and
 `refs/heads/fix/skill-load-active-head-guard` left IN PLACE at `6351ce9b6`. `/tmp/wt-landing` was never
 modified, restored into, removed or bundled. The canonical checkout `/home/nea/ensemble-src` was never
-written in.
+written in. No live database and no daemon was touched.
