@@ -2235,6 +2235,10 @@ async def _head_preferred_auto_load_row(
     it anyway, so a fault in the selection layer degrades to "render
     what we had" rather than breaking message assembly.
 
+    THE P5 BELT IS THREADED HERE (F1): the A/B repository is read off
+    the manager and handed to the resolver, so the resolver's half of
+    the SHARED head election applies the same open-A/B belt the guard
+    half applies.  Absent ⇒ the belt is SKIPPED, never fabricated.
     Returns:
         The :class:`_AutoLoadSelection` — the row to render plus the
         reason token / detail of a drop (empty when nothing was
@@ -2268,6 +2272,15 @@ async def _head_preferred_auto_load_row(
             name,
             project_id or "-",
         )
+    # THE P5 BELT IS THREADED HERE (F1): the resolver's half of the
+    # SHARED head election applies the open-A/B belt only when BOTH
+    # repositories are handed over.  The A/B repository is read off the
+    # manager; when it cannot be obtained the belt is SKIPPED — never
+    # fabricated.
+    try:
+        ab_test_repo = getattr(manager, "_skill_ab_test_repo", None)
+    except Exception:  # noqa: BLE001 — the seam degrades
+        ab_test_repo = None
     try:
         resolution = await asyncio.to_thread(
             resolve_for_serving,
@@ -2275,6 +2288,7 @@ async def _head_preferred_auto_load_row(
             project_id,
             repo,
             served=skill,
+            ab_test_repo=ab_test_repo,
         )
     except Exception as e:  # noqa: BLE001 — the seam degrades
         logger.warning(
