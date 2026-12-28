@@ -22,8 +22,10 @@ The held-out half (`docs/skill-bodies-s3/**`) remains excluded from the tree AND
 - **Integration branch:** `feature/skill-load-head-guard-rescue` — **code tip `c125de972`**
   (this HANDOFF commit sits on top of it).
 - **Integration worktree:** `/home/nea/ensemble-src-wt-skill-head-guard-rescue`
-- **Net delta vs the final base `b860158b1`:** **25 files changed, +13357 / -11** (this HANDOFF
-  included).
+- **Net delta vs the final base `b860158b1`:** **24 files changed, +12602 / -11 EXCLUDING this
+  HANDOFF**; this HANDOFF is the 25th file and is 888 lines. (The non-HANDOFF figure is
+  quoted on purpose: a single self-referential total moves the moment it is written, which is how the
+  earlier `+13357` went stale.)
 - **Complexity verdict: MEDIUM** — restated in the last section, NOT softened. Module-level flags
   (one `high`, four `medium`, two `low`) are recorded there, not absorbed.
 - **STATUS: PREPARED, NOT PUSHED.** The release cycle is FENCED OFF by the front door for this
@@ -250,6 +252,53 @@ the pre-selection EMIT is suppressed when the served verdict is already a mismat
 (the backward case, where the pre-selection observation is the only evidence). The report fields stay
 computed and truthful. **No assertion was changed** — the implementation was.
 
+### ROUND 4 — the final minor findings (the round-3 review came back `REVIEW: PASS`)
+
+The round-3 review returned **`REVIEW: PASS`** (reviewer `aed10228`) on the round-3 tip: P1 ABSENT,
+P2 ABSENT, P3 DISCLOSED correctly with no "one shared rule" overclaim, P4 CORRECTED — and, the part it
+laboured over, **BOTH NEW GUARDS PROVEN CAPABLE OF GOING RED**. It re-ran the guard's own AST functions
+**in memory** against the tip's file: method scope **3 reads / 0 violations** (floor 3, exactly met),
+class scope **5 reads / 0 violations** (floor 5, exactly met, covering the A/B reads at `:1699` and
+`:1750`); and it **executed** the mutation helper to get **"3 reads / exactly 1 violation"** with the
+read count unchanged. It confirmed the child-process ordering (inner 180 < parent 280 < mark 300),
+the atomic write + sha256 byte-identical restore, the in-memory scratch copy for the `__all__` typo,
+`__all__` = 59 entries / 0 missing / 0 duplicates against 113 module-level public names, the split
+3/3, 13 test paths all `A`, and the acyclic import graph
+`skill_class_registry <- skill_load_head_guard <- skill_head_selection <- {clone_service, context_messages}`.
+It left four MINOR findings, all now closed:
+
+**M12 — the self-referential delta. CLOSED.** The handoff's total included the handoff itself, so
+writing the number moved it (the earlier `+13357` was written when the handoff was 793 lines and grew
+to 799 in the very commit that wrote it). The delta is now stated **excluding this handoff**
+(**24 files, +12602 / -11**) with the handoff as the 25th file, and this handoff's own length quoted
+separately — a figure that cannot go stale by construction.
+
+**M13 — the stale size figures. CLOSED.** The complexity section quoted the ROUND-2 figures
+(23 files, +12271/-11, ~5,700 test lines) while the tree actually carries **25 files, +13401 / -11**
+with **`tests/` at +7,957 lines**. The stale figures UNDERSTATED the size, so the MEDIUM verdict now
+rests on a bigger unit than the earlier text claimed — the correction makes the call MORE conservative,
+not less. The verdict is unchanged and NOT softened.
+
+**M14 — the mutation leg wrote to the REAL production file. CLOSED (the copy fork was taken).**
+The hazard: under SIGKILL or a default SIGTERM neither `finally` nor `atexit` runs, and this host's
+RAM-guard sweep kills process trees, so a kill inside the seconds-wide mutation window could strand a
+MUTATED production file in the worktree (the committed tip would be unaffected, but the hazard was
+real). **THE PREFERRED FORK WAS TAKEN, and the guard's teeth are unchanged.** The guard now resolves
+its target from `SGHR_GUARD_ROOT`, **defaulting to the REAL repository root** so normal
+(non-mutation) operation still asserts against the real production file; the mutation leg builds a
+SCRATCH tree, COPIES the production file into it, and points the env var there — so both the AST scan
+and the mutation operate on the COPY and **the real production file is never opened for writing by any
+path**. The measurements are unchanged: **3 reads / 0 violations clean** and **3 reads / EXACTLY 1
+violation** after the mutation, with the read count unchanged, and the real file's sha256 verified
+identical before and after. The fallback (leave the leg as is and disclose) was NOT needed.
+
+**M15 — the timeout ordering was unpinned. CLOSED (a strengthening).** Raising the inner timeout
+above the parent's 280 would silently re-open the stranded-mutation window the child-process design
+exists to close. The inner and parent timeouts are now NAMED module constants (values unchanged) and
+the behavioural test ASSERTS the ordering, reading the MARK from
+`request.node.get_closest_marker("timeout")` rather than a duplicated literal, with a message naming
+the invariant and the consequence of breaking it.
+
 ### ROUND 3 — the bounded mechanical correction (after the re-verify wave)
 
 The re-verify wave on the pre-fix tip `a40e015a1` returned `REVIEW: NEEDS-REVISION` (fresh reviewer
@@ -301,7 +350,8 @@ plants the original typo in a **scratch copy** of the source (the production fil
 writing) and shows the guard red. **MUTATION PROOF:** green 5/5 -> typo planted -> RED 5/5 -> restored
 byte-identically (sha256 identical before and after) -> green 5/5.
 **MEASURED, NOT PAPERED OVER:** the REVERSE direction does NOT hold and was **not** asserted — `__all__`
-is a curated EXPORT list (59 exported names against 113 public module-level names; 54 are
+is a curated EXPORT list (59 exported names against 113 public module-level names — the RUNTIME
+`dir(module)` count; the AST count of the module's OWN definitions is 92, a different measure; 54 are
 deliberately not exported, including stdlib imports and internal helpers such as
 `record_auto_load_dropped` and `reset_auto_load_dropped_total` itself). The gap is recorded in the
 test file's docstring rather than papered over by widening the assertion.
@@ -508,6 +558,11 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
   — is DERIVED from the code, not observed.
 - **Round 3's mutation legs are skipped under xdist** (`no_xdist`): the `test_guard_log_arity` and
   `test_skill_injection_no_unwrapped_repo_reads` mutation legs must be run SERIALLY to execute.
+- **Round 4's scoped verification ran the TWO GUARD FILES ONLY** (8 passed, `py_compile` clean, the
+  manual driver run 3/0 clean and 3/1 mutated with a byte-identical restore), plus the `git status` /
+  `git diff` / sha256 checks quoted above — NOT the whole targeted set, because an independent wave leg
+  was running on the host and the RAM guard had already killed two broad sweeps here. The full set is
+  the reviewer + tester's leg on the final tip, not this lane's.
 - **The `__system_default__` scope is exercised by unit doubles only** — no live row from
   `71931ae0-0f25-5fbf-853b-2a78cc978d7e` was read.
 - **The pre-selection capture costs TWO extra indexed row lookups per explicit load**, and the F4
@@ -601,6 +656,33 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
 Run from the integration worktree (`/home/nea/ensemble-src-wt-skill-head-guard-rescue`) at code tip
 **`c125de972`**, using the canonical venv (`/home/nea/ensemble-src/.venv/bin/python` — the worktree has
 no `.venv` of its own). The base is **`b860158b1`**; the diff range is `b860158b1..c125de972`.
+
+**THE ROUND-3 REVIEW (`REVIEW: PASS`, reviewer `aed10228`, on the round-3 tip `b8f46b448`):**
+P1 ABSENT (both reads are awaited `to_thread`, both `try/except` blocks byte-intact, no unwrapped
+repository read anywhere in `inject_explicit_skill`); P2 ABSENT (the star-import binds); P3 DISCLOSED
+correctly with no "one shared rule" overclaim; P4 CORRECTED.
+**BOTH NEW GUARDS PROVEN CAPABLE OF GOING RED** — the reviewer re-ran the guard's own AST functions
+**in memory** against the tip's file and measured: method scope **3 reads / 0 violations** (floor 3,
+exactly met); class scope **5 reads / 0 violations** (floor 5, exactly met, covering the A/B reads at
+`:1699` and `:1750`); and it **executed** the mutation helper to get **"3 reads / exactly 1
+violation"** with the read count unchanged. It confirmed the child-process design's ordering is sound
+(inner 180 < parent 280 < pytest mark 300), that the write is atomic (temp + `os.replace`) and the
+restore is asserted byte-identically by sha256, and that the `__all__` guard plants the typo in an
+**in-memory scratch copy** so the production file is never opened for writing. It also measured
+`__all__` = **59 entries / 0 missing / 0 duplicates** against **113** module-level public names (the
+runtime `dir(module)` count; independently reproduced by the developer),
+verified the held-out split **3/3**, confirmed **13 test paths all `A`**, and confirmed the acyclic
+import graph
+`skill_class_registry <- skill_load_head_guard <- skill_head_selection <- {clone_service, context_messages}`.
+
+**THE ROUND-3 REVIEWER'S NOT-VERIFIABLES, carried forward:** no live DB, no daemon boot, no live A/B
+group, no live Postgres; the pre-existing reds were **READ FROM THIS HANDOFF's node-id list, not
+re-run** by the reviewer; `context_messages.py` is 3,783 lines at the tip against the disclosed
+already-red 3,000-line ceiling pin (risk 8); the `docs/skill-bodies-s3` CONTENT (1,724 lines /
+184,445 bytes) was **not re-measured** — only its absence/presence, which is what the split turns on;
+and the `__all__` "113 public module attributes" figure — which is the RUNTIME `dir(module)` count,
+independently reproduced by the developer (the AST count of the module's OWN definitions is a
+different measure, 92) — was not re-derived by the reviewer.
 
 **THE RE-VERIFY WAVE (recorded here as evidence, on the PRE-fix tip `a40e015a1`):**
 `REVIEW: NEEDS-REVISION` (fresh reviewer `7fe75fa8`) and `TEST: PASS` (fresh tester `16158e44`).
@@ -770,11 +852,18 @@ use `git -C <worktree> grep`.)*
 
 **MEDIUM** — the commission's verdict, unchanged from the pre-dispatch assessment and NOT softened.
 
-Why it was MEDIUM and not LOW: the unit is large (23 files, +12271/-11, two new hot-path modules and
-~5,700 lines of tests landing at once); the landing unit MIXED TWO FEATURES and had to be split by the
-front door's ruling; the archived delta is a ref that exists nowhere and had to be replayed with an
-intent-level resolution, not a mechanical application; the marker-contract judgement required measuring
-two specs against three bodies; and Q3 required a NEW proof test rather than a re-run.
+Why it was MEDIUM and not LOW: the unit is large — **25 files, +13401 / -11**, of which
+**`tests/` is +7,957 lines** and `daemon/` is +4,559/-11: two new hot-path modules
+(`skill_head_selection.py` 1,412 and `skill_load_head_guard.py` 2,088) landing alongside ~7,900 lines
+of tests; the landing unit MIXED TWO FEATURES and had to be split by the front door's ruling; the
+archived delta is a ref that exists nowhere and had to be replayed with an intent-level resolution, not
+a mechanical application; the marker-contract judgement required measuring two specs against three
+bodies; and Q3 required a NEW proof test rather than a re-run.
+**NOTE ON THE CORRECTION (it makes the verdict MORE conservative, not less):** this section previously
+quoted the ROUND-2 figures (23 files, +12271/-11, ~5,700 lines of tests), which UNDERSTATED the size
+of the tree. The refreshed figures are larger, so the MEDIUM call rests on a bigger unit than the
+earlier text claimed. The verdict is unchanged and NOT softened — if anything the correction argues for
+at least MEDIUM.
 
 Why it was MEDIUM and not HIGH: the branch merge onto the trunk was **conflict-free** (measured before
 dispatch); the delta conflicted on only 2 of 4 files, and one of those was mechanical; the conflict
