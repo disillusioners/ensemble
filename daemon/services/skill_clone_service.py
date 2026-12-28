@@ -116,6 +116,10 @@ class SkillCloneService:
             invoked by the current sync clone path — see the
             module-level docstring's "Embedding computation"
             section for why.
+        _ab_test_repo: The ``SkillABTestRepository`` — OPTIONAL
+            (``None`` by default).  It enables the P5 open-A/B belt
+            in the shared head election; ``None`` means the belt is
+            SKIPPED (never fabricated).
     """
 
     def __init__(
@@ -123,6 +127,8 @@ class SkillCloneService:
         skill_repo: SkillRepository,
         skill_bank_repo: SkillBankRepository,
         embedding_service: Optional[Any] = None,  # SkillEmbeddingService (reserved)
+        *,
+        ab_test_repo: Any = None,
     ) -> None:
         """Store the repositories and the reserved embedding service.
 
@@ -140,10 +146,19 @@ class SkillCloneService:
                 sync clone — see the module-level docstring's
                 "Embedding computation" section for the design
                 rationale and the BM25-only fallback contract.
+            ab_test_repo: The ``SkillABTestRepository`` — OPTIONAL
+                (default ``None``).  It enables the P5 open-A/B belt
+                in the SHARED head election (F1): the belt needs BOTH
+                repositories, so ``None`` means the belt is SKIPPED —
+                the pre-F1 behaviour, byte-for-byte.  Every existing
+                construction site and every test double keeps working
+                unchanged; the production wiring (the manager) is the
+                one place that hands the repository over.
         """
         self._skill_repo = skill_repo
         self._skill_bank_repo = skill_bank_repo
         self._embedding_service = embedding_service
+        self._ab_test_repo = ab_test_repo
 
     # ================================================================
     # SYNC METHODS (prompt loader / instance lifecycle)
@@ -343,10 +358,20 @@ class SkillCloneService:
         The resolver NEVER raises out of a serving path: this adapter
         also wraps it, so a fault in the selection layer degrades to
         "serve what we had" rather than breaking the prompt load.
+
+        THE P5 BELT IS THREADED HERE (F1): ``self._ab_test_repo`` is
+        handed to the resolver so the resolver's half of the SHARED
+        head election applies the same open-A/B belt the guard half
+        applies.  ``None`` (the default) means the belt is SKIPPED —
+        the pre-F1 behaviour, never a fabricated repository.
         """
         try:
             resolution = resolve_for_serving(
-                name, project_id, self._skill_repo, served=served
+                name,
+                project_id,
+                self._skill_repo,
+                served=served,
+                ab_test_repo=self._ab_test_repo,
             )
         except Exception as e:  # noqa: BLE001 — the seam degrades
             logger.warning(

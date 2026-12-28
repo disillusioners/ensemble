@@ -1380,6 +1380,12 @@ class SkillInjectionService:
         (:func:`daemon.services.skill_head_selection.resolve_for_serving`),
         which prefers the ACTIVE HEAD when the served row is BEHIND it.
         This method owns NO selection logic — it is the async adapter.
+
+        THE P5 BELT IS THREADED HERE (F1): ``self._ab_test_repo`` is
+        handed to the resolver so the resolver's half of the SHARED
+        head election applies the same open-A/B belt the guard half
+        applies (the belt needs BOTH repositories; with the A/B
+        repository absent it is SKIPPED, never fabricated).
         """
         try:
             rows = await self._rows_for_name(name, project_id)
@@ -1407,6 +1413,12 @@ class SkillInjectionService:
                 project_id,
                 self._skill_repo,
                 served=served,
+                # The A/B repository is read DEFENSIVELY: a service
+                # instance built WITHOUT ``__init__`` (the ``__new__``
+                # pattern some fixtures use) carries no such attribute,
+                # and a missing attribute must degrade to "the belt is
+                # SKIPPED" — never to a broken load.
+                ab_test_repo=getattr(self, "_ab_test_repo", None),
             )
         except Exception as e:  # noqa: BLE001 — the seam degrades
             logger.warning(

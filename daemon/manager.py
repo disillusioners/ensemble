@@ -3256,6 +3256,13 @@ class InstanceManager:
                 skill_repo=self._skill_repo,
                 skill_bank_repo=self._skill_bank_repo,
                 embedding_service=self._skill_embedding_service,
+                # F1 — the P5 open-A/B belt in the SHARED head election
+                # needs the A/B repository; the resolver's half skips
+                # the belt when it is absent, so handing it over here
+                # is what makes the two halves agree in PRODUCTION.
+                # The attribute is created ABOVE (line 3122) in this
+                # same block, so it always exists at this point.
+                ab_test_repo=self._skill_ab_test_repo,
             )
             # Phase 4 (W1 fix): wire the clone service back into the
             # injection service so ``inject_explicit_skill`` can use
