@@ -138,6 +138,18 @@ make_scratch() {
     printf '%s\n' "$dst"
 }
 
+# extract_failed_nodeids — read lines on stdin; emit the FAILED node id from
+# each, stripping an optional trailing " - <reason>" suffix (pytest's
+# untrimmed reprcrash form).  Shared by the real run_legs path and the
+# synthetic self-check below, so both exercise identical code.
+#   Input:  "FAILED <nodeid>"  or  "FAILED <nodeid> - <reason>"
+#   Output: "<nodeid>" (one per line)
+extract_failed_nodeids() {
+    sed -n 's/^FAILED[[:space:]]\{1,\}//p' \
+        | sed 's/ - [A-Za-z_][A-Za-z0-9_.]*:.*//' \
+        | sed 's/[[:space:]]*$//'
+}
+
 # run_legs <root> — writes the per-leg results into <root>:
 #   .res_census_rc   the census exit code
 #   .res_census_err  the census stderr
@@ -157,7 +169,7 @@ run_legs() {
     ( cd "$root" && "$TIMEOUT_BIN" 600 bash tests/test_executor_family_payload.sh ) \
         >"$root/.pack.out" 2>&1
     grep '^FAILED' "$root/.pytest.out" 2>/dev/null \
-        | sed 's/^FAILED[[:space:]]*//' \
+        | extract_failed_nodeids \
         | grep -v -x -F "$PREEXISTING_REDS" | sort -u > "$root/.res_newreds" || true
     packfails="$(grep -c '^FAIL:' "$root/.pack.out" 2>/dev/null || true)"
     [ -z "$packfails" ] && packfails=0
@@ -276,6 +288,48 @@ else
     assert_contains "M3: the EXEC_NEW named-declaration node went RED" \
         "test_new_exec_member_in_exec_list" "$M3_NEWRED"
 fi
+
+# ── F2: both-forms + synthetic self-check (suffix handling) ──────────────
+section "F2 (both-forms + synthetic self-check)"
+BF="$(make_scratch bf)"
+( cd "$BF" && PYTHONDONTWRITEBYTECODE=1 "$TIMEOUT_BIN" 300 "$PY" -m pytest \
+    tests/unit/test_executor_family_declarations.py \
+    tests/unit/test_disk_executor_family_declaration.py \
+    tests/unit/test_executor_family_retention_elements.py \
+    -q -p no:cacheprovider --tb=no ) >"$BF/.pytest_tbno.out" 2>&1
+( cd "$BF" && PYTHONDONTWRITEBYTECODE=1 "$TIMEOUT_BIN" 300 "$PY" -m pytest \
+    tests/unit/test_executor_family_declarations.py \
+    tests/unit/test_disk_executor_family_declaration.py \
+    tests/unit/test_executor_family_retention_elements.py \
+    -q -p no:cacheprovider ) >"$BF/.pytest_notb.out" 2>&1
+BF_EXT_TBNO="$(grep '^FAILED' "$BF/.pytest_tbno.out" 2>/dev/null | extract_failed_nodeids | sort -u)"
+BF_EXT_NOTB="$(grep '^FAILED' "$BF/.pytest_notb.out" 2>/dev/null | extract_failed_nodeids | sort -u)"
+BF_NR_TBNO="$(grep '^FAILED' "$BF/.pytest_tbno.out" 2>/dev/null | extract_failed_nodeids | grep -v -x -F "$PREEXISTING_REDS" | sort -u)"
+BF_NR_NOTB="$(grep '^FAILED' "$BF/.pytest_notb.out" 2>/dev/null | extract_failed_nodeids | grep -v -x -F "$PREEXISTING_REDS" | sort -u)"
+assert_eq "F2: extracted FAILED sets identical across forms" "$BF_EXT_TBNO" "$BF_EXT_NOTB"
+assert_eq "F2: post-subtraction newreds identical across forms" "$BF_NR_TBNO" "$BF_NR_NOTB"
+assert_eq "F2: post-subtraction newreds empty (with --tb=no)" "" "$BF_NR_TBNO"
+assert_eq "F2: post-subtraction newreds empty (without --tb=no)" "" "$BF_NR_NOTB"
+
+SYNTH_LINES="FAILED tests/unit/test_executor_family_retention_elements.py::test_assertion_names_have_no_duplicates_or_losses - AssertionError: msg
+FAILED tests/unit/test_executor_family_retention_elements.py::test_line_accounting_reconciles - AssertionError: msg
+FAILED tests/unit/test_executor_family_retention_elements.py::test_line_accounting_reconciles_v2 - AssertionError: msg"
+SYNTH_EXT="$(printf '%s\n' "$SYNTH_LINES" | extract_failed_nodeids | sort -u)"
+SYNTH_NR="$(printf '%s\n' "$SYNTH_LINES" | extract_failed_nodeids | grep -v -x -F "$PREEXISTING_REDS" | sort -u)"
+assert_eq "F2: synth extractor strips suffix (all three ids)" "tests/unit/test_executor_family_retention_elements.py::test_assertion_names_have_no_duplicates_or_losses
+tests/unit/test_executor_family_retention_elements.py::test_line_accounting_reconciles
+tests/unit/test_executor_family_retention_elements.py::test_line_accounting_reconciles_v2" "$SYNTH_EXT"
+assert_eq "F2: synth near-miss survives subtraction" "tests/unit/test_executor_family_retention_elements.py::test_line_accounting_reconciles_v2" "$SYNTH_NR"
+
+IDP_ID="tests/unit/test_executor_family_retention_elements.py::test_element_present_exactly_once[census: literal membership - the FAMILY list check is grep -Fqx (MUT-E class, both sides)]"
+IDP_TRIMMED="FAILED ${IDP_ID}"
+IDP_UNTRIMMED="FAILED ${IDP_ID} - AssertionError: msg"
+IDP_EXT_TRIMMED="$(printf '%s\n' "$IDP_TRIMMED" | extract_failed_nodeids)"
+IDP_EXT_UNTRIMMED="$(printf '%s\n' "$IDP_UNTRIMMED" | extract_failed_nodeids)"
+assert_eq "F2: id-preserving trimmed form" "$IDP_ID" "$IDP_EXT_TRIMMED"
+assert_eq "F2: id-preserving untrimmed form" "$IDP_ID" "$IDP_EXT_UNTRIMMED"
+IDP_NR="$(printf '%s\n' "$IDP_UNTRIMMED" | extract_failed_nodeids | grep -v -x -F "$PREEXISTING_REDS" | sort -u)"
+assert_eq "F2: id-preserving survives subtraction" "$IDP_ID" "$IDP_NR"
 
 # ── summary ───────────────────────────────────────────────────────────────
 section "summary"
