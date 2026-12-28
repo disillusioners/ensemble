@@ -84,6 +84,59 @@ def _human_bytes(value: Any) -> str:
     return f"{size:.1f} TiB"
 
 
+def _verdict_measurement(verdict: Any) -> tuple[float | None, int | None]:
+    """The verdict's MEASURED fields — carried through, NEVER laundered.
+
+    ``used_ratio`` / ``avail_bytes`` are MEASUREMENTS. A verdict that
+    carries none (the evaluator could not read the filesystem) keeps
+    that ABSENCE: a 0.0/0 pair is the SHAPE of a clean reading, never
+    a failed one — so ``None`` stays ``None`` and the alert says
+    "NOT MEASURED" instead of "0.0% used" / "0B free".
+
+    A value that is present but unparseable counts as ABSENT.
+    """
+    used_ratio = getattr(verdict, "used_ratio", None)
+    if used_ratio is not None:
+        try:
+            used_ratio = float(used_ratio)
+        except (TypeError, ValueError):
+            used_ratio = None
+    avail_bytes = getattr(verdict, "avail_bytes", None)
+    if avail_bytes is not None:
+        try:
+            avail_bytes = int(avail_bytes)
+        except (TypeError, ValueError):
+            avail_bytes = None
+    return used_ratio, avail_bytes
+
+
+def _measurement_line(
+    level: str, used_ratio: float | None, avail_bytes: int | None
+) -> str:
+    """The alert's MEASURED line — the ABSENCE is stated explicitly.
+
+    A verdict with NO measurement NEVER prints "0.0% used" nor "0B
+    free": it says NOT MEASURED. The MEASURED rendering is the
+    historical one, byte for byte.
+    """
+    if used_ratio is None and avail_bytes is None:
+        return (
+            f"level: {level} — NOT MEASURED (the evaluator could not "
+            f"read the filesystem)."
+        )
+    ratio_text = (
+        f"{used_ratio * 100:.1f}% used"
+        if used_ratio is not None
+        else "used_ratio NOT MEASURED"
+    )
+    avail_text = (
+        f"{_human_bytes(avail_bytes)} free"
+        if avail_bytes is not None
+        else "avail NOT MEASURED"
+    )
+    return f"level: {level} — {ratio_text} ({avail_text})."
+
+
 # ── the chat binding (destination resolution) ──────────────────────────
 
 
@@ -329,15 +382,11 @@ def _build_content(
     service: Any, verdict: Any, mode_result: dict | None
 ) -> str:
     """The alert body: level, rate, what the evaluator did, the ask."""
-    try:
-        used_ratio = float(getattr(verdict, "used_ratio", 0.0) or 0.0)
-    except (TypeError, ValueError):
-        used_ratio = 0.0
+    used_ratio, avail_bytes = _verdict_measurement(verdict)
     level = str(getattr(verdict, "level", "") or "critical")
     lines = [
         "disk CRITICAL — the host filesystem is nearly full.",
-        f"level: {level} — {used_ratio * 100:.1f}% used "
-        f"({_human_bytes(getattr(verdict, 'avail_bytes', 0))} free).",
+        _measurement_line(level, used_ratio, avail_bytes),
         f"what the evaluator did: "
         f"{_evaluator_action(service, verdict, mode_result)}",
     ]
@@ -448,10 +497,10 @@ def _insert_notice(
         from daemon.models.disk_watchdog import DiskWatchdogNotice
 
         chosen = binding or {}
-        try:
-            used_ratio = float(getattr(verdict, "used_ratio", 0.0) or 0.0)
-        except (TypeError, ValueError):
-            used_ratio = 0.0
+        # NO LAUNDERING: a verdict with no measurement carries None
+        # into the notice payload (JSON-safe) — a 0.0 would read as a
+        # CLEAN reading in the durable ledger.
+        used_ratio, _avail_bytes = _verdict_measurement(verdict)
         row = DiskWatchdogNotice(
             kind=ALERT_KIND,
             population=population,

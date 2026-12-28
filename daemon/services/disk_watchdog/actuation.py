@@ -156,6 +156,34 @@ def _truthy_env(name: str) -> bool:
     return raw.strip().lower() in _TRUTHY
 
 
+def _verdict_measurement(verdict: Any) -> tuple[float | None, int | None]:
+    """The verdict's MEASURED fields — carried through, NEVER laundered.
+
+    ``used_ratio`` / ``avail_bytes`` are MEASUREMENTS. A verdict that
+    carries none (the evaluator could not read the filesystem) must
+    carry that ABSENCE all the way to the operator surface: a 0.0/0
+    pair is the SHAPE of a clean reading, never a failed one — so
+    ``None`` stays ``None`` and is rendered as an explicit
+    no-measurement wording.
+
+    A value that is present but unparseable counts as ABSENT (the
+    honest reading of a garbage number is "not measured").
+    """
+    used_ratio = getattr(verdict, "used_ratio", None)
+    if used_ratio is not None:
+        try:
+            used_ratio = float(used_ratio)
+        except (TypeError, ValueError):
+            used_ratio = None
+    avail_bytes = getattr(verdict, "avail_bytes", None)
+    if avail_bytes is not None:
+        try:
+            avail_bytes = int(avail_bytes)
+        except (TypeError, ValueError):
+            avail_bytes = None
+    return used_ratio, avail_bytes
+
+
 @dataclass(frozen=True)
 class DispatchResult:
     """The dispatch receipt (never raises past this shape)."""
@@ -256,12 +284,30 @@ class Actuator:
         conduct = KIND_CONDUCT.get(kind, CONDUCT_GENERIC)
         if conduct == CONDUCT_STAGE_TREE:
             return self._build_stage_tree_commission(verdict, reason=reason)
+        used_ratio, avail_bytes = _verdict_measurement(verdict)
+        raw_avail = getattr(verdict, "avail_bytes", None)
+        if used_ratio is None or avail_bytes is None:
+            # NO MEASUREMENT: the verdict carries no reading (the
+            # evaluator could not read the filesystem). It says so
+            # EXPLICITLY — it NEVER prints "used_ratio=0.0000" nor
+            # "avail_bytes=0" (a 0.0/0 pair is the SHAPE of a clean
+            # reading, never a failed one).
+            ratio_text = (
+                "not-measured" if used_ratio is None else f"{used_ratio:.4f}"
+            )
+            avail_text = (
+                "not-measured" if avail_bytes is None else f"{raw_avail}"
+            )
+        else:
+            # The MEASURED rendering is the historical one, byte for byte.
+            ratio_text = f"{used_ratio:.4f}"
+            avail_text = f"{raw_avail}"
         header = (
             f"DISK RECLAIM LANE — {kind}\n"
             f"Population: {self._fences.population()}\n"
-            f"Observed: used_ratio={verdict.used_ratio:.4f} "
+            f"Observed: used_ratio={ratio_text} "
             f"(cap {verdict.cap_ratio:.4f}), "
-            f"avail_bytes={verdict.avail_bytes} "
+            f"avail_bytes={avail_text} "
             f"(caution {verdict.caution_bytes}B), "
             f"sustain window {verdict.sustain_s}s "
             f"{self._observed_tail(verdict)}.\n"
@@ -308,6 +354,13 @@ class Actuator:
         authorised_by = str(getattr(verdict, "authorised_by", "") or "")
         if authorised_by == "work-due" or getattr(verdict, "work_due", False):
             return "(work due — aged stage tree(s); no disk breach)"
+        used_ratio, avail_bytes = _verdict_measurement(verdict)
+        if used_ratio is None or avail_bytes is None:
+            # NO MEASUREMENT: the two-sample rule could NOT have been
+            # evaluated (the evaluator could not read the filesystem).
+            # Claiming it was satisfied would be a lie on the very
+            # surface that reports the failed reading.
+            return "(no measurement — the two-sample rule was not evaluated)"
         return "(two-sample rule satisfied)"
 
     def resolve_agent(self, kind: str) -> str | None:
@@ -606,6 +659,11 @@ class Actuator:
         emitter = self._alert_emitter
         if emitter is None:
             return
+        # NO LAUNDERING: a verdict with no measurement carries None
+        # through to the alerter (which renders the neutral
+        # no-measurement line) — a 0.0/0 pair would read as a CLEAN
+        # reading on the operator surface.
+        used_ratio, avail_bytes = _verdict_measurement(verdict)
         try:
             await emitter(
                 severity="caution",
@@ -622,8 +680,8 @@ class Actuator:
                     "kind": kind,
                     "reason": reason,
                 },
-                used_ratio=float(getattr(verdict, "used_ratio", 0.0) or 0.0),
-                avail_bytes=int(getattr(verdict, "avail_bytes", 0) or 0),
+                used_ratio=used_ratio,
+                avail_bytes=avail_bytes,
             )
         except Exception:  # noqa: BLE001 — the dispatch itself proceeds
             logger.exception(
@@ -1578,6 +1636,11 @@ class Actuator:
                 "[disk-watchdog] %s (no alert emitter wired)", text
             )
             return
+        # NO LAUNDERING: a verdict with no measurement carries None
+        # through to the alerter (which renders the neutral
+        # no-measurement line) — a 0.0/0 pair would read as a CLEAN
+        # reading on the operator surface.
+        used_ratio, avail_bytes = _verdict_measurement(verdict)
         try:
             await emitter(
                 severity=severity,
@@ -1598,9 +1661,10 @@ class Actuator:
                     ),
                     "level": str(getattr(verdict, "level", "none") or "none"),
                 },
-                # NEW-1: the REAL telemetry (never 0.0 / 0 B).
-                used_ratio=float(getattr(verdict, "used_ratio", 0.0) or 0.0),
-                avail_bytes=int(getattr(verdict, "avail_bytes", 0) or 0),
+                # NEW-1: the REAL telemetry (never 0.0 / 0 B — a verdict
+                # with NO measurement carries None through).
+                used_ratio=used_ratio,
+                avail_bytes=avail_bytes,
             )
         except Exception:  # noqa: BLE001 — the lane is real; best-effort
             logger.exception(
