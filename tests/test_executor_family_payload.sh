@@ -177,6 +177,79 @@ else
     _pass
 fi
 
+# ─── 1a. the EXEC-LIST LOWER BOUND — a NAMED set, never a count ─────────────
+# A COUNT IS NOT PROOF — NAMES ARE.  The two exec legs above observe the exec
+# list in ONE direction only: EVERY exec entry IS a family member (the subset
+# direction) and ONE retired name is absent (a retired-name check).  Nothing
+# observes the MEMBER -> EXEC-LIST direction, so deleting a member's line from
+# executor_family_exec_paths() leaves this pack GREEN — and the installer then
+# stops post-onditioning that member's exec bit (a copy that dropped its bit
+# would arrive unusable: a non-executable helper is a broken helper).
+#
+# THE BOUND IS A LOWER BOUND (subset-of, NEVER set equality): every member
+# NAMED below that EXISTS in the tree MUST appear in
+# executor_family_exec_paths() (exact whole-line match).  A legitimate
+# upstream ADDITION to the exec list must NOT red here — only a NAMED member
+# that FELL OUT of the list does.
+#
+# THE NAMED SET — each member with the invocation site that makes its exec bit
+# load-bearing (grepped from this tree):
+#   scripts/stop-ensemble.sh
+#     the promote/restart ARM GATE tests os.access(X_OK) on the stop-script
+#     sibling and refuses the arm without the bit
+#     (daemon/tools/upgrade_tools.py).
+#   scripts/install-dir-guard.sh
+#     the install-dir guard every mutating make target runs FIRST (Makefile).
+#     The Makefile invokes it as `bash <path>`, so its exec-bit post-condition
+#     is CONSERVATIVE hardening (the house lists it among the exec-bit-critical
+#     members) — the pin freezes the house's classification, not a runtime
+#     requirement.
+#   scripts/maintenance/disk_sweep_fence.sh
+#     the disk-sweep registration fence the maintenance lane runs DIRECTLY
+#     (scripts/upgrade/executor_family.sh's own declaration).
+#   scripts/maintenance/run_disk_inflight_detector.sh
+#     the in-flight detector envelope, invoked by ABSOLUTE path from the
+#     reclaim lane's skill (agents/giter/skills-template/worktree-reclaim.md).
+#   scripts/maintenance/retire_stage_trees.sh
+#     the stage-tree retire executor the disk-watchdog leg runs
+#     (daemon/services/disk_watchdog/stage_tree_leg.py); the OPERATOR command
+#     is a DIRECT invocation (docs/runbooks/disk-stage-tree-retire.md).
+#   scripts/maintenance/create_stage_tree.sh
+#     the release lane's stage-tree CREATION helper, invoked as
+#     `create_stage_tree.sh --version <v> --owner-instance <id>`
+#     (docs/runbooks/stage-tree-lifecycle.md).
+#
+# EACH MEMBER IS ASSERTED IN ITS OWN LEG: a FAIL then NAMES the member that
+# fell out of the exec list instead of reporting a count.
+#
+# THE BOUND IS CONDITIONED ON EXISTENCE: a member that is no longer in the
+# tree is out of this leg's scope (the bound binds the members that EXIST), so
+# a tree-side deletion never false-reds here.
+_exec_listed_state() {
+    local member="$1"
+    if [ ! -f "$REPO_ROOT/$member" ]; then
+        printf 'listed'
+        return 0
+    fi
+    if printf '%s\n' "$EXEC_PATHS_NOW" | grep -Fxq "$member"; then
+        printf 'listed'
+    else
+        printf 'MISSING-FROM-THE-EXEC-LIST'
+    fi
+}
+assert_eq "the named exec-critical member scripts/stop-ensemble.sh is exec-listed" \
+    "listed" "$(_exec_listed_state scripts/stop-ensemble.sh)"
+assert_eq "the named exec-critical member scripts/install-dir-guard.sh is exec-listed" \
+    "listed" "$(_exec_listed_state scripts/install-dir-guard.sh)"
+assert_eq "the named exec-critical member scripts/maintenance/disk_sweep_fence.sh is exec-listed" \
+    "listed" "$(_exec_listed_state scripts/maintenance/disk_sweep_fence.sh)"
+assert_eq "the named exec-critical member scripts/maintenance/run_disk_inflight_detector.sh is exec-listed" \
+    "listed" "$(_exec_listed_state scripts/maintenance/run_disk_inflight_detector.sh)"
+assert_eq "the named exec-critical member scripts/maintenance/retire_stage_trees.sh is exec-listed" \
+    "listed" "$(_exec_listed_state scripts/maintenance/retire_stage_trees.sh)"
+assert_eq "the named exec-critical member scripts/maintenance/create_stage_tree.sh is exec-listed" \
+    "listed" "$(_exec_listed_state scripts/maintenance/create_stage_tree.sh)"
+
 # ─── 1b. the maintenance/ member — DECLARED, not side-listed ────────────────
 # ONE TRANSPORT, ONE LIST (2026-12-01): the executor family ships through
 # the LIST only. There is NO directory-shaped second transport — a directory
