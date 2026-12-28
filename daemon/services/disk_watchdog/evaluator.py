@@ -47,6 +47,13 @@ WORK is due, and the answer is a MEASURED FACT — aged stage trees
 ``(kind, population)`` and marks the verdict ``authorised_by=
 "work-due"`` / ``level="work-due"``; ``aged_trees < 1`` REFUSES
 (``None``). The timer path NEVER mints an operator override.
+
+NO MEASUREMENT IS A FIRST-CLASS VERDICT STATE: with no sample the
+verdict carries ``used_ratio=None`` / ``avail_bytes=None`` — NEVER
+0.0/0 (a zero reading is the SHAPE of a clean volume; house rule: a
+zero sample is NO sample) — and a LOUD reason (the watchdog is BLIND).
+The fail-closed dispatch posture is UNCHANGED: no samples ⇒ no breach
+⇒ no token ⇒ no dispatch.
 """
 
 from __future__ import annotations
@@ -91,8 +98,14 @@ class ReclaimVerdict:
     ratio_breach: bool
     avail_breach: bool
     relay: bool
-    used_ratio: float
-    avail_bytes: int
+    #: ``None`` means NOT MEASURED — the watchdog took no sample, so NO
+    #: reading exists.  It NEVER means 0.0: a zero ratio is the SHAPE of
+    #: a clean volume (house rule: a zero sample is NO sample, never a
+    #: healthy zero).  A measured verdict carries the sampler's real
+    #: reading.
+    used_ratio: float | None
+    #: ``None`` means NOT MEASURED (see ``used_ratio``) — never 0.
+    avail_bytes: int | None
     cap_ratio: float
     relay_ratio: float
     caution_bytes: int
@@ -204,6 +217,13 @@ class Evaluator:
         ``sustain_s``. The config-invalid posture is NEUTRAL: nothing
         is sustained (the destructive trigger fail-closes) and the
         reason says so.
+
+        NO MEASUREMENT IS A LOUD STATE, NEVER A HEALTHY ZERO: with no
+        sample the verdict carries ``used_ratio=None`` /
+        ``avail_bytes=None`` (NOT 0.0/0 — zero is the SHAPE of a clean
+        volume) and a reason that says the watchdog is BLIND. The
+        fail-closed dispatch posture is UNCHANGED: no samples ⇒ no
+        breach ⇒ no token ⇒ no dispatch.
         """
         cfg = self._config
         if not cfg.valid:
@@ -215,10 +235,8 @@ class Evaluator:
                 ratio_breach=False,
                 avail_breach=False,
                 relay=False,
-                used_ratio=(
-                    samples[-1].used_ratio if samples else 0.0
-                ),
-                avail_bytes=(samples[-1].avail_bytes if samples else 0),
+                used_ratio=(samples[-1].used_ratio if samples else None),
+                avail_bytes=(samples[-1].avail_bytes if samples else None),
                 cap_ratio=cfg.cap_ratio,
                 relay_ratio=cfg.relay_ratio,
                 caution_bytes=cfg.caution_bytes,
@@ -230,6 +248,13 @@ class Evaluator:
                     "config degraded (NEUTRAL): destructive trigger "
                     "fail-closed; alert fail-open — "
                     + (cfg.invalid_reason or "unspecified")
+                    + (
+                        "; NO MEASUREMENT: the watchdog is BLIND — no "
+                        "disk sample was taken, so there is no reading "
+                        "(not a healthy zero)"
+                        if not samples
+                        else ""
+                    )
                 ),
             )
             self._last_verdict = verdict
@@ -289,7 +314,12 @@ class Evaluator:
                 f"vs caution {cfg.caution_bytes}B; two-sample rule "
                 "unmet)"
                 if last
-                else "no samples yet — nothing to evaluate"
+                else (
+                    "NO MEASUREMENT: the watchdog is BLIND — no disk "
+                    "sample was taken, so there is no reading to "
+                    "evaluate (NOT a healthy zero; fail-closed: no "
+                    "breach, no dispatch)"
+                )
             )
             token = ""
 
@@ -301,8 +331,8 @@ class Evaluator:
             ratio_breach=ratio_breach,
             avail_breach=avail_breach,
             relay=bool(critical),
-            used_ratio=last.used_ratio if last else 0.0,
-            avail_bytes=last.avail_bytes if last else 0,
+            used_ratio=last.used_ratio if last else None,
+            avail_bytes=last.avail_bytes if last else None,
             cap_ratio=cfg.cap_ratio,
             relay_ratio=cfg.relay_ratio,
             caution_bytes=cfg.caution_bytes,
@@ -337,8 +367,43 @@ class Evaluator:
 
         The verdict is NOT recorded as ``last_verdict``: an override is
         a per-request authorisation, not an evaluation outcome.
+
+        THE MEASUREMENT IS MANDATORY (fail-closed): an override is a
+        MEASURED authorisation, so a caller that hands in NO reading
+        (``used_ratio``/``avail_bytes`` is None — the no-measurement
+        state of the verdict path) gets a REFUSAL verdict: no token, not
+        authorised, and a reason that SAYS SO.  It NEVER mints a token
+        for a missing measurement and NEVER crashes the caller — a
+        blind override must read as a blind override, never as a
+        healthy zero and never as an authorisation.
         """
         cfg = self._config
+        if used_ratio is None or avail_bytes is None:
+            return ReclaimVerdict(
+                issued_at_epoch=self._clock(),
+                kind=KIND_DISK_CLEANUP,
+                population=self.population(),
+                sustained=False,
+                ratio_breach=False,
+                avail_breach=False,
+                relay=False,
+                used_ratio=None,
+                avail_bytes=None,
+                cap_ratio=cfg.cap_ratio,
+                relay_ratio=cfg.relay_ratio,
+                caution_bytes=cfg.caution_bytes,
+                sustain_s=cfg.sustain_s,
+                config_valid=True,
+                reason=(
+                    "operator override REFUSED: NO MEASUREMENT — the "
+                    "override needs honest telemetry (fail-closed; no "
+                    "token minted, no dispatch)"
+                ),
+                token="",
+                critical=False,
+                level="none",
+                authorised_by="evaluator",
+            )
         return ReclaimVerdict(
             issued_at_epoch=self._clock(),
             kind=KIND_DISK_CLEANUP,
