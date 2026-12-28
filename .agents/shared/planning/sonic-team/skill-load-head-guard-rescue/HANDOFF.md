@@ -12,15 +12,18 @@ The held-out half (`docs/skill-bodies-s3/**`) remains excluded from the tree AND
   skill-load head guard", project 83da04de. Lane: sonic-developer (STANDARD path). 10 modules across
   5 phases, 10 `merge --no-ff` merges, 3 bounces, 1 defect the unit introduced (found at integration,
   fixed before the tip was frozen).
-- **Base:** `origin/latest` moved THREE times during the commission — `d2a657f5` (the brief's base)
-  -> `a93e52b25` -> `cffc72735` -> **`5a7290ed`** (final). All three advances are absorbed by
-  `--no-ff` merge (no rebase, no history rewrite). Measured: none of them touches any file of this
-  unit — the last advance touches only a handoff doc and `tests/unit/agents/test_aegis_security_family.py`.
-- **Integration branch:** `feature/skill-load-head-guard-rescue` — **code tip `b497e1586`**
+- **Base:** `origin/latest` moved FOUR times during the commission — `d2a657f5` (the brief's base)
+  -> `a93e52b25` -> `cffc72735` -> `5a7290ed` -> **`b860158b1`** (final). All four advances are
+  absorbed by `--no-ff` merge (no rebase, no history rewrite). Measured: none of them touches any file
+  of this unit — the last advance touches only the baseline-pin-properties lane's own files (a
+  handoff doc, `test/packs/sonic_agent_defs_checks.py`, a new test helper
+  `tests/unit/_prompt_artifact_baseline_prop.py`, and six tests under `tests/unit/agents/` and
+  `tests/unit/`).
+- **Integration branch:** `feature/skill-load-head-guard-rescue` — **code tip `c125de972`**
   (this HANDOFF commit sits on top of it).
 - **Integration worktree:** `/home/nea/ensemble-src-wt-skill-head-guard-rescue`
-- **Net delta vs the final base `5a7290ed`:** **25 files changed** — the code and tests are
-  **+12564 / -11**, and this HANDOFF is the 25th file.
+- **Net delta vs the final base `b860158b1`:** **25 files changed, +13357 / -11** (this HANDOFF
+  included).
 - **Complexity verdict: MEDIUM** — restated in the last section, NOT softened. Module-level flags
   (one `high`, four `medium`, two `low`) are recorded there, not absorbed.
 - **STATUS: PREPARED, NOT PUSHED.** The release cycle is FENCED OFF by the front door for this
@@ -495,8 +498,9 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
 - **The `source_of_truth` repoint is asserted for the TWO known test consumers.** The guarantee "no
   production consumer" rests on a repo-wide grep at a point in time, not on a mechanism that would fail
   loudly if a consumer were added later.
-- **The whole-directory comparison is anchored to a named base** (`5a7290ed`), not to a moving target;
-  the trunk moved THREE times during the commission.
+- **The whole-directory comparison is anchored to a named base**, not to a moving target; the trunk
+  moved FOUR times during the commission. The whole-directory sweep below was measured on the round-2
+  code tip `a40e015a1`; the tip-vs-base SET comparison is on the final tip `c125de972`.
 - **No live-database, no daemon boot, no running-daemon exercise** of the guard on the real
   explicit-load seam. Every guard exercise is at the unit level with doubles. **No live A/B group**
   and no live Postgres A/B group was exercised anywhere.
@@ -569,9 +573,11 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
       `disk_class_budget.py` but leaves `EXPECTED_POLICY_VERSION` **unchanged**, and the fence forbids a
       floor re-pin.
     - `tests/unit/test_blueprint_scope.py` — **2 failed, 44 passed**: derived 60 receivers, expected 56.
-13. **The trunk moved THREE times under this commission** (`d2a657f5` -> `a93e52b25` -> `cffc72735`
-    -> `5a7290ed`). The prepared tip is a descendant of `5a7290ed`, but the tip MUST be re-verified
-    immediately before the push; if it moved again, merge and re-run the suites — never force.
+13. **The trunk moved FOUR times under this commission** (`d2a657f5` -> `a93e52b25` -> `cffc72735`
+    -> `5a7290ed` -> `b860158b1`). The prepared tip is a descendant of `b860158b1`, but the tip MUST
+    be re-verified immediately before the push; if it moved again, merge and re-run the suites —
+    never force. The trunk is landing commits roughly every half hour, so this is a live
+    re-verification, not a formality.
 14. **The whole-directory sweep's residual 102 failures / 5 errors are pre-existing** (identical node IDs
     on `origin/latest`), but they are NOT individually attributed file-by-file here; the comparison is by
     SET and COUNT. The 5 errors are the postgres legs gated on `PG_TEST_PASSWORD`.
@@ -593,8 +599,8 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
 ## How to verify
 
 Run from the integration worktree (`/home/nea/ensemble-src-wt-skill-head-guard-rescue`) at code tip
-**`b497e1586`**, using the canonical venv (`/home/nea/ensemble-src/.venv/bin/python` — the worktree has
-no `.venv` of its own). The base is **`5a7290ed`**; the diff range is `5a7290ed..b497e1586`.
+**`c125de972`**, using the canonical venv (`/home/nea/ensemble-src/.venv/bin/python` — the worktree has
+no `.venv` of its own). The base is **`b860158b1`**; the diff range is `b860158b1..c125de972`.
 
 **THE RE-VERIFY WAVE (recorded here as evidence, on the PRE-fix tip `a40e015a1`):**
 `REVIEW: NEEDS-REVISION` (fresh reviewer `7fe75fa8`) and `TEST: PASS` (fresh tester `16158e44`).
@@ -668,7 +674,7 @@ bash /tmp/sghr_run_suites.sh /home/nea/ensemble-src-wt-skill-head-guard-rescue $
 | tree | result |
 |---|---|
 | `origin/latest @ cffc72735` | **102 failed, 8302 passed, 23 skipped, 5 errors** (40:53) |
-| this unit's tip `a40e015a1` | **102 failed, 8518 passed, 24 skipped, 5 errors** (37:24) |
+| this unit's tip `a40e015a1` (the round-2 code tip; the sweep's tree) | **102 failed, 8518 passed, 24 skipped, 5 errors** (37:24) |
 
 The **FAILED node-ID sets are IDENTICAL** (the single differing line is the same test id with a
 trailing `RuntimeWarning` suffix on the origin side) and the ERROR sets are identical. The +216 passing
@@ -684,8 +690,8 @@ is exactly the unit's new tests (170 in the first phase + 46 in the fix round) a
 
 | tree | result |
 |---|---|
-| base `5a7290ed` | 24 suites green, 4 red; the 9 unit suites ABSENT (new in this unit) |
-| tip `b497e1586` | 33 suites green, 4 red; all 9 unit suites green |
+| base `b860158b1` | 24 suites green, 4 red; the 9 unit suites ABSENT (new in this unit) |
+| tip `c125de972` | 33 suites green, 4 red; all 9 unit suites green |
 
 The **failing node-ID sets are IDENTICAL** — the same 8 pre-existing ids on both sides:
 `disk_watchdog/test_skill_head_guard.py::test_actuator_hook_no_spend`,
