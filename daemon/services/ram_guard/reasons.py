@@ -92,6 +92,25 @@ REASON_GROUP_UNKNOWN = "refused:group-unknown"
 #: refusal here — transient, self-healing ≤ 1 tick.
 REASON_BUDGET_RESERVATION_SATURATED = "budget-reservation-saturated"
 
+#: The daemon is DRAINING (shutting down) — an execution that would run
+#: as a DIRECT CHILD of the daemon is REFUSED before it starts.
+#:
+#: Why (the 2026-12-27 v0.33.0 promote incident): the daemon entered its
+#: graceful shutdown while turns were still running tools; the lifespan's
+#: ram-guard teardown opened the UN-CONTAINED fallback, so the next spawn
+#: became a direct child inside the daemon's cgroup — and the launcher's
+#: cgroup SIGKILL (70 s) took it down MID-VERB (``git worktree remove``
+#: died 0.985 s after its spawn: 2,919 tracked files deleted, no git verb
+#: in any log).
+#:
+#: **NOT a member of ``REASON_SET``.**  That set is the KILL-LATTICE
+#: vocabulary (the states the ladder's predicates can produce) and it is
+#: pinned EXACTLY by ``tests/unit/services/test_ram_guard_ladder.py``.
+#: This code is an ADMISSION refusal — like the tripwire's
+#: ``unit-spawn-refused`` — it never reaches the ladder.  (The precedent
+#: for a constant that lives outside the set: ``REASON_OWNERSHIP_MISMATCH``.)
+REASON_DAEMON_DRAINING = "daemon_draining"
+
 #: The authoritative exact set — 22 codes: the 15 §15 B4 originals (below,
 #: order unchanged) + the six 2026-12-08 tool-level codes + the v0.32.49
 #: admission code (§15 B4; §18.2; the v0.32.49 measured-anchored ledger).
@@ -218,6 +237,7 @@ __all__ = [
     "REASON_BUDGET_INCONSISTENT",
     "REASON_BUDGET_RESERVATION_SATURATED",
     "REASON_CONTAINMENT_UNAVAILABLE",
+    "REASON_DAEMON_DRAINING",
     "REASON_GROUP_DEAD_AFTER_GRACE",
     "REASON_GROUP_EMPTY",
     "REASON_KILL_FAILED",
