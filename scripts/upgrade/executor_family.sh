@@ -141,6 +141,7 @@ scripts/maintenance/worktree_retire.py
 scripts/maintenance/skill_store_consolidate.py
 scripts/maintenance/rag_health_probe.py
 scripts/maintenance/stage_tree_retention.py
+scripts/maintenance/create_stage_tree.sh
 scripts/pytest_scratch.py
 daemon/plugin_subsystem/promote_staleness.py
 daemon/plugin_subsystem/config_compat_check.py
@@ -201,6 +202,18 @@ executor_family_daemon_slice_paths() {
 # carries it still needs an explicit opt-in to retire anything.
 # (stage-tree-retention, 2026-12-22)
 
+# The STAGE-TREE CREATION helper (scripts/maintenance/create_stage_tree.sh)
+# is declared HERE for the same reason the fence is: DECLARING IS SHIPPING (the
+# list IS the shipped set), and this one ships because the RELEASE lane runs it
+# DIRECTLY on a BUILD HOST to create the release-stage worktree and PRINT the
+# wt.claim.<slug> row payload (docs/runbooks/stage-tree-lifecycle.md; the
+# house-reliability pack HANDOFF).  It is an executable .sh (mode 100755,
+# shebang #!/bin/sh), invoked as `create_stage_tree.sh --version <v>
+# --owner-instance <id>`, so it is ALSO on the exec-bit list below — a copy
+# that dropped its exec bit would arrive unusable (a non-executable helper is
+# a broken helper — the installer refuses rather than shipping it).
+# (executor-census-create-stage-tree, 2026-12-28)
+
 # The paths whose EXEC BIT is load-bearing (PR1's arm gate tests
 # os.access(X_OK) on the stop-script sibling; the guard is invoked as an
 # executable by the Makefile lanes).
@@ -233,6 +246,7 @@ scripts/install-dir-guard.sh
 scripts/maintenance/disk_sweep_fence.sh
 scripts/maintenance/run_disk_inflight_detector.sh
 scripts/maintenance/retire_stage_trees.sh
+scripts/maintenance/create_stage_tree.sh
 EOF
 }
 

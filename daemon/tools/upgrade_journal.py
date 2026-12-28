@@ -6399,7 +6399,7 @@ def bounded_git_probe(cwd: Path, *args: str) -> tuple[int, str, str]:
 GIT_CHECKOUT_TIMEOUT_S = 30.0
 
 # The canonical executor family list (scripts/upgrade/executor_family.sh
-# `executor_family_paths` — 35 payload-relative paths). PYTHON MIRROR:
+# `executor_family_paths` — 37 payload-relative paths). PYTHON MIRROR:
 # the shell file is the single definition for STAGING; this tuple is the
 # daemon-side copy the advance's coverage + parity gates consume. The
 # mirror is pinned to the shell list by test_executor_family_payload.sh
@@ -6440,6 +6440,7 @@ EXECUTOR_FAMILY_PATHS: tuple[str, ...] = (
     "scripts/maintenance/skill_store_consolidate.py",
     "scripts/maintenance/rag_health_probe.py",
     "scripts/maintenance/stage_tree_retention.py",
+    "scripts/maintenance/create_stage_tree.sh",
     "scripts/pytest_scratch.py",
     "daemon/plugin_subsystem/promote_staleness.py",
     "daemon/plugin_subsystem/config_compat_check.py",
