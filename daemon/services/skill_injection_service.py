@@ -882,6 +882,7 @@ class SkillInjectionService:
         skill_name: str,
         project_id: str | None,
         load_class: str,
+        pre_selection_body: Any = None,
     ) -> HeadGuardReport | None:
         """Observe an explicit load against its servable head.
 
@@ -935,6 +936,7 @@ class SkillInjectionService:
                 rows_provider=self._rows_for_name_all_scopes,
                 skill_repo=self._skill_repo,
                 ab_test_repo=self._ab_test_repo,
+                pre_selection_body=pre_selection_body,
             )
         except Exception as e:  # noqa: BLE001 — never break the load
             logger.warning(
@@ -1091,6 +1093,19 @@ class SkillInjectionService:
         # to a direct lookup when the clone service hasn't
         # been wired (older manager init paths, test fixtures,
         # or pre-Phase 4 deployments).
+        # F2: capture the PRE-selection (stale) body BEFORE clone-on-miss
+        # / S1 resolution substitutes it. The generation=0 clone row is
+        # what the name resolution starts from; when the resolver
+        # upgrades it to the real head, this captured body is what the
+        # guard observes as the stale pre-selection.
+        pre_selection_body: Any = None
+        try:
+            pre_selection_body = self._skill_repo.get_by_name(
+                project_id, skill_name, 0
+            )
+        except Exception:  # noqa: BLE001 — never break the load
+            pre_selection_body = None
+
         try:
             if self._clone_service is not None:
                 skill = await asyncio.to_thread(
@@ -1116,11 +1131,35 @@ class SkillInjectionService:
             return (None, [])
 
         if skill is None:
-            logger.warning(
-                f"[SkillInjection] Skill '{skill_name}' not "
-                f"found in project {project_id[:8]}... or "
-                f"skill bank"
-            )
+            # Distinguish "not found" from "found but REFUSED" (F4).
+            # clone_on_miss_sync returns None both when no row exists
+            # AND when the head-preferred selection refused delivery
+            # (e.g. a stale destructive body). The bare "not found"
+            # message is FALSE in the latter case, so check whether a
+            # row actually exists before claiming absence.
+            _found_row = None
+            try:
+                _found_row = self._skill_repo.get_by_name(
+                    project_id, skill_name, 0
+                )
+            except Exception:  # noqa: BLE001 — never break the load
+                _found_row = None
+            if _found_row is not None:
+                logger.warning(
+                    "[SkillInjection] Skill '%s' was found in project "
+                    "%s... but REFUSED (not injected): typed token=%s; "
+                    "reason=head-preferred selection refused delivery of "
+                    "the stale body",
+                    skill_name,
+                    project_id[:8],
+                    SKILL_STALE_DESTRUCTIVE_HEAD,
+                )
+            else:
+                logger.warning(
+                    f"[SkillInjection] Skill '{skill_name}' not "
+                    f"found in project {project_id[:8]}... or "
+                    f"skill bank"
+                )
             return (None, [])
 
         # Stage 1.5 — THE SERVABLE GATE (the belt for the explicit
@@ -1161,6 +1200,7 @@ class SkillInjectionService:
             skill_name=skill_name,
             project_id=project_id,
             load_class=LOAD_CLASS_DB_ROW,
+            pre_selection_body=pre_selection_body,
         )
         if report is not None and report.refusal:
             # TYPED REFUSAL (D1) — the stale body is NOT injected and
