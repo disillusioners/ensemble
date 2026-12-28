@@ -24,6 +24,81 @@ verified in `.agents/shared/planning/ari-room/phase3-plan.md` (~L180),
 `grep -rn "worktree add" scripts/ daemon/` → zero hits.  The retire path is
 therefore driven by the STANDING RULE below, not by a creation hook.
 
+**AMENDED 2026-12-27 — THERE IS NOW A CREATION SITE, AND IT WRITES THE CLAIM ROW.**
+The finding above is a DATED SNAPSHOT of the tree, not rewritten out of history: as of
+2026-12-27 the house helper `scripts/maintenance/create_stage_tree.sh` IS the code site
+that creates a release-stage worktree — it creates the tree at the sanctioned path,
+captures its `head_sha`, and PRINTS the exact `wt.claim.<slug>` row payload, which the
+CREATING LANE writes with its own `shared_meta_kv` call BEFORE `stage.sh` runs.  The
+helper cannot write the row itself: the KV store is PARTITIONED by the caller's
+`context_key`, so only the lane's own call lands in the lane's partition.  **The
+consequence for THIS runbook is direct: a NEW stage tree carries its ownership row BY
+CONSTRUCTION, so the OWNERSHIP CENSUS GATE below can classify it instead of refusing it
+as OWNERSHIP_UNKNOWN.**  The trees measured before 2026-12-27 still carry no row, and
+they are refused exactly as before — the cure for them is a per-row close (see the two
+retire shapes below), never a narrower gate.
+
+## THE ONE AUTHORITY PER TREE (2026-12-27) — ALIGNED WITH THE SIBLING RUNBOOK
+
+This runbook and `docs/runbooks/stage-tree-lifecycle.md` state ONE authority per tree,
+in the SAME words.  The stage-tree CLOSE authority is not this runbook's subject — the
+sibling runbook owns the gate (S1-S6) — but the retire path acts on the SAME trees, so
+the authority statement is stated here too, in the same substance:
+
+- **THE CREATOR** — the release lane that stages `<v>`.  It creates the tree WITH the
+  house helper `scripts/maintenance/create_stage_tree.sh` and WRITES the tree's
+  `wt.claim.<slug>` row AT CREATION (before `stage.sh` runs).  The claim row is part of
+  the CREATION: the helper prints the row payload (the WRITTEN fields `path`, `slug`,
+  `branch`, `state`, `role`, `release_version`, `stage_tag`, `head_sha`,
+  `owner_instance`) and the LANE writes it with its own `shared_meta_kv` call — the KV
+  store is PARTITIONED by the caller's `context_key`, so only the lane's own call lands
+  in the lane's partition.  **A NEW stage tree therefore carries its ownership row BY
+  CONSTRUCTION, and this runbook's OWNERSHIP CENSUS GATE can classify it instead of
+  refusing it as OWNERSHIP_UNKNOWN.**
+- **THE CLOSER (normal)** — the CEREMONY LANE (the lane that runs the promote ceremony)
+  closes the tree under the sibling runbook's gate, on the turn AFTER the promote
+  completes.
+- **THE CLOSER (creator-gone)** — **S2-O3 CREATOR-GONE CLOSE**, in the sibling runbook:
+  when the creator instance is confirmed TERMINAL the close authority passes to the
+  housekeeping / retire lane, under four legs — REGISTRY ATTRIBUTION (the tree is a
+  registered worktree, named by its EXACT registered path, never by name), CREATOR
+  INSTANCE TERMINAL (a read-only `instances` read), S1 DONE-PURPOSE and S4 UNOCCUPIED.
+  **THE CREATOR IDENTITY COMES FROM WHICHEVER OWNER-BEARING CENSUS ROW NAMES THAT
+  PATH** — the tree's `wt.claim.<slug>` row OR the `wt.active.<branch>.<task-id>` row
+  for the tree's registered branch; both carry `owner_instance`, and the census reads
+  both families.  S2-O3 replaces the OWNERSHIP leg only; every other leg of the gate is
+  unchanged, and a tree with NO owner-bearing row at all stays `reason=no-claim-row`
+  (refused — the cure is the creation-time claim row).
+- **THE NON-CLOSER** — the `worktree-reclaim` skill: it holds its own authority and its
+  own guard set, and it never runs the stage-tree gate.
+
+**THE TWO RETIRE SHAPES — AND WHERE EACH ONE APPLIES.**  Closing a `wt.claim.<slug>` row
+has exactly TWO shapes, and this runbook's executor uses the SECOND one, because it never
+owns the rows it reads:
+
+- **SHAPE A — GIT-LANE WORKTREE MODE (DELETE; the lane's OWN rows).**  The git lane's
+  Worktree Mode deletes ITS OWN KV rows after the worktree removal, with its own
+  `shared_meta_kv` tool call: **one key per call, read-back `{}`** — the chained cleanup
+  after the merge is `delete_keys wt.claim.<slug> + wt.active.<branch>.<task-id>`.  This
+  shape applies to a row the closing lane itself wrote, in its own partition.
+- **SHAPE B — RETIRE EXECUTOR (RETIRE IN PLACE; rows the closer does NOT own).**  The
+  retire EXECUTOR is DB-free and has NO KV-purge step, so it never deletes a foreign
+  row.  Such a row is closed PER-ROW, IN PLACE, with the row **KEPT for audit**:
+
+  ```sql
+  UPDATE shared_context_metadata
+     SET meta_value = jsonb_set(meta_value,'{state}','"retired"')
+   WHERE id = <row id> AND meta_key = 'wt.claim.<slug>';
+  ```
+
+  **`state` IS A KEY INSIDE `meta_value` (JSONB) — THERE IS NO `state` COLUMN.**  One row
+  per call, with a receipt naming the row it closed.
+
+**NEVER BULK-DELETE CLAIM ROWS** and never `clear_all` a partition to tidy up a claim:
+**a stale row is closed per-row, with a receipt.**  A stale `active` row is the gate
+doing its job — the cure is CLOSING that claim (the owning lane's SHAPE A, or SHAPE B
+for a foreign row), never narrowing the gate.
+
 ## Rule set (as implemented)
 
 KEEP SET — by ROLE, not by name.  THREE roles, and keep membership is
@@ -39,9 +114,21 @@ THE STAGED ROLE — how it is established:
 
 - **Explicit flag**: a caller which KNOWS the staged tag MUST pass
   `--staged <tag>`.  The authority the ceremony lane writes is the KV claim
-  row (`wt.claim.*` with `state: staged` and `stage_tag`) — the executor
+  row (`wt.claim.*` with the `stage_tag` field) — the executor
   never guesses the tag from it; the caller reads that row and passes the
-  tag it names.
+  tag it names.  Since 2026-12-27 that row is written AT CREATION by the
+  creating lane, from the payload the house helper
+  `scripts/maintenance/create_stage_tree.sh` prints (the WRITTEN fields
+  `release_version` / `stage_tag` / `head_sha` / `owner_instance` beside
+  `path` / `slug` / `branch` / `state` / `role`).  **AMENDED 2026-12-27 — THE ROW'S
+  `state` IS `active`, NOT `staged`:** the staged-ness of the release is carried by
+  the `stage_tag` FIELD, and the row's `state` is the house LIVE-claim vocabulary
+  (`live = {active, claimed, running, open}`; `dead = {closed, released, done, retired,
+  merged}`).  A state in NEITHER vocabulary — `staged` — classifies the row UNKNOWN on
+  the owner-unresolved fallback path and the tree is refused as OWNERSHIP_UNKNOWN, which
+  is the defect the creation-time row exists to fix.  (The executor's own header comment
+  still reads `state: staged`; that comment is stale on this point and the executor file
+  is owned by a sibling lane.)
 - **Auto-detect**: `releases/state.json`'s journal is scanned in order; a
   `staged` event (`release <tag> staged at …`) adds its tag, and a
   SUCCESSFUL promote event (`promote <tag> committed …`) removes it again —
