@@ -126,6 +126,9 @@ from .skill_class_registry import (
 from .skill_deactivation_manifest import is_excluded_from_injection
 from .skill_lane_refusal import SkillLaneRefused
 from .skill_load_head_guard import system_default_project_id
+from .skill_load_head_guard import (
+    is_shared_head_candidate as guard_is_shared_head_candidate,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -471,7 +474,7 @@ _MARKER_SPEC_CANDIDATES: tuple[tuple[str, ...], ...] = (
 )
 
 #: The status returned when the marker spec could not be reached.
-MARKER_SPEC_UNRESOLVED: str = "unresolved-by-seam"
+MARKER_SPEC_UNRESOLVED: str = "marker_spec_unavailable"
 
 _marker_spec_cache: Optional[dict[str, tuple[str, ...]]] = None
 _marker_spec_loaded: bool = False
@@ -577,7 +580,15 @@ def marker_presence(
 
 
 def marker_spec_status(name: str) -> str:
-    """``resolved`` / ``not-applicable`` / ``unresolved-by-seam``."""
+    """``resolved`` / ``not-applicable`` / ``marker_spec_unavailable``.
+
+    F7 — the marker-spec token is UNIFIED with the guard half's
+    (:data:`daemon.services.skill_load_head_guard.
+    PROTECTION_MARKERS_STATUS_UNRESOLVED`): ONE spelling for the ONE
+    condition. The B4 branch still compares on
+    :data:`MARKER_SPEC_UNRESOLVED`, whose VALUE is now the unified
+    token.
+    """
     spec = load_destructive_marker_spec()
     if not spec:
         return MARKER_SPEC_UNRESOLVED
@@ -853,42 +864,82 @@ def _body_digest(row: Any) -> str:
         return ""
 
 
-def _is_head_candidate(row: Any) -> bool:
+def _is_head_candidate(
+    row: Any,
+    skill_repo: Any = None,
+    ab_test_repo: Any = None,
+) -> bool:
     """True iff the row may be elected a HEAD.
+
+    F1 — THE SHARED ELECTION. This is a thin DELEGATION to the guard
+    half's :func:`daemon.services.skill_load_head_guard.
+    is_shared_head_candidate` — the ONE rule set, ONE home: servable +
+    not a declared disposition + the P5 open-A/B belt, plus THIS
+    resolver's ``status == 'active'`` rule (an A/B ARM is legitimate
+    live state, never the ratified head). The resolver half calls it
+    with ``active_only=True``; the guard half with ``False``. Neither
+    half carries its own copy of the rules any more, and there is no
+    import cycle (the resolver already imports the guard half; the
+    guard half never imports this module).
 
     A head is a SERVABLE, NON-``ab_testing`` row with
     ``status='active'``.  An A/B arm is NEVER a head: the arm is
-    legitimate live state, and the head is the ratified body.
+    legitimate live state, and the head is the ratified body. The P5
+    belt (open A/B shadow) applies when BOTH repos are given — the
+    same both-repos-required rule the guard half applies; a half-wired
+    seam skips the belt rather than guessing.
     """
-    if row is None:
-        return False
-    if _as_text(getattr(row, "status", "")) != "active":
-        return False
-    return _is_servable(row)
+    return guard_is_shared_head_candidate(
+        row,
+        skill_repo=skill_repo,
+        ab_test_repo=ab_test_repo,
+        active_only=True,
+    )
 
 
 def gather_family_rows(
     repo: Any, name: str, project_id: Optional[str]
 ) -> list[Any]:
-    """Every row carrying ``name`` in EVERY scope.
+    """Every row carrying ``name`` — CROSS-SCOPE only when the registry
+    says the name needs it (F5).
 
-    Duck-typed on the repository: ``list_by_name_all_scopes(name)``
-    is the cross-scope lister (it filters on the NAME only — the
-    status / lifecycle filters are applied here, by the ONE servable
-    predicate).  A repository that does not expose it falls back to
-    the scope-local ``list_by_name(project_id, name)`` — the
-    resolution then degrades to the scope-local view (the old
-    behaviour), never to an error.
+    THE F5 GATE. ``list_by_name_all_scopes(name)`` — the cross-scope
+    lister — used to run BEFORE the destructive-class registry gate, so
+    the P6 auto-load site paid a cross-scope query PER AUTO-LOAD SKILL,
+    FOR EVERY SKILL, ON EVERY MESSAGE. The gather is now gated on the
+    ONE enumeration surface
+    (:func:`daemon.services.skill_class_registry.is_destructive_class_skill`):
+
+    * a name IN the destructive registry gathers across every scope
+      (the S1 algorithm needs the whole family to elect a head and to
+      detect a cross-scope isolation break);
+    * a name NOT in the registry gathers SCOPE-LOCAL only
+      (``list_by_name(project_id, name)``) — no cross-scope query is
+      issued for it, ever.
+
+    THE STATED COST OF THE GATE (not papered over): a NON-registry
+    skill loses its CROSS-SCOPE classification entirely. Concretely:
+    the resolver can no longer warn ``head_unavailable_no_scope_head``
+    with an ``other_scope`` tail, nor classify
+    ``OTHER_PROJECT``, for a skill outside the registry — the
+    cross-scope switch warning for a non-registry skill is GONE. That
+    is warn-only observability (S1 never changes the selection of a
+    non-registry skill), and the explicit-load guard's own cross-scope
+    reporting (which does not go through this gather) still covers the
+    destructive names that matter. A repository that does not expose
+    ``list_by_name_all_scopes`` still falls back to the scope-local
+    lister as before.
     """
     rows: list[Any] = []
     if repo is None:
         return rows
-    lister = getattr(repo, "list_by_name_all_scopes", None)
-    if callable(lister):
-        try:
-            rows = list(lister(name) or [])
-        except Exception:  # noqa: BLE001 — the seam degrades
-            rows = []
+    if is_destructive_class_skill(name):
+        lister = getattr(repo, "list_by_name_all_scopes", None)
+        if callable(lister):
+            try:
+                rows = list(lister(name) or [])
+            except Exception:  # noqa: BLE001 — the seam degrades
+                rows = []
     if not rows:
         scoped = getattr(repo, "list_by_name", None)
         if callable(scoped):
@@ -905,8 +956,19 @@ def _resolve_rows(
     project_id: Optional[str],
     rows: Sequence[Any],
     served: Any,
+    skill_repo: Any = None,
+    ab_test_repo: Any = None,
 ) -> HeadResolution:
-    """The R0–R10 algorithm over an already-gathered row set."""
+    """The R0–R10 algorithm over an already-gathered row set.
+
+    F1 — the head election runs through the SHARED candidate predicate
+    (:func:`daemon.services.skill_load_head_guard.is_shared_head_candidate`
+    via :func:`_is_head_candidate`), so the resolver half and the guard
+    half elect the reference head by the SAME rule set — including the
+    P5 open-A/B belt, which applies when BOTH repos are given (the
+    same both-repos-required rule the guard half applies; a half-wired
+    seam skips the belt rather than guessing).
+    """
     system_default = system_default_project_id()
     ordered = sorted(rows or (), key=_order_key)
 
@@ -923,9 +985,30 @@ def _resolve_rows(
         servable_in_scope[0] if servable_in_scope else None
     )
 
-    head_same = next((r for r in in_scope if _is_head_candidate(r)), None)
-    head_sys = next((r for r in sys_scope if _is_head_candidate(r)), None)
-    head_other = next((r for r in other_scope if _is_head_candidate(r)), None)
+    head_same = next(
+        (
+            r
+            for r in in_scope
+            if _is_head_candidate(r, skill_repo, ab_test_repo)
+        ),
+        None,
+    )
+    head_sys = next(
+        (
+            r
+            for r in sys_scope
+            if _is_head_candidate(r, skill_repo, ab_test_repo)
+        ),
+        None,
+    )
+    head_other = next(
+        (
+            r
+            for r in other_scope
+            if _is_head_candidate(r, skill_repo, ab_test_repo)
+        ),
+        None,
+    )
 
     # R2 — the higher generation wins; a TIE resolves to the serving
     # scope (the narrower change).
@@ -1210,6 +1293,7 @@ def resolve_head_preferred_row(
     *,
     rows: Optional[Sequence[Any]] = None,
     served: Any = None,
+    ab_test_repo: Any = None,
 ) -> HeadResolution:
     """Resolve WHICH row the serving path should deliver for ``name``.
 
@@ -1222,6 +1306,12 @@ def resolve_head_preferred_row(
         served: The row the serving path WOULD deliver.  ``None`` ⇒ the
             resolver derives it (the freshest servable row in the
             serving scope).
+        ab_test_repo: The ``SkillABTestRepository`` — enables the P5
+            open-A/B belt in the SHARED head election (F1). The belt
+            needs BOTH repos (this one and ``repo``); a half-wired seam
+            skips the belt rather than guessing. ``None`` (the default)
+            keeps the pre-F1 behaviour, so the public signature stays
+            compatible for every existing caller.
 
     Returns:
         The :class:`HeadResolution`.
@@ -1238,6 +1328,8 @@ def resolve_head_preferred_row(
         project_id=project_id,
         rows=rows,
         served=served,
+        skill_repo=repo,
+        ab_test_repo=ab_test_repo,
     )
 
 
@@ -1248,6 +1340,7 @@ def resolve_for_serving(
     *,
     rows: Optional[Sequence[Any]] = None,
     served: Any = None,
+    ab_test_repo: Any = None,
 ) -> HeadResolution:
     """The NEVER-RAISING entry point the serving paths call.
 
@@ -1256,6 +1349,10 @@ def resolve_for_serving(
     instead of being raised, and ANY internal failure degrades to
     "serve what the caller had" — the serving path is never broken
     by the selection guard.
+
+    The public signature stays backward-compatible: ``ab_test_repo`` is
+    a NEW keyword-only parameter (F1 — it enables the P5 open-A/B belt
+    in the shared head election) that every existing caller may omit.
     """
     try:
         return resolve_head_preferred_row(
@@ -1264,6 +1361,7 @@ def resolve_for_serving(
             repo,
             rows=rows,
             served=served,
+            ab_test_repo=ab_test_repo,
         )
     except SkillHeadSelectionRefused as refusal:
         logger.warning(

@@ -121,6 +121,11 @@ from daemon.services.skill_load_head_guard import (
     system_default_project_id,
 )
 from daemon.services.skill_lineage_head import compare_versions
+from daemon.services.skill_head_selection import (
+    ACTION_SERVE_SERVED,
+    REASON_COHORT_FORWARD,
+    resolve_for_serving,
+)
 
 PROJECT = "83da04de-a410-4fb5-9e92-251a99d28a52"
 OTHER_PROJECT = "71931ae0-0000-0000-0000-000000000000"
@@ -1848,3 +1853,624 @@ class TestTheAutoLoadPathIsUnchanged:
             name for name in dir(context_messages) if "head_guard" in name
         }
         assert module_names == set()
+
+
+# ============================================================
+# F1 — ONE shared head election: the halves PROVABLY agree
+# ============================================================
+#
+# The reviewer's BLOCKING F1: the guard half and the resolver half
+# used to elect the reference head by TWO DIFFERENT rule sets, and
+# they met on the live DB-row seam. Under an open A/B group the P5
+# belt excluded BOTH group rows, the guard's head fell back to the
+# stale ``generation=0`` clone, and the resolver-delivered arm became
+# ``generation_mismatch`` — a TYPED REFUSAL of a body the resolver
+# deliberately upgraded.
+#
+# THE FIX, and what these tests pin:
+#
+# * the candidate rules live in ONE place — the guard half's
+#   ``is_shared_head_candidate`` — and BOTH halves elect through it
+#   (the resolver with ``active_only=True``, the guard without; no
+#   import cycle: the resolver already imported the guard half);
+# * the resolver half gained the belt (the same both-repos-required
+#   and degrade-to-not-shadowed rules the guard half applies);
+# * the guard's typed refusal is DIRECTION-AWARE (the ruling-A
+#   reconciliation): a body NEWER than the elected head is the cohort
+#   running FORWARD — reported, never refused.
+#
+# MUTATION PROOF (run and restored byte-identically; see the module
+# report for the counts):
+#
+#   M1 — delete the belt call from ``is_shared_head_candidate``:
+#        the guard elects the ``ab_testing`` ARM (no active rule) while
+#        the resolver elects the ACTIVE variant — the ids DIVERGE and
+#        (1) goes red.
+#   M2 — delete the ruling-A forward gate from
+#        ``compare_served_to_head``: the guard TYPED-REFUSES the
+#        delivered arm and (2) goes red.
+
+
+class _GroupVariantsRepo:
+    """Duck-typed ``SkillRepository`` double — the group's variants."""
+
+    def __init__(self, variants: list[Any]) -> None:
+        self._variants = variants
+
+    def get_ab_variants(self, group: str) -> list[Any]:  # noqa: D102
+        return list(self._variants)
+
+    def list_by_name_all_scopes(self, name: str) -> list[Any]:  # noqa: D102
+        return list(self._variants)
+
+    def list_by_name(self, project_id: Any, name: str) -> list[Any]:  # noqa: D102
+        return list(self._variants)
+
+
+class _OpenAbTestRepo:
+    """Duck-typed ``SkillABTestRepository`` double — ONE OPEN test."""
+
+    def __init__(self, test: Any) -> None:
+        self._test = test
+
+    def get_by_group(self, group: str) -> Any:  # noqa: D102
+        return self._test
+
+
+def _open_ab_family() -> dict[str, Any]:
+    """THE F1 SCENARIO — one name, one OPEN A/B group, three rows.
+
+    ``stale``   gen 0  ``active``     no group     the STALE
+               ``generation=0`` clone — the belt-fallback head.
+    ``arm``     gen 3  ``ab_testing``  grp-open    the cohort ARM —
+               the freshest SERVABLE row (what the serving path would
+               deliver before the selection layer picks).
+    ``variant`` gen 2  ``active``      grp-open    the second ACTIVE
+               variant — the row that makes the group OPEN-SHADOWED
+               (>= 2 same-name active variants in one open group).
+
+    With the belt, BOTH group rows are excluded from head candidacy,
+    so BOTH halves fall back to the ``generation=0`` clone as the
+    REFERENCE head — and the resolver still delivers the cohort arm
+    (ruling A preserves it).
+    """
+    stale = make_skill(
+        skill_id="row-gen0-clone",
+        generation=0,
+        content="# The stale generation-0 clone body\n",
+    )
+    arm = make_skill(
+        skill_id="row-gen3-arm",
+        generation=3,
+        status="ab_testing",
+        ab_test_group="grp-open",
+        content="# The cohort arm body\n",
+    )
+    variant = make_skill(
+        skill_id="row-gen2-variant",
+        generation=2,
+        ab_test_group="grp-open",
+        content="# The active variant body\n",
+    )
+    rows = [stale, arm, variant]
+    skill_repo = _GroupVariantsRepo([arm, variant])
+    ab_repo = _OpenAbTestRepo(SimpleNamespace(id="ab-1", resolved_at=None))
+    return {
+        "stale": stale,
+        "arm": arm,
+        "variant": variant,
+        "rows": rows,
+        "skill_repo": skill_repo,
+        "ab_repo": ab_repo,
+    }
+
+
+class TestF1OneSharedHeadElection:
+    """The two halves elect the reference head by ONE rule set."""
+
+    @pytest.mark.asyncio
+    async def test_the_halves_elect_the_same_head_in_an_open_ab_group(self):
+        """ACCEPTANCE (1) — under an open A/B group (>= 2 same-name
+        active variants) the resolver's elected head and the guard's
+        elected head are THE SAME ROW."""
+        family = _open_ab_family()
+        stale = family["stale"]
+        arm = family["arm"]
+        variant = family["variant"]
+        rows = family["rows"]
+        skill_repo = family["skill_repo"]
+        ab_repo = family["ab_repo"]
+
+        # Precondition: the belt really shadows BOTH group rows — this
+        # test is not vacuous.
+        from daemon.services.skill_deactivation import is_open_ab_shadowed
+
+        assert is_open_ab_shadowed(arm, skill_repo, ab_repo)[0] is True
+        assert is_open_ab_shadowed(variant, skill_repo, ab_repo)[0] is True
+
+        async def rows_provider(name: str, project_id: Any) -> list[Any]:
+            return rows
+
+        guard_report = await check_explicit_load_head(
+            served=arm,
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            rows_provider=rows_provider,
+            skill_repo=skill_repo,
+            ab_test_repo=ab_repo,
+        )
+        resolution = resolve_for_serving(
+            "lane-disk-sweep",
+            PROJECT,
+            skill_repo,
+            rows=rows,
+            ab_test_repo=ab_repo,
+        )
+
+        # THE SAME ROW — the belt-fallback generation=0 clone, elected
+        # by BOTH halves through the ONE shared candidate predicate.
+        assert guard_report.head_skill_id == stale.id
+        assert resolution.head_row is not None
+        assert str(resolution.head_row.id) == guard_report.head_skill_id
+        assert resolution.head_row.id == stale.id
+
+    @pytest.mark.asyncio
+    async def test_no_typed_refusal_for_the_delivered_body(self):
+        """ACCEPTANCE (2) — in the same scenario NO typed refusal is
+        produced for the body the resolver delivered."""
+        family = _open_ab_family()
+        rows = family["rows"]
+        arm = family["arm"]
+        skill_repo = family["skill_repo"]
+        ab_repo = family["ab_repo"]
+
+        async def rows_provider(name: str, project_id: Any) -> list[Any]:
+            return rows
+
+        guard_report = await check_explicit_load_head(
+            served=arm,
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            rows_provider=rows_provider,
+            skill_repo=skill_repo,
+            ab_test_repo=ab_repo,
+        )
+        resolution = resolve_for_serving(
+            "lane-disk-sweep",
+            PROJECT,
+            skill_repo,
+            rows=rows,
+            ab_test_repo=ab_repo,
+        )
+
+        # ``lane-disk-sweep`` IS in the EXECUTES registry, so the
+        # refusal machinery is ARMED — and the delivered arm (newer
+        # than the belt-fallback head) is still never refused.
+        assert "lane-disk-sweep" in DESTRUCTIVE_SKILL_CLASS_EXECUTES
+        assert guard_report.refusal is None
+        assert resolution.refusal is None
+        assert guard_report.outcome == OUTCOME_MISMATCH
+        assert guard_report.mismatch_kind == MISMATCH_GENERATION
+
+    @pytest.mark.asyncio
+    async def test_the_delivered_body_is_not_the_generation_zero_clone(self):
+        """ACCEPTANCE (3) — the delivered body is NOT the stale
+        ``generation=0`` clone: the arc's cure survives."""
+        family = _open_ab_family()
+        rows = family["rows"]
+        stale = family["stale"]
+        arm = family["arm"]
+        skill_repo = family["skill_repo"]
+        ab_repo = family["ab_repo"]
+
+        resolution = resolve_for_serving(
+            "lane-disk-sweep",
+            PROJECT,
+            skill_repo,
+            rows=rows,
+            ab_test_repo=ab_repo,
+        )
+
+        assert resolution.row is arm
+        assert resolution.row is not stale
+        assert resolution.row.generation == 3
+        # The arm is PRESERVED (ruling A), with the cohort-forward
+        # warning — never flipped down to the generation=0 clone.
+        assert resolution.action == ACTION_SERVE_SERVED
+        assert resolution.reason == REASON_COHORT_FORWARD
+
+    def test_the_resolver_elects_through_the_shared_predicate(self):
+        """ONE enumeration surface — the resolver's head candidacy is a
+        DELEGATION to the guard half's shared predicate, not a second
+        copy of the rules."""
+        from daemon.services import skill_head_selection as selection
+
+        source = inspect.getsource(selection._is_head_candidate)
+        assert "guard_is_shared_head_candidate" in source
+        # No second copy of the servable / disposition / belt rules.
+        assert "is_servable_skill" not in source
+        assert "is_excluded_from_injection" not in source
+        assert "is_open_ab_shadowed" not in source
+
+    def test_no_import_cycle_guard_never_imports_the_resolver(self):
+        """The guard half NEVER imports the resolver half (AST-checked,
+        so a prose mention in a comment does not trip it)."""
+        import ast
+
+        import daemon.services.skill_load_head_guard as guard_module
+
+        tree = ast.parse(inspect.getsource(guard_module))
+        imported: list[str] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                imported.append(node.module or "")
+        offenders = [
+            name
+            for name in imported
+            if "skill_head_selection" in (name or "")
+        ]
+        assert offenders == []
+
+
+class TestF2PreSelectionBody:
+    """F2 — the BACKWARD case (a stale body this load WOULD have
+    served) becomes DETECTABLE, and never produces a refusal of the
+    served body."""
+
+    @pytest.mark.asyncio
+    async def test_the_pre_selection_mismatch_is_reported_and_refusal_stays_none(
+        self,
+    ):
+        """A stale PRE-selection body and a fresh served body: the
+        report shows the pre-selection mismatch AND ``refusal`` is
+        None."""
+        stale = make_skill(
+            skill_id="row-gen0-stale",
+            generation=0,
+            content="# The stale pre-selection body\n",
+        )
+        fresh = make_skill(
+            skill_id="row-gen3-fresh",
+            generation=3,
+            content="# The fresh served body\n",
+        )
+        rows = [stale, fresh]
+
+        async def rows_provider(name: str, project_id: Any) -> list[Any]:
+            return rows
+
+        report = await check_explicit_load_head(
+            served=fresh,
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            rows_provider=rows_provider,
+            pre_selection_body=stale,
+        )
+
+        # The SERVED verdict is a match against the same head the
+        # resolver would elect.
+        assert report.outcome == OUTCOME_MATCH
+        assert report.head_skill_id == fresh.id
+        # ... and the PRE-selection verdict is the DETECTED backward
+        # case.
+        assert report.pre_selection_outcome == OUTCOME_MISMATCH
+        assert report.pre_selection_mismatch_kind == MISMATCH_GENERATION
+        # THE REFUSAL IS ABOUT ``served`` ONLY — a stale PRE-selection
+        # body never refuses the served body (the name IS destructive).
+        assert report.refusal is None
+
+    @pytest.mark.asyncio
+    async def test_no_pre_selection_body_means_the_fields_stay_empty(self):
+        """Without a pre-selection body the report's new fields are
+        their defaults (``""`` / ``None``)."""
+        fresh = make_skill(
+            skill_id="row-gen3-fresh",
+            generation=3,
+            content="# The fresh served body\n",
+        )
+        stale = make_skill(
+            skill_id="row-gen0-stale",
+            generation=0,
+            content="# The stale body\n",
+        )
+        rows = [stale, fresh]
+
+        async def rows_provider(name: str, project_id: Any) -> list[Any]:
+            return rows
+
+        report = await check_explicit_load_head(
+            served=stale,
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            rows_provider=rows_provider,
+        )
+
+        assert report.pre_selection_outcome == ""
+        assert report.pre_selection_mismatch_kind is None
+
+    @pytest.mark.asyncio
+    async def test_one_resolution_two_comparisons(self, monkeypatch):
+        """The head is resolved ONCE even when the pre-selection body
+        is observed — never twice."""
+        import daemon.services.skill_load_head_guard as guard_module
+
+        stale = make_skill(skill_id="row-gen0-stale", generation=0)
+        fresh = make_skill(
+            skill_id="row-gen3-fresh",
+            generation=3,
+            content="# The fresh body\n",
+        )
+        rows = [stale, fresh]
+        calls: list[Any] = []
+        real_resolve = guard_module.resolve_head_with_scope_class
+
+        def spy(rows_arg: Any, **kwargs: Any) -> Any:
+            calls.append(kwargs.get("name"))
+            return real_resolve(rows_arg, **kwargs)
+
+        monkeypatch.setattr(
+            guard_module, "resolve_head_with_scope_class", spy
+        )
+
+        async def rows_provider(name: str, project_id: Any) -> list[Any]:
+            return rows
+
+        await check_explicit_load_head(
+            served=fresh,
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            rows_provider=rows_provider,
+            pre_selection_body=stale,
+        )
+
+        assert len(calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_the_backward_case_fires_the_detection_counter(self):
+        """The pre-selection mismatch bumps the mismatch counter — the
+        backward case is DETECTABLE (the served verdict here is a
+        MATCH, so the single hit IS the pre-selection detection)."""
+        reset_head_mismatch_total()
+        stale = make_skill(
+            skill_id="row-gen0-stale",
+            generation=0,
+            content="# The stale pre-selection body\n",
+        )
+        fresh = make_skill(
+            skill_id="row-gen3-fresh",
+            generation=3,
+            content="# The fresh served body\n",
+        )
+        rows = [stale, fresh]
+
+        async def rows_provider(name: str, project_id: Any) -> list[Any]:
+            return rows
+
+        report = await check_explicit_load_head(
+            served=fresh,
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            rows_provider=rows_provider,
+            pre_selection_body=stale,
+        )
+
+        assert report.outcome == OUTCOME_MATCH
+        assert get_head_mismatch_total() == 1
+        reset_head_mismatch_total()
+
+    @pytest.mark.asyncio
+    async def test_the_detection_line_is_emitted_with_a_stable_event(
+        self, caplog
+    ):
+        """The pre-selection detection line carries its own stable
+        event name."""
+        stale = make_skill(
+            skill_id="row-gen0-stale",
+            generation=0,
+            content="# The stale pre-selection body\n",
+        )
+        fresh = make_skill(
+            skill_id="row-gen3-fresh",
+            generation=3,
+            content="# The fresh served body\n",
+        )
+        rows = [stale, fresh]
+
+        async def rows_provider(name: str, project_id: Any) -> list[Any]:
+            return rows
+
+        with caplog.at_level(logging.WARNING):
+            await check_explicit_load_head(
+                served=fresh,
+                skill_name="lane-disk-sweep",
+                project_id=PROJECT,
+                load_class=LOAD_CLASS_DB_ROW,
+                rows_provider=rows_provider,
+                pre_selection_body=stale,
+            )
+
+        events = [
+            record.event
+            for record in caplog.records
+            if hasattr(record, "event")
+        ]
+        assert "skill_explicit_load_pre_selection_mismatch" in events
+
+
+class TestF6TheBeltRunsOffTheEventLoop:
+    """F6 — the P5 belt's SYNC A/B reads happen OFF the event loop."""
+
+    @pytest.mark.asyncio
+    async def test_the_resolution_runs_in_a_worker_thread(self, monkeypatch):
+        """``check_explicit_load_head`` runs the head resolution (the
+        DB-touching part) through ``asyncio.to_thread``."""
+        import threading
+
+        import daemon.services.skill_load_head_guard as guard_module
+
+        rows = [make_skill(skill_id="row-0", generation=0)]
+        seen: dict[str, int] = {}
+        real_resolve = guard_module.resolve_head_with_scope_class
+
+        def spy(rows_arg: Any, **kwargs: Any) -> Any:
+            seen["thread"] = threading.get_ident()
+            return real_resolve(rows_arg, **kwargs)
+
+        monkeypatch.setattr(
+            guard_module, "resolve_head_with_scope_class", spy
+        )
+
+        async def rows_provider(name: str, project_id: Any) -> list[Any]:
+            return rows
+
+        await check_explicit_load_head(
+            served=rows[0],
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            rows_provider=rows_provider,
+        )
+
+        assert seen["thread"] != threading.get_ident()
+
+    def test_the_belt_rules_survive_the_async_wrap(self):
+        """The both-repos-required and degrade-to-not-shadowed rules are
+        still IN the shared predicate (not lost in the async wrap)."""
+        import daemon.services.skill_load_head_guard as guard_module
+
+        source = inspect.getsource(guard_module.is_shared_head_candidate)
+        assert "skill_repo is not None and ab_test_repo is not None" in source
+        assert "shadowed = False" in source
+
+
+class TestF5TheGatedCrossScopeGather:
+    """F5 — a skill OUTSIDE the destructive registry never pays the
+    cross-scope query."""
+
+    def test_a_non_registry_skill_issues_no_cross_scope_query(self):
+        """The auto-load path's gather for a non-registry skill is
+        SCOPE-LOCAL only."""
+        from daemon.services import skill_head_selection as selection
+
+        calls: list[tuple[str, str]] = []
+
+        class _RecordingRepo:
+            def list_by_name_all_scopes(self, name: str) -> list[Any]:
+                calls.append(("all_scopes", name))
+                return []
+
+            def list_by_name(self, project_id: Any, name: str) -> list[Any]:
+                calls.append(("scoped", name))
+                return [
+                    make_skill(
+                        skill_id="row-0",
+                        name=name,
+                        generation=0,
+                    )
+                ]
+
+        resolution = selection.resolve_for_serving(
+            "some-plain-non-registry-skill",
+            PROJECT,
+            _RecordingRepo(),
+        )
+
+        assert ("all_scopes", "some-plain-non-registry-skill") not in calls
+        assert calls == [("scoped", "some-plain-non-registry-skill")]
+        # The resolution still worked on the scope-local view.
+        assert resolution.row is not None
+
+    def test_a_registry_skill_still_gathers_cross_scope(self):
+        """The gate is on the REGISTRY, not a blanket removal: a
+        destructive-class name still gathers every scope."""
+        from daemon.services import skill_head_selection as selection
+
+        calls: list[tuple[str, str]] = []
+
+        class _RecordingRepo:
+            def list_by_name_all_scopes(self, name: str) -> list[Any]:
+                calls.append(("all_scopes", name))
+                return [
+                    make_skill(
+                        skill_id="row-foreign",
+                        name=name,
+                        generation=4,
+                        project_id=OTHER_PROJECT,
+                    )
+                ]
+
+            def list_by_name(self, project_id: Any, name: str) -> list[Any]:
+                calls.append(("scoped", name))
+                return []
+
+        selection.resolve_for_serving(
+            "lane-disk-sweep", PROJECT, _RecordingRepo()
+        )
+
+        assert calls == [("all_scopes", "lane-disk-sweep")]
+
+    def test_the_gather_gates_on_the_class_registry(self):
+        """The ONE enumeration surface is the gate."""
+        from daemon.services import skill_class_registry
+        from daemon.services import skill_head_selection as selection
+
+        source = inspect.getsource(selection.gather_family_rows)
+        assert "is_destructive_class_skill" in source
+        # ... and the registry really holds the destructive names.
+        assert skill_class_registry.is_destructive_class_skill(
+            "lane-disk-sweep"
+        )
+        assert not skill_class_registry.is_destructive_class_skill(
+            "some-plain-non-registry-skill"
+        )
+
+
+class TestF7TheUnifiedMarkerSpecToken:
+    """F7 — the marker-spec token is ONE token across BOTH halves."""
+
+    def test_the_resolver_helper_returns_the_guard_token(self):
+        from daemon.services import skill_head_selection as selection
+        from daemon.services.skill_load_head_guard import (
+            PROTECTION_MARKERS_STATUS_UNRESOLVED,
+        )
+
+        assert selection.MARKER_SPEC_UNRESOLVED == "marker_spec_unavailable"
+        assert selection.MARKER_SPEC_UNRESOLVED == (
+            PROTECTION_MARKERS_STATUS_UNRESOLVED
+        )
+
+    def test_the_b4_branch_still_compares_on_the_constant(self):
+        """The resolver's B4 branch compares
+        ``status == MARKER_SPEC_UNRESOLVED`` and still fires."""
+        from daemon.services import skill_head_selection as selection
+
+        source = inspect.getsource(selection._resolve_rows)
+        assert "status == MARKER_SPEC_UNRESOLVED" in source
+
+    def test_an_unresolvable_spec_reports_the_unified_token(
+        self, monkeypatch, tmp_path
+    ):
+        from daemon.services import skill_head_selection as selection
+
+        selection.reset_marker_spec_cache()
+        monkeypatch.setattr(
+            selection, "_repo_root", lambda: tmp_path, raising=False
+        )
+        selection.reset_marker_spec_cache()
+
+        assert selection.load_destructive_marker_spec() is None
+        assert selection.marker_spec_status("lane-disk-sweep") == (
+            "marker_spec_unavailable"
+        )
+        assert selection.marker_spec_status("lane-disk-sweep") == (
+            selection.MARKER_SPEC_UNRESOLVED
+        )
+        selection.reset_marker_spec_cache()

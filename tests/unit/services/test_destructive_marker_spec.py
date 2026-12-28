@@ -189,4 +189,17 @@ def test_the_loader_degrades_to_unavailable(monkeypatch, tmp_path):
     shs.reset_marker_spec_cache()
     assert shs.load_destructive_marker_spec() is None
     assert shs.marker_presence("lane-disk-sweep", "body") is None
-    assert shs.marker_spec_status("lane-disk-sweep") == "unresolved-by-seam"
+    # F7 — the marker-spec token is UNIFIED with the guard half's:
+    # ``marker_spec_unavailable`` everywhere (the resolver's helper
+    # used to return the divergent ``unresolved-by-seam``).
+    assert shs.marker_spec_status("lane-disk-sweep") == (
+        "marker_spec_unavailable"
+    )
+    assert shs.marker_spec_status("lane-disk-sweep") == (
+        shs.MARKER_SPEC_UNRESOLVED
+    )
+    from daemon.services.skill_load_head_guard import (
+        PROTECTION_MARKERS_STATUS_UNRESOLVED,
+    )
+
+    assert shs.MARKER_SPEC_UNRESOLVED == PROTECTION_MARKERS_STATUS_UNRESOLVED
