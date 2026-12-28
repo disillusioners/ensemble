@@ -63,8 +63,12 @@ Design notes that matter to every leg:
   (T38 — the committed scanner over the ruled three-CWD set), and the
   tidier rec-2 pins ``TestErrorFenceHashCoversFullPayload`` (A1) and
   ``TestErrorFenceChannelUniformity`` (A2).
-* **The baseline leg asserts file-exists + exactly-197 rows** (AM-11: 177
-  base + canary's 4 + the sonic team's 16 prompt files): the generator's ``--check`` exits 0 both
+* **The baseline leg asserts file-exists + PATH-SET EQUALITY, never a count**:
+  the baseline's parsed PATHS must EQUAL the versioned-artifact paths DERIVED
+  at runtime from the tree by ``daemon/tools/prompt_artifacts.py`` (loaded by
+  file path — the same single source the committed generator uses), so a
+  roster add/retire moves nothing by hand and the leg stays green until the
+  baseline is re-stamped (AM-11). The generator's ``--check`` exits 0 both
   when clean AND when the file is absent, so ``rc=0`` alone proves nothing.
 """
 
@@ -2618,39 +2622,53 @@ class TestAegisDoctrinePins:
 
 
 # ---------------------------------------------------------------------------
-# Baseline arithmetic (D-4/(b) + AM-11): file EXISTS + exactly 217 rows
-# (canary-injection-defense P4: 181 = 177 base + canary's 4, + the sonic
-# team's 16 prompt files, + the combined rework's 4 sonic-developer files,
-# + the video-team activation's 16 files — merge 2026-11-13, recounted
-# from the merged manifest)
+# Baseline arithmetic (D-4/(b) + AM-11): file EXISTS + PATH-SET EQUALITY.
+# The baseline pins a SET, never a hand-counted number: the set of paths in
+# agents/.prompt-artifacts.sha256 must EQUAL the set of versioned-artifact
+# paths derived at runtime from the tree by daemon/tools/prompt_artifacts.py
+# (loaded by file path — the same single source the committed generator
+# uses). The old row-count pin was a ROSTER artifact — every add/retire
+# moved it (221 -> 225 -> 233 -> 237 -> 249 -> 253) and it went RED at 253
+# with NO behavioural change. Digest drift is deliberately NOT asserted
+# here (MEMBERSHIP only): tests/test_prompt_artifact_baseline.py runs
+# sha256sum -c, the generator's --check reports modified/missing/added,
+# and api.py lifespan WARNs at boot — a digest pin here would red on
+# uncommitted local prompt edits, the wrong blast radius for this file.
 # ---------------------------------------------------------------------------
 
-#: MERGE 2026-11-13 (video-team -> latest): 201 (latest) + 16 video-team
-#: artifacts = 217.
-#: 2026-12-22 (BA agent lane — the ``ba`` agent dir): +4 BA prompt
-#: artifacts = 221 (the manifest re-stamp happened in the SAME change —
-#: the pin is GREEN at 221 on both sides of the move).
-#: (Prior value before this change: 217.)
-#: 2026-12-22 (futurer agent lane — the ``futurer`` agent dir): +4
-#: futurer prompt artifacts (soul / rule / workflow / tools_note) =
-#: 225, re-stamped in the SAME change by the ONE generator run.
-#: (Prior value before this change: 221.)
-#: 2026-12-26 (adaptive-team reconcile lane — merge d8ddfa75c): +12
-#: adaptive-team prompt artifacts (adaptive-leader / adaptive-planner /
-#: adaptive-plan-reviewer — soul / rule / workflow / tools_note each) =
-#: 237, re-stamped in the SAME change by the ONE generator run.
-#: (Prior value before this change: 225.)
-#: 2026-12-26 (jober-retire lane — the ``jober`` agent dir retired,
-#: Emperor directive): −4 jober prompt artifacts (soul / rule /
-#: workflow / tools_note) = 233, re-stamped in the SAME change by the
-#: ONE generator run.  (Prior value before this change: 237.)
-#: 2026-12-26 (adaptive-twin / A30 lane): 233 -> 249 = +4 dirs x 4
-#: depth-2 .md (adaptive-developer / adaptive-coder / adaptive-tester /
-#: adaptive-code-reviewer), re-stamped in the SAME commit by the ONE
-#: generator run; the 4 `adaptive-reviewer` rows became
-#: `adaptive-plan-reviewer` rows (rename, count unchanged).  Prior value:
-#: 233.
-EXPECTED_BASELINE_ROWS = 249
+_PROMPT_ARTIFACTS_MODULE = None
+
+
+def _prompt_artifacts_module():
+    """Load daemon/tools/prompt_artifacts.py BY FILE PATH — never a package
+    import (``import daemon.tools.prompt_artifacts`` executes
+    daemon/__init__.py, which drags the langchain stack; this file must keep
+    running on bare python3). Mirrors the committed generator's own loader
+    (scripts/protection/generate_prompt_artifact_baseline.py): REGISTER in
+    sys.modules BEFORE exec_module — the module declares @dataclass classes
+    under ``from __future__ import annotations``, and dataclass string-
+    annotation resolution looks up sys.modules[cls.__module__]; without the
+    registration exec_module raises AttributeError. (Unlike this file's
+    ``_scanner_module()`` — same file-path technique, dataclass-free module,
+    no registration — this module HAS dataclasses, so the registration is
+    load-bearing.)"""
+    global _PROMPT_ARTIFACTS_MODULE
+    if _PROMPT_ARTIFACTS_MODULE is not None:
+        return _PROMPT_ARTIFACTS_MODULE
+    import importlib.util
+
+    module_path = REPO_ROOT / "daemon" / "tools" / "prompt_artifacts.py"
+    spec = importlib.util.spec_from_file_location(
+        "_prompt_artifacts_under_test", module_path
+    )
+    assert spec is not None and spec.loader is not None, (
+        f"cannot build import spec for {module_path}"
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    _PROMPT_ARTIFACTS_MODULE = module
+    return module
 
 
 class TestBaselineArithmetic:
@@ -2660,13 +2678,33 @@ class TestBaselineArithmetic:
             "even when the file is ABSENT (AM-11), so rc=0 alone proves nothing"
         )
 
-    def test_baseline_row_count_exact(self):
-        lines = [ln for ln in BASELINE_PATH.read_text(encoding="utf-8").splitlines() if ln.strip()]
-        assert len(lines) == EXPECTED_BASELINE_ROWS, (
-            f"baseline rows = {len(lines)}, expected {EXPECTED_BASELINE_ROWS} "
-            f"(233 = 237 prior − jober's 4 retired 2026-12-26 — a "
-            f"fifth prompt file or a "
-            f"missing one moves this number)"
+    def test_baseline_paths_match_derived_versioned_artifacts(self):
+        """AM-11 re-derived as a SET PROPERTY: the baseline's PATHS must equal
+        the versioned-artifact paths derived at runtime from the tree — both
+        sides from daemon/tools/prompt_artifacts.py (the single source the
+        committed generator uses), keyed ``agents/<dir>/<artifact>`` on BOTH
+        sides (what parse_baseline returns and what
+        compute_versioned_artifact_hashes keys). A roster add/retire leaves
+        this green until the baseline is re-stamped. MEMBERSHIP only — no
+        digest assertion here (covered by tests/test_prompt_artifact_baseline.py
+        sha256sum -c + the generator's --check)."""
+        pa = _prompt_artifacts_module()
+        entries, malformed = pa.parse_baseline(
+            BASELINE_PATH.read_text(encoding="utf-8")
+        )
+        assert not malformed, (
+            "malformed baseline lines (generator-shape violations; a dropped "
+            f"line would silently shrink the baseline path set): {sorted(malformed)}"
+        )
+        baseline_paths = set(entries)
+        computed_paths = set(pa.compute_versioned_artifact_hashes(AGENTS_DIR))
+        missing = sorted(computed_paths - baseline_paths)
+        extra = sorted(baseline_paths - computed_paths)
+        assert not missing and not extra, (
+            "baseline path set != derived versioned-artifact path set — "
+            "MISSING from baseline (in tree, not stamped): "
+            f"{missing or '∅'}; EXTRA in baseline (stamped, not in tree): "
+            f"{extra or '∅'}"
         )
 
     @pytest.mark.parametrize("agent", FAMILY_ROSTER)
