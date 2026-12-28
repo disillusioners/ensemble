@@ -168,12 +168,37 @@ async def test_composed_stale_clone_upgraded_fresh_delivered_detection_recorded(
     the real head: the fresh body is delivered, and the stale-body
     detection is recorded.
 
-    PENDING THE SIBLING'S MERGE: this calls the real guard (no spy),
-    which in this tree does NOT yet accept ``pre_selection_body`` —
-    ``_observe_explicit_body`` degrades to ``None`` and no detection is
-    recorded.  The fresh-body assertions pass; the detection assertion
-    fails until the sibling lands ``pre_selection_body`` on
-    ``check_explicit_load_head``.  Do NOT weaken or delete this test.
+    This test goes END-TO-END through ``inject_explicit_skill`` with
+    the CLONE SERVICE WIRED.  That is the point of the file: the
+    guard's own end-to-end tests build the service with
+    ``make_service(skill_repo=repo)``, which never puts S1 in the
+    chain, and the S1 tests call the resolver directly — so NEITHER
+    half alone can observe the case the arc was written for.
+
+    THE SCENARIO: a stale ``generation=0`` clone that the S1
+    head-preferred resolver upgrades to the real head.  The FRESH body
+    is what gets delivered (``ids == ["gen3"]``), and the stale-body
+    detection is recorded (``get_head_mismatch_total() >= 1``).
+
+    WHAT MAKES THE DETECTION POSSIBLE: ONLY because the seam CAPTURES
+    the pre-selection body (the row the name resolution started from,
+    before the servable gate / S1 resolution substituted it) and hands
+    it to the guard as ``pre_selection_body``.  The guard compares that
+    body against the SAME elected head and emits its own DETECTION
+    line for it.  Break that capture — or drop the ``pre_selection_body``
+    plumbing in ``_observe_explicit_body`` — and this row goes RED:
+    the served body IS the head, so nothing else observes the
+    staleness.
+
+    THE COUNTER COUNTS LOADS, NOT OBSERVATIONS: one explicit load
+    bumps ``get_head_mismatch_total()`` AT MOST ONCE (the served
+    verdict and the pre-selection verdict can describe ONE physical
+    staleness), so ``>= 1`` — not ``== 1`` — is the correct assertion
+    here.  In THIS scenario the pre-selection observation is the ONLY
+    evidence: the served body IS the head, so the served verdict is not
+    a mismatch and the pre-selection emit is the one that fires.
+
+    Do NOT weaken or delete this test.
     """
     stale = make_skill(
         skill_id="gen0", name="lane-disk-sweep", generation=0,
