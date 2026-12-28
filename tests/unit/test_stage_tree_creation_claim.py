@@ -739,3 +739,146 @@ def test_retire_runbook_records_the_new_creation_site(retire: str) -> None:
     assert "scripts/maintenance/create_stage_tree.sh" in flat
     # The row's state is the LIVE vocabulary, not `staged`.
     assert "THE ROW'S `state` IS `active`, NOT `staged`" in flat
+
+
+# ── THE REVIEWER ROUND (2026-12-28) — THE DOC PINS FOR BLOCKING-1/2 + NIT-8 ──
+#
+# The reviewer found that the RUNBOOK claimed more than the CODE emits:
+#   * it said the `creation-receipt=journal(...)` token "is recorded in the
+#     close receipt" — the executor never emits that token;
+#   * it named the ownership leg as `S2-O1 | S2-O2 | S2-O3` — the executor
+#     emits S2-O2 or S2-O3 only;
+#   * it said a helper-created tree "leaves NO `ensemble-exec-*` journal
+#     line" — a bash-tool run DOES leave one (carrying
+#     `create_stage_tree.sh`, not `worktree add`);
+#   * it said "a non-empty match IS the receipt" — a match is an INDICATOR.
+#
+# Every pin below is MUTATION-MEANINGFUL: restoring the struck claim turns
+# the pin RED.
+
+def test_runbook_no_longer_claims_the_executor_records_the_creation_receipt(
+    lifecycle: str,
+) -> None:
+    """S2-O1 IS AN OPERATOR CHECK — THE EXECUTOR NEVER EMITS THAT TOKEN.
+
+    MUTANT (must be RED): restore "it is recorded in the close receipt
+    beside the other legs" — the pin then finds the struck claim again.
+    """
+    flat = _flat(lifecycle)
+    assert "S2-O1 IS AN OPERATOR/HUMAN CHECK" in flat
+    assert "THE EXECUTOR NEVER PERFORMS IT AND NEVER EMITS THAT TOKEN" in flat
+    # the STRUCK claim is gone
+    assert "and it is recorded in the close receipt beside the other legs" \
+        not in flat
+    assert "is recorded in the close receipt" not in flat
+    # the executor's own receipt names S2-O2 or S2-O3 — never S2-O1
+    assert ("`ownership-leg=S2-O2` (the claim row), `ownership-leg=S2-O1`"
+            not in flat)
+    assert "`ownership-leg=S2-O1` IS NEVER EMITTED BY THE EXECUTOR" in flat
+
+
+def test_runbook_receipt_section_names_the_ownership_leg_and_refuses_without_one(
+    lifecycle: str,
+) -> None:
+    """THE RECEIPT NAMES THE LEG — AND A LEGLESS CLOSE IS REFUSED."""
+    flat = _flat(lifecycle)
+    assert "ownership-leg=<S2-O2|S2-O3(owner=<instance[:8]>,registry=<path>)>" in flat
+    assert "THE LEG IS NEVER `-` AND NEVER NULL" in flat
+    assert "reason=ownership-leg-undetermined" in flat
+    assert "a close with no ownership leg named is an incomplete receipt" in flat
+
+
+def test_runbook_names_the_kv_retire_verb_the_seat_and_the_repair_log_receipt(
+    lifecycle: str,
+) -> None:
+    """THE VERB, THE SEAT, THE THREE GATES AND THE RECEIPT ARE NAMED.
+
+    MUTANT (must be RED): drop the verb/seat block from the SHAPE B
+    section — the pin then finds no `ens_db_repair_execute` and no
+    `maintenancer`.
+    """
+    flat = _flat(lifecycle)
+    assert "THE VERB: `ens_db_repair_execute`" in flat
+    assert "THE SEAT: `maintenancer`" in flat
+    assert "THE THREE GATES:" in flat
+    assert "ENSEMBLE_REPAIR_ENABLED" in flat
+    assert "single-use confirm nonce" in flat
+    assert "THE RECEIPT: the `repair_log` ROW ID" in flat
+    # the shared_meta_kv limitation is stated (it cannot reach a foreign
+    # partition)
+    assert "`shared_meta_kv` CANNOT do this job" in flat
+    # the unresolved-id path is documented
+    assert "THE ROW ID, AND WHAT TO PRINT WHEN IT IS UNKNOWN" in flat
+    assert "id=unresolved" in flat
+    assert "A PREDICATE THAT IS NOT THE RUNBOOK'S SHAPE IS NEVER PRINTED" in flat
+
+
+def test_runbook_s2_o1_journal_match_is_an_indicator_not_proof(lifecycle: str) -> None:
+    """A NON-EMPTY MATCH IS AN INDICATOR — THE OPERATOR CONFIRMS IT.
+
+    MUTANT (must be RED): restore "A non-empty match IS the receipt" — the
+    pin then finds the over-strong claim again.
+    """
+    flat = _flat(lifecycle)
+    assert "A NON-EMPTY MATCH IS AN INDICATOR, NOT PROOF" in flat
+    assert "A non-empty match IS the receipt" not in flat
+    assert "the OPERATOR can confirm" in flat
+
+
+def test_runbook_s2_o1_states_the_bash_tool_journal_line_precision(
+    lifecycle: str,
+) -> None:
+    """THE HELPER-CREATED TREE DOES LEAVE A JOURNAL LINE THROUGH THE BASH TOOL.
+
+    The wording was IMPRECISE; the CONCLUSION (S2-O2 carries such a tree)
+    still holds.
+
+    MUTANT (must be RED): restore "leaves NO `ensemble-exec-*` journal line"
+    without the bash-tool precision — the pin then finds the imprecise
+    claim again.
+    """
+    flat = _flat(lifecycle)
+    assert "THROUGH THE BASH TOOL" in flat
+    assert "DOES leave a `Started ensemble-exec-*` journal line" in flat
+    assert "create_stage_tree.sh" in flat
+    assert "the CONCLUSION (such a tree is carried by S2-O2) still holds" in flat
+
+
+def test_runbook_documents_the_post_close_kv_verification_leg(
+    lifecycle: str,
+) -> None:
+    """THE DEBT IS VISIBLE — THE POST-CLOSE VERIFICATION LEG IS DOCUMENTED."""
+    flat = _flat(lifecycle)
+    assert "THE POST-CLOSE VERIFICATION LEG (2026-12-27)" in flat
+    assert "wt-stage-kv-overdue: path=<path> key=<meta_key> state=active " \
+        "reason=kv-retire-overdue" in flat
+    assert "records `kv_retire_overdue: true`" in flat
+    assert "THE DEBT IS VISIBLE, NEVER SILENT" in flat
+
+
+def test_the_rendered_commission_names_the_kv_retire_verb_and_the_seat() -> None:
+    """THE COMMISSION NAMES THE VERB AND THE SEAT — IT NEVER SAID "THE
+    APPLYING LANE RUNS IT" AND NAMED NOTHING.
+
+    The rendered stage-tree commission is the lane's briefing: it must say
+    WHICH verb executes the printed statement, WHICH seat may call it, what
+    its three gates are, and what its receipt is.
+
+    MUTANT (must be RED): drop the verb + seat from the commission — the
+    pin then finds no `ens_db_repair_execute` and no `maintenancer`.
+    """
+    from daemon.services.disk_watchdog import stage_tree_leg as leg
+
+    text = leg.build_stage_tree_commission(
+        None, population="host:/", reason="aged stage trees")
+    flat = " ".join(text.split())
+    assert "ens_db_repair_execute" in flat
+    assert "maintenancer" in flat
+    assert "THE VERB IS `ens_db_repair_execute`" in flat
+    assert "THE SEAT IS `maintenancer`" in flat
+    assert "ENSEMBLE_REPAIR_ENABLED" in flat
+    assert "single-use confirm nonce" in flat
+    assert "repair_log" in flat
+    # the commission also names the ownership leg on the receipt
+    assert "ownership-leg=S2-O2" in flat
+    assert "ownership-leg=S2-O3(" in flat
