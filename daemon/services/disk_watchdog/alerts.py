@@ -108,6 +108,23 @@ ROOM_DIGEST_PREFIX = "[digest] "
 #: content-SHA256 sealed, so the set is NOT hoisted there).
 BUSY_INSTANCE_STATUSES = frozenset({"running", "waiting_children"})
 
+#: THE EXPLICIT NO-MEASUREMENT SENTINEL for the alert row's NOT NULL
+#: columns: ``ratio=-1.0`` / ``avail=-1``.  Both sit OUTSIDE the legal
+#: ratio domain [0, 1] and the legal byte domain [0, inf), so no query
+#: can mistake the row for a reading.  A fake ``0.0``/``0`` pair would
+#: read as a CLEAN volume — house rule: a zero sample is NO sample,
+#: never a healthy zero.
+NO_MEASUREMENT_RATIO = -1.0
+NO_MEASUREMENT_AVAIL = -1
+
+#: The observation line of a notice that carries NO disk reading (the
+#: sampler's statvfs failed / no sample exists).  It contains NO digit
+#: on purpose: "0.0000" is the SHAPE of a clean volume, so a blind
+#: notice must never render one.
+NO_MEASUREMENT_LINE = (
+    "Observed: (no disk measurement — this notice carries no disk reading)."
+)
+
 
 @dataclass(frozen=True)
 class WatcherReceipt:
@@ -223,8 +240,8 @@ class Alerter:
         severity: str,
         state: str,
         text: str,
-        used_ratio: float,
-        avail_bytes: int,
+        used_ratio: float | None = None,
+        avail_bytes: int | None = None,
         payload: dict | None = None,
         cfg: WatchdogConfig | None = None,
         room_key: str | None = None,
@@ -235,6 +252,16 @@ class Alerter:
 
         FAILS OPEN: surface failures are contained into ``errors`` —
         the row is still written, the other surfaces still fire.
+
+        NO MEASUREMENT IS A FIRST-CLASS STATE: ``used_ratio=None`` (or
+        ``avail_bytes=None``) means THIS NOTICE CARRIES NO DISK
+        MEASUREMENT — the body then renders the explicit no-measurement
+        line (no digit) and the row stores the -1.0/-1 sentinel plus the
+        payload marker ``"measurement": "none"``.  A measured notice
+        keeps today's byte-identical format and the real values
+        (``"measurement": "ok"``).  NEVER a fake 0.0/0 pair: zero is the
+        SHAPE of a clean volume, so a blind notice must never read as a
+        healthy zero (house rule: a zero sample is NO sample).
 
         THE ROOM LEG IS STATE-CHANGE GATED (v2.1 requirement C). The
         surfaces 1 (anomaly), 3 (watchers) and 4 (the row) run on EVERY
@@ -627,24 +654,39 @@ class Alerter:
         self,
         severity: str,
         state: str,
-        used_ratio: float,
-        avail_bytes: int,
+        used_ratio: float | None,
+        avail_bytes: int | None,
         body: str,
         cfg: WatchdogConfig | None,
         payload: dict | None,
     ) -> int | None:
         from daemon.models.disk_watchdog import DiskWatchdogAlert
 
+        # THE NO-MEASUREMENT SENTINEL: a notice with NO reading stores
+        # -1.0 / -1 (outside the legal ratio/byte domains) — NEVER a
+        # fake 0.0/0 pair, which would read as a healthy volume.
+        if used_ratio is None or avail_bytes is None:
+            no_measurement = True
+            ratio = NO_MEASUREMENT_RATIO
+            avail = NO_MEASUREMENT_AVAIL
+        else:
+            no_measurement = False
+            ratio = used_ratio
+            avail = avail_bytes
         row = DiskWatchdogAlert(
             ts=storage.now_iso(),
             severity=severity,
             state=state,
-            ratio=used_ratio,
-            avail=avail_bytes,
+            ratio=ratio,
+            avail=avail,
             payload={
                 "message": body[:2000],
                 "cfg": (cfg.as_dict() if cfg is not None else {}),
                 **(payload or {}),
+                # The measurement marker rides LAST: it states what the
+                # row's OWN numbers mean ("none" = no reading), so no
+                # caller payload can make a sentinel row claim "ok".
+                "measurement": "none" if no_measurement else "ok",
             },
         )
         return storage.insert_alert(self._engine, row)
@@ -654,8 +696,8 @@ class Alerter:
     def _render_body(
         self,
         text: str,
-        used_ratio: float,
-        avail_bytes: int,
+        used_ratio: float | None,
+        avail_bytes: int | None,
         cfg: WatchdogConfig | None,
         payload: dict | None,
     ) -> str:
@@ -672,9 +714,17 @@ class Alerter:
                 "CONFIG DEGRADED (fail-closed on dispatch, fail-open on "
                 f"alert): {cfg.invalid_reason}"
             )
+        if used_ratio is None or avail_bytes is None:
+            # NO MEASUREMENT — the explicit, digit-free line.  Never a
+            # "0.0000" reading (that is the SHAPE of a clean volume).
+            observed_line = NO_MEASUREMENT_LINE
+        else:
+            observed_line = (
+                f"Observed: used_ratio={used_ratio:.4f}, avail={avail_bytes}B."
+            )
         lines = [
             f"[disk-watchdog] {text}",
-            f"Observed: used_ratio={used_ratio:.4f}, avail={avail_bytes}B.",
+            observed_line,
         ]
         if cfg_line:
             lines.append(cfg_line)
