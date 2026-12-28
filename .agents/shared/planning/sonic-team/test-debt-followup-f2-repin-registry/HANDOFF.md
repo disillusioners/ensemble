@@ -10,9 +10,26 @@ route sonic · THREE modules in FOUR merge-order slots (slot 3 = module m-f2's S
   ari-room prompt-bullet lane). It was absorbed with `merge --no-ff` as `8f1d7bfed` — it touches NONE of
   this lane's four files and NONE of the pinned subject — and EVERY measurement in this handoff was
   RE-RUN on the absorbed tip (24 passed / 57 passed / PASS=33 FAIL=0 rc 0 / 140 passed 0 failed rc 0).
-- Merged tip (lane content, after the FINALIZE absorb): `8f1d7bfede285a878dc7e47682812e69142ae061`
-- Diff range: `d2a657f5d..8f1d7bfed` — this lane's 4 files, +138 / -14 (the absorb brings the ari-room
-  lane's 4 files, none of which this lane touched)
+- REVIEW ROUND 1 (the commission's ONE fix round, 2026-12-28): the reviewer re-derived the line-count constants and
+  the 13-label provenance from the git graph (NOT from this prose) and confirmed them, and the tester re-ran the
+  discrimination proof in both directions on the tip (mutant A `PASS=26 FAIL=7` rc 1, mutant B `PASS=24 FAIL=9` rc 1) —
+  the rest of the lane re-verified unchanged; the ONLY correction is the anti-tautology isolation claim below and in
+  `.agents/tester/QUARANTINE.md` (the delete recipe measures 2F/22P, not 1F/23P).
+- Lane tip as first pushed (after the FINALIZE absorb): `8f1d7bfede285a878dc7e47682812e69142ae061`
+  (pushed; the remote then advanced it to `2feedff427`)
+- **FIX ROUND 1** (the commission's ONE re-dispatch): the remote advanced AGAIN (`2feedff427` ->
+  `cd0b676af`; the ari-room lane's PACKS.md row + its evidence) and was absorbed; this lane's work was
+  already contained in it (`2feedff427` is an ancestor). This fix round changes **2 files, TEXT ONLY** —
+  this handoff and `.agents/tester/QUARANTINE.md` (one table row, one line). It corrects ONE claim: the
+  anti-tautology isolation claim (below).
+- **BYTE-IDENTITY PROOF (why the pack measurement carries over):** the mutation pack
+  (`503ebdc5b64c32bf`) and the retention-elements file (`77f190d82949ff8c`) are byte-identical to
+  `2feedff427`, so `PASS=33 FAIL=0` STILL HOLDS on this tip; the six protected files and the payload
+  pack are byte-identical to the ORIGINAL lane base `d2a657f5d`.
+- Merged tip (this fix round's content, before this handoff commit):
+  `69b51d6a3b9355b1acd61614b3e3423a6fb24575`
+- Diff range: the LANE's work = `d2a657f5d..2feedff427` (4 files, +138 / -14); this FIX ROUND =
+  `cd0b676af..69b51d6a3` (2 files, text only)
 
 | slot | module branch | module commit(s) | merge | files |
 |---|---|---|---|---|
@@ -131,10 +148,26 @@ of the 13 was not justifiable. None was.
    misname their provenance and lose the merge's own two-sided attribution). The four pre-existing constants keep
    their exact meaning and their exact values. The failure message now shows the full six-term expression.
 3. **ANTI-TAUTOLOGY PROOFS** (scratch copy via `RETENTION_TARGET`; the tree under test stays READ ONLY — the pack
-   copy is byte-identical and `git diff` is empty): control = 24 passed; (a) deleting ONE assert label reds the
-   LABEL pin ALONE (1F/23P) — "assertion-label multiset drifted from the pinned inventory (ours + theirs - base +
-   the post-merge lanes' labels)"; (b) adding ONE line reds the ACCOUNTING ALONE (1F/23P) — "line accounting:
-   1140 != 590+114+264+58+40+73-0".
+   copy is byte-identical and `git diff` is empty). MEASURED — each variant with its command:
+   - control (no mutation) → **24 passed**, rc 0.
+   - (a-delete) the WHOLE assert line `assert_eq "every family path exists in the repo" "" "$_missing"` REMOVED
+     (`sed -i '/assert_eq "every family path exists in the repo"/d' "$SC/pack.sh"`; 1139 → 1138 lines) →
+     **2 failed, 22 passed** — BOTH pins red: the LABEL pin (a label was lost) AND the ACCOUNTING pin (the line
+     count moved). Under a delete-a-line mutation the two pins are **NOT independent**, and this recipe is
+     **not** a LABEL-only probe.
+   - (a′-in-place) the label text BLANKED IN PLACE with the line retained
+     (`sed -i 's/assert_eq "every family path exists in the repo"/assert_eq ""/' "$SC/pack.sh"` — the pin's
+     `[^"]+` regex then no longer matches it; line count constant at 1139) → **1 failed, 23 passed** — the
+     LABEL pin reds ALONE (accounting still green at 1139) — "assertion-label multiset drifted from the pinned
+     inventory (ours + theirs - base + the post-merge lanes' labels)". **This is the LABEL-only isolation
+     probe.**
+   - (b-add) one line appended (`printf '\n' >> "$SC/pack.sh"`; 1139 → 1140) → **1 failed, 23 passed** — the
+     ACCOUNTING pin reds ALONE (the label multiset is unchanged) — "line accounting: 1140 !=
+     590+114+264+58+40+73-0".
+   - (c-restore) → **24 passed**, rc 0.
+   **CLAIM: each re-derived pin discriminates IN ISOLATION** — the LABEL pin reds alone under a
+   line-count-preserving label alteration, the ACCOUNTING pin reds alone under an added line — so **neither
+   pin is tautological**.
 4. `.agents/tester/QUARANTINE.md`: the 2-red row MOVED out of `## Active` into `## Resolved (history)` and
    re-cast in that table's 5-column format (`| Test | Pack | Date Resolved | Fix | Confirming Runs |`), with the
    fix = this owning re-pin and the confirming runs = the measured 24/0 and 140/0 plus both anti-tautology
@@ -297,14 +330,27 @@ Run from the merged tree (`/home/nea/ensemble-src-wt-test-debt-followup` OR any 
     rm -rf "$SCRATCH"
 
     # 8. the ITEM 2 anti-tautology proofs (scratch copy via RETENTION_TARGET; the tree stays READ ONLY)
+    #    every expectation below is the MEASURED outcome, not an expectation of one
     SC="$(mktemp -d)"; cp tests/test_executor_family_payload.sh "$SC/pack.sh"
     RETENTION_TARGET="$SC/pack.sh" PYTHONDONTWRITEBYTECODE=1 /home/nea/ensemble-src/.venv/bin/python -m pytest \
         tests/unit/test_executor_family_retention_elements.py -q -p no:cacheprovider --tb=no
     #   expect 24 passed (the control)
+
+    # (a-delete) the WHOLE assert line removed -> the count moves 1139 -> 1138, so BOTH pins red
     sed -i '/assert_eq "every family path exists in the repo"/d' "$SC/pack.sh"
     RETENTION_TARGET="$SC/pack.sh" PYTHONDONTWRITEBYTECODE=1 /home/nea/ensemble-src/.venv/bin/python -m pytest \
         tests/unit/test_executor_family_retention_elements.py -q -p no:cacheprovider --tb=no
-    #   expect 1 failed, 23 passed — the LABEL pin reds ALONE
+    #   expect 2 failed, 22 passed — BOTH pins red: a delete also moves the line count
+    #   (under a delete-a-line mutation the two pins are NOT independent; this is NOT a LABEL-only probe)
+
+    # (a'-in-place) the label text BLANKED IN PLACE, line retained (count constant at 1139)
+    cp tests/test_executor_family_payload.sh "$SC/pack.sh"
+    sed -i 's/assert_eq "every family path exists in the repo"/assert_eq ""/' "$SC/pack.sh"
+    RETENTION_TARGET="$SC/pack.sh" PYTHONDONTWRITEBYTECODE=1 /home/nea/ensemble-src/.venv/bin/python -m pytest \
+        tests/unit/test_executor_family_retention_elements.py -q -p no:cacheprovider --tb=no
+    #   expect 1 failed, 23 passed — the LABEL pin reds ALONE (the LABEL-only isolation probe)
+
+    # (b-add) one line appended -> only the count moves
     cp tests/test_executor_family_payload.sh "$SC/pack.sh"; printf '\n' >> "$SC/pack.sh"
     RETENTION_TARGET="$SC/pack.sh" PYTHONDONTWRITEBYTECODE=1 /home/nea/ensemble-src/.venv/bin/python -m pytest \
         tests/unit/test_executor_family_retention_elements.py -q -p no:cacheprovider --tb=no
