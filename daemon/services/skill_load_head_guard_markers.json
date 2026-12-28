@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "THE PROTECTION MARKERS of a destructive skill: literal strings whose presence in a body means the protection contract is intact. Checked by pure substring test against the SERVED body, so a body that has lost its fence vocabulary reports the missing markers BY NAME. This file is the SINGLE SOURCE of the marker strings: daemon/services/skill_load_head_guard.py holds NO copy of them. The daemon reads this file lazily, caches it, and degrades to 'unresolved-by-seam' when it cannot be reached (never a guess, never an invented count).",
+  "description": "THE PROTECTION MARKERS of a destructive skill: literal strings whose presence in a body means the protection contract is intact. Checked by pure substring test against the SERVED body, so a body that has lost its fence vocabulary reports the missing markers BY NAME. This file is the SINGLE SOURCE of the marker strings: daemon/services/skill_load_head_guard.py holds NO copy of them. The daemon reads this file lazily, caches it, and degrades to 'marker_spec_unavailable' when it cannot be reached (never a guess, never an invented count).",
   "pinned_row_id": "2f735f66-efa5-48bb-8205-dab404a4ecfd",
   "pinned_generation": 10,
   "source_of_truth": {

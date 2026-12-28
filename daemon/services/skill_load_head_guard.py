@@ -728,10 +728,22 @@ DESTRUCTIVE_SCOPES: frozenset[str] = frozenset(
 #: named beside it, so a CANONICAL body reports ZERO missing markers):
 #:
 #: ``lane-disk-sweep``
-#:     ``agents/maintenancer/skills-template/lane-disk-sweep.md`` —
-#:     the ``disk_sweep_fence.sh`` clause vocabulary the skill body
-#:     pins against the fence, plus its "registration fence" and
-#:     "protected set" language, plus the class key it declares.
+#:     the PINNED head row ``2f735f66-efa5-48bb-8205-dab404a4ecfd``
+#:     (generation 10, in the ``__system_default__`` scope
+#:     ``71931ae0-0f25-5fbf-853b-2a78cc978d7e``) — the SAME canonical
+#:     body ``daemon/services/destructive_marker_spec.json`` pins.
+#:     That row's body is the FROZEN fixture
+#:     ``tests/unit/services/fixtures/lane_disk_sweep_head_2f735f66.md``
+#:     (the ``source_of_truth`` entry in the marker spec names it, and
+#:     no PRODUCTION code reads that entry).  The marker set is the
+#:     CANONICAL 12 — ten ``<!-- BEGIN ADDED … -->`` lead-ins plus the
+#:     two UNTAGGED lead-ins "MANDATORY COLUMN" and "THE SECOND
+#:     READER".  (The superseded spec carried the OLD fence-clause
+#:     vocabulary instead — nine markers including
+#:     ``tmp-first-level-unattended`` — and named the live template as
+#:     its source; the live template no longer carries that old marker,
+#:     which is why the divergent half was RED and why the two specs
+#:     now converge on the canonical set instead.)
 #: ``worktree-reclaim``
 #:     ``agents/giter/skills-template/worktree-reclaim.md`` — the same
 #:     fence clause vocabulary, plus the lane-detector token the skill
