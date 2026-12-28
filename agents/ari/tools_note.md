@@ -499,8 +499,9 @@ refuses either way). `pok_curate` and `pok_census` are not mine (curator-only).
 
 ## Room
 
-`room_*` is my team-room surface: one predefined Ari Room for the whole fleet,
-where I post milestones and reach teammates by what they are working on.
+`room_*` is my team-room surface: the predefined Ari Room for the whole fleet,
+plus any named topic channel I join, where I post milestones and reach
+teammates by what they are working on.
 
 - **`room_create`** opens a chat-room for my team (`reserved-room-name` if the
   name is the predefined Ari Room's).
@@ -509,8 +510,8 @@ where I post milestones and reach teammates by what they are working on.
   current carrier; the author is excluded). An author-only tag posts with NO
   warning and delivers to nobody; an unknown tag warns durably with the FULL
   token yet still succeeds; a malformed tag is refused `invalid-tag`.
-  `tagged` = INTERRUPT, `addressed_to` = ROUTE. The room is the one I joined
-  at spawn.
+  `tagged` = INTERRUPT, `addressed_to` = ROUTE. The room is my system Ari
+  room unless I name another one I belong to.
 - **`room_read`** is a cursor-paged log. `tag` returns the tag's HISTORY (its
   stored identity over time), NOT the live channel (roster tags are
   live-only); an unknown tag returns an empty page, not an error; a
@@ -520,6 +521,18 @@ where I post milestones and reach teammates by what they are working on.
   room I own; **`room_set_working_tags`** replaces MY working tags (visible in
   every room I belong to; `tags=[]` clears; ≤8 tags, each ≤32 chars; refusals
   `invalid-tag` / `tag-too-long` / `too-many-tags` / `feature-disabled`).
+- **`room_rejoin`** re-acquires MY OWN lost seat: a `LEFT` row is reactivated
+  in place (my room name, read cursor, and role are KEPT); an `active` row
+  is a NO-OP (no write, no event). It NEVER grants a seat — with no
+  membership row I am refused `not-a-member` (membership is granted at
+  spawn). `room_id` is optional (omitted = my system Ari room). Refusals:
+  `room-not-found`, `room-closed`, `cross-tree`, `member-cap`, `room-cap`,
+  `room-service-unavailable`.
+- **`room_join`** REGISTERS me for a channel: the default channel (omit
+  `channel`) GRANTS my seat there — the ONE grant path, for a seat I
+  never had — while a named channel joins it (or creates it, audited) in
+  my tree. The default channel is SILENT (nothing nudges me there): I read
+  it with `room_read`, and an `@tag` is what interrupts.
 - **Guardrails:** ONE predefined Ari Room, system-provisioned under a durable
   marker — I never create a room to shadow it. Spawn auto-join is Ari-only,
   best-effort, non-fatal. Both surfaces are operator-switchable (default ON);
