@@ -46,6 +46,22 @@ def _backdate(path, days=10):
     os.utime(path, (old, old))
 
 
+def _dead_pid():
+    """A pid that CANNOT exist on this host: strictly ABOVE the kernel's
+    pid_max (COMPUTED, never hardcoded).
+
+    NIT-9: a host with a LARGE pid_max (this one tops out at 4194304) can
+    have a LIVE process at 999999. A live pre-ctime holder would make the reap
+    tests HOLD spuriously (the pid-identity gate would read the live process's
+    start time and refuse). The pid is therefore derived from the kernel's own
+    ceiling on every run."""
+    try:
+        pid_max = int(Path("/proc/sys/kernel/pid_max").read_text().strip())
+    except (OSError, ValueError):
+        pid_max = 32768
+    return str(pid_max + 1)
+
+
 def _fake_proc(tmp_path, pid, start_epoch, btime=1000000000):
     """A fake proc-root carrying <pid>/stat (field 22 = starttime jiffies) and
     a /proc/stat btime line — the SAME seam the liveness probe uses."""
@@ -190,12 +206,92 @@ def test_gated_missing_manifest_refuses(tmp_path):
     assert any("manifest-missing" in h["detail"] for h in refuses)
 
 
+# ---------- (D) SHOULD-3: a REFUSED eviction emits NO retention_evict row ----------
+
+@pytest.mark.parametrize(
+    "reason",
+    ["manifest-missing", "manifest-copy-failed", "evidence-root-unwritable"],
+)
+def test_refused_eviction_emits_no_evict_row(tmp_path, reason):
+    """SHOULD-3 (ORDERING): the `retention_evict` row is the record of a
+    REMOVAL. The OLD order appended it BEFORE the provenance (manifest copy)
+    check, so a REFUSED eviction left a FALSE `retention_evict` row beside its
+    `retention_refuse` row — and promote.sh's absent-target guidance tells
+    operators to READ those rows to learn whether retention removed a dir.
+    A refusal must emit ONLY the refuse row."""
+    import datetime
+    install = tmp_path / "install"
+    install.mkdir()
+    _make_release(install, "vCur")
+    _make_release(install, "vPrev")
+    _make_release(
+        install, "vNoJeOld", staged_at="2020-01-01T00:00:00Z",
+        manifest=(reason != "manifest-missing"),
+    )
+    _make_release(install, "vNoJeNew")
+    _backdate(install / "releases" / "vNoJeOld")
+    _init_journal(install, current="vCur", previous="vPrev")
+    env = {"INSTALL_DIR": str(install), "ENSEMBLE_RETENTION_APPLY": "1"}
+    script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+    if reason == "manifest-copy-failed":
+        # the manifest copy is the ONLY cp in the sweep: a cp that fails for
+        # the manifest alone simulates a failed provenance copy (a chmod-based
+        # simulation would be void when the suite runs as root).
+        script = (
+            f'export INSTALL_DIR="{install}"; . "{LIBSH}"; '
+            'cp() { case "$*" in *.manifest.json*) return 1 ;; esac; '
+            'command cp "$@"; }; retention_evict'
+        )
+    elif reason == "evidence-root-unwritable":
+        # the evidence root path exists as a FILE -> mkdir -p cannot make it a
+        # directory -> the provenance copy has nowhere to land.
+        today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
+        ev = install / "data" / "evidence" / f"retention-evict-{today}"
+        ev.parent.mkdir(parents=True, exist_ok=True)
+        ev.write_text("not-a-directory")
+    r = _bash(script, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (install / "releases" / "vNoJeOld").exists(), f"{reason} must refuse the eviction"
+    j = _read_journal(install)
+    evicts = [h for h in j["history"] if h.get("event") == "retention_evict"]
+    assert not evicts, (
+        f"{reason}: a REFUSED eviction must NOT emit a retention_evict row "
+        f"(only the refusal removes nothing); got {evicts}"
+    )
+    refuses = [h for h in j["history"] if h.get("event") == "retention_refuse"]
+    assert any(reason in h["detail"] for h in refuses), (
+        f"{reason}: the refusal must be journaled; got {refuses}"
+    )
+
+
+def test_successful_eviction_still_emits_evict_row(tmp_path):
+    """The counterpart of SHOULD-3: the ORDERING fix must not swallow the
+    evict row of a SUCCESSFUL eviction (the row is the receipt)."""
+    install = tmp_path / "install"
+    install.mkdir()
+    _make_release(install, "vCur")
+    _make_release(install, "vPrev")
+    _make_release(install, "vNoJeOld", staged_at="2020-01-01T00:00:00Z")
+    _make_release(install, "vNoJeNew")
+    _backdate(install / "releases" / "vNoJeOld")
+    _init_journal(install, current="vCur", previous="vPrev")
+    env = {"INSTALL_DIR": str(install), "ENSEMBLE_RETENTION_APPLY": "1"}
+    script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+    r = _bash(script, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (install / "releases" / "vNoJeOld").exists(), "the eligible dir must be evicted"
+    j = _read_journal(install)
+    evicts = [h for h in j["history"] if h.get("event") == "retention_evict"]
+    assert evicts, "a SUCCESSFUL eviction must still emit its retention_evict row"
+    assert "no-journal-evidence-gated" in evicts[-1]["detail"]
+
+
 # ---------- (C) staging reap ----------
 
 def test_staging_dry_run_default_reaps_nothing(tmp_path):
     install = tmp_path / "install"
     (install / "releases").mkdir(parents=True, exist_ok=True)
-    sd = install / "releases" / ".staging.v1.999999"
+    sd = install / "releases" / f".staging.v1.{_dead_pid()}"
     sd.mkdir()
     _backdate(sd)
     _init_journal(install)
@@ -208,7 +304,7 @@ def test_staging_dry_run_default_reaps_nothing(tmp_path):
 def test_staging_reaped_under_optin(tmp_path):
     install = tmp_path / "install"
     (install / "releases").mkdir(parents=True, exist_ok=True)
-    sd = install / "releases" / ".staging.v1.999999"
+    sd = install / "releases" / f".staging.v1.{_dead_pid()}"
     sd.mkdir()
     _backdate(sd)
     _init_journal(install)
@@ -220,13 +316,13 @@ def test_staging_reaped_under_optin(tmp_path):
     j = _read_journal(install)
     reaps = [h for h in j["history"] if h.get("event") == "retention_staging_reap"]
     assert reaps, "the reap must be journaled"
-    assert ".staging.v1.999999" in reaps[-1]["detail"]
+    assert f".staging.v1.{_dead_pid()}" in reaps[-1]["detail"]
 
 
 def test_staging_with_manifest_refused(tmp_path):
     install = tmp_path / "install"
     (install / "releases").mkdir(parents=True, exist_ok=True)
-    sd = install / "releases" / ".staging.v1.999999"
+    sd = install / "releases" / f".staging.v1.{_dead_pid()}"
     sd.mkdir()
     (sd / "manifest.json").write_text("{}")
     _backdate(sd)
@@ -244,7 +340,7 @@ def test_staging_with_manifest_refused(tmp_path):
 def test_staging_live_holder_refused(tmp_path):
     install = tmp_path / "install"
     (install / "releases").mkdir(parents=True, exist_ok=True)
-    sd = install / "releases" / ".staging.v1.999999"
+    sd = install / "releases" / f".staging.v1.{_dead_pid()}"
     sd.mkdir()
     _backdate(sd)
     _init_journal(install)
@@ -272,12 +368,12 @@ def test_staging_recycled_pid_must_be_reaped(tmp_path):
     process table they inspect."""
     install = tmp_path / "install"
     (install / "releases").mkdir(parents=True, exist_ok=True)
-    sd = install / "releases" / ".staging.v1.999999"
+    sd = install / "releases" / f".staging.v1.{_dead_pid()}"
     sd.mkdir()
     _backdate(sd)
     _init_journal(install)
     # the recorded pid's owner started AFTER the dir existed -> recycled
-    fake = _fake_proc(tmp_path, 999999, time.time() + 3600)
+    fake = _fake_proc(tmp_path, int(_dead_pid()), time.time() + 3600)
     env = {
         "INSTALL_DIR": str(install),
         "ENSEMBLE_RETENTION_APPLY": "1",
@@ -325,14 +421,14 @@ def test_staging_unreadable_pid_identity_refused(tmp_path):
     """An unreadable pid start time refuses the reap (fail closed)."""
     install = tmp_path / "install"
     (install / "releases").mkdir(parents=True, exist_ok=True)
-    sd = install / "releases" / ".staging.v1.999999"
+    sd = install / "releases" / f".staging.v1.{_dead_pid()}"
     sd.mkdir()
     _backdate(sd)
     _init_journal(install)
     fake = tmp_path / "fakeproc"
     fake.mkdir()
-    (fake / "999999").mkdir()
-    (fake / "999999" / "stat").write_text("garbage-without-tail\n")
+    (fake / _dead_pid()).mkdir()
+    (fake / _dead_pid() / "stat").write_text("garbage-without-tail\n")
     env = {
         "INSTALL_DIR": str(install),
         "ENSEMBLE_RETENTION_APPLY": "1",
@@ -345,3 +441,99 @@ def test_staging_unreadable_pid_identity_refused(tmp_path):
     j = _read_journal(install)
     refuses = [h for h in j["history"] if h.get("event") == "retention_refuse"]
     assert any("pid-identity-unreadable" in h["detail"] for h in refuses)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="/proc start-time identity is Linux-only")
+def test_staging_non_numeric_pid_start_epoch_refused(tmp_path):
+    """SHOULD-5 (UNSAFE ERROR DIRECTION): the pid start epoch MUST be NUMERIC
+    before it is compared with the dir's creator bound. The OLD shape
+    (`[ "$_hrp_pstart" -le "$_hrp_dbound" ] 2>/dev/null`) FELL THROUGH TO THE
+    REAP when the comparison ERRORED — the 2>/dev/null hid the error and the
+    `if` read the error as "not the creator", so an UNREADABLE identity
+    silently became a REAP. A non-numeric start epoch must REFUSE."""
+    install = tmp_path / "install"
+    (install / "releases").mkdir(parents=True, exist_ok=True)
+    sd = install / "releases" / f".staging.v1.{_dead_pid()}"
+    sd.mkdir()
+    _backdate(sd)
+    _init_journal(install)
+    # the identity probe returns a NON-NUMERIC start epoch (the seam the old
+    # code compared unguarded); everything else (age, no manifest, no holder,
+    # journal) is real, so the ONLY thing that can stop the reap is the guard.
+    script = (
+        f'export INSTALL_DIR="{install}"; . "{LIBSH}"; '
+        "_retention_pid_start_epoch() { printf 'not-a-number\\n'; return 0; }; "
+        "retention_evict"
+    )
+    env = {"INSTALL_DIR": str(install), "ENSEMBLE_RETENTION_APPLY": "1"}
+    r = _bash(script, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sd.exists(), "a non-numeric pid start epoch must REFUSE the reap"
+    j = _read_journal(install)
+    refuses = [h for h in j["history"] if h.get("event") == "retention_refuse"]
+    assert any("pid-identity-unreadable" in h["detail"] for h in refuses), (
+        f"the refusal must be journaled as pid-identity-unreadable; got {refuses}"
+    )
+    reaps = [h for h in j["history"] if h.get("event") == "retention_staging_reap"]
+    assert not reaps, "a refused reap must NOT emit a retention_staging_reap row"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="/proc start-time identity is Linux-only")
+@pytest.mark.parametrize("root_shape", ["empty-root", "stat-without-btime"])
+def test_staging_unprovable_proc_root_refused(tmp_path, root_shape):
+    """SHOULD-6 (VACUOUS PASS): an absent pid may only be reported DEAD from a
+    root whose btime is PROVEN. The OLD code returned rc 1 ("pid dead") from
+    ANY root without a `<pid>` dir — so an EMPTY proc root (or one whose stat
+    carries no btime) proved NOTHING yet let the sweep reap on no evidence.
+    Such a root must REFUSE the reap."""
+    install = tmp_path / "install"
+    (install / "releases").mkdir(parents=True, exist_ok=True)
+    sd = install / "releases" / f".staging.v1.{_dead_pid()}"
+    sd.mkdir()
+    _backdate(sd)
+    _init_journal(install)
+    fake = tmp_path / "fakeproc"
+    fake.mkdir()
+    if root_shape == "stat-without-btime":
+        # a /proc/stat WITHOUT a btime line: the epoch conversion is impossible
+        (fake / "stat").write_text("cpu  1 2 3 4\nprocesses 42\n")
+    env = {
+        "INSTALL_DIR": str(install),
+        "ENSEMBLE_RETENTION_APPLY": "1",
+        "ENSEMBLE_RETENTION_PROC_ROOT": str(fake),
+    }
+    script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+    r = _bash(script, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sd.exists(), f"{root_shape}: an unprovable proc root must REFUSE the reap"
+    j = _read_journal(install)
+    refuses = [h for h in j["history"] if h.get("event") == "retention_refuse"]
+    assert refuses, f"{root_shape}: the refusal must be journaled"
+    reaps = [h for h in j["history"] if h.get("event") == "retention_staging_reap"]
+    assert not reaps, f"{root_shape}: a refused reap must NOT emit a retention_staging_reap row"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="/proc start-time identity is Linux-only")
+def test_staging_reap_still_works_with_provable_root(tmp_path):
+    """The counterpart of SHOULD-6: a proc root that DOES prove its btime and
+    carries the pid's stat keeps the (recycled-pid) reap path ALIVE — the
+    fail-closed root must not refuse every reap."""
+    install = tmp_path / "install"
+    (install / "releases").mkdir(parents=True, exist_ok=True)
+    sd = install / "releases" / f".staging.v1.{_dead_pid()}"
+    sd.mkdir()
+    _backdate(sd)
+    _init_journal(install)
+    fake = _fake_proc(tmp_path, int(_dead_pid()), time.time() + 3600)
+    env = {
+        "INSTALL_DIR": str(install),
+        "ENSEMBLE_RETENTION_APPLY": "1",
+        "ENSEMBLE_RETENTION_PROC_ROOT": str(fake),
+    }
+    script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+    r = _bash(script, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not sd.exists(), f"a RECYCLED pid in a PROVABLE root must still be reaped\nout={r.stdout}\nerr={r.stderr}"
+    j = _read_journal(install)
+    reaps = [h for h in j["history"] if h.get("event") == "retention_staging_reap"]
+    assert reaps, "the reap must be journaled"
