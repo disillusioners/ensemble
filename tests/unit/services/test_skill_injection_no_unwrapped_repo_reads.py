@@ -99,7 +99,24 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SERVICE_REL = Path("daemon") / "services" / "skill_injection_service.py"
-SERVICE_PATH = REPO_ROOT / SERVICE_REL
+
+#: Target root for the service file under guard. Defaults to the real
+#: repository root so that normal (non-mutation) operation still asserts
+#: against the REAL production file. The mutation leg overrides this via
+#: the ``SGHR_GUARD_ROOT`` environment variable so it can point the
+#: guard at a SCRATCH copy instead — the real production file is then
+#: never opened for writing.
+GUARD_ROOT = Path(os.environ.get("SGHR_GUARD_ROOT", str(REPO_ROOT)))
+SERVICE_PATH = GUARD_ROOT / SERVICE_REL
+
+#: Load-bearing timeout ordering for the child-process mutation leg.
+#: INNER (the subprocess inside ``_run_static_guards``) < PARENT (the
+#: driver subprocess) < MARK (the pytest per-test timeout). Raising
+#: INNER above PARENT reopens the stranded-mutation window the
+#: child-process design exists to close — pinned by an assertion in
+#: ``test_the_guard_catches_an_unwrapped_repository_read``.
+INNER_TIMEOUT = 180
+PARENT_TIMEOUT = 280
 
 #: The method the contract is about, and the class that owns it.
 _CLASS_NAME = "SkillInjectionService"
@@ -360,7 +377,7 @@ def _run_static_guards() -> subprocess.CompletedProcess:
         cwd=str(REPO_ROOT),
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=INNER_TIMEOUT,
     )
 
 
@@ -423,11 +440,22 @@ def test_skill_injection_service_has_no_unwrapped_repository_read() -> None:
 #: restore: the parent test process never holds a mutated tree, so a
 #: pytest timeout (``os._exit(1)``) cannot strand one.
 _MUTATION_DRIVER = '''
-import atexit, hashlib, importlib.util, json, os, sys
+import atexit, hashlib, importlib.util, json, os, shutil, sys, tempfile
 from pathlib import Path
 
 TEST_FILE = Path(sys.argv[1])
-REPO_ROOT = Path(sys.argv[2])
+REAL_ROOT = Path(sys.argv[2])
+_SERVICE_REL = Path("daemon") / "services" / "skill_injection_service.py"
+_REAL_SERVICE = REAL_ROOT / _SERVICE_REL
+
+# M14: mutate a SCRATCH COPY, never the real production file. The guard
+# resolves its target via SGHR_GUARD_ROOT (defaulting to the real root),
+# so pointing it at the scratch tree makes the scan + the mutation both
+# operate on the copy. The real file is never opened for writing.
+_SCRATCH = Path(tempfile.mkdtemp(prefix="sghr-guard-scratch-"))
+(_SCRATCH / _SERVICE_REL).parent.mkdir(parents=True, exist_ok=True)
+shutil.copy2(_REAL_SERVICE, _SCRATCH / _SERVICE_REL)
+os.environ["SGHR_GUARD_ROOT"] = str(_SCRATCH)
 
 spec = importlib.util.spec_from_file_location("sghr_guard_mod", TEST_FILE)
 mod = importlib.util.module_from_spec(spec)
@@ -468,13 +496,17 @@ try:
     report["red_output"] = red.stdout + red.stderr
 finally:
     _restore()
-
-report["restored_bytes_identical"] = service.read_bytes() == original
-report["restored_sha256"] = hashlib.sha256(service.read_bytes()).hexdigest()
+    report["restored_bytes_identical"] = service.read_bytes() == original
+    report["restored_sha256"] = hashlib.sha256(service.read_bytes()).hexdigest()
 
 green = mod._run_static_guards()
 report["green_returncode"] = green.returncode
 report["green_output"] = green.stdout + green.stderr
+
+try:
+    shutil.rmtree(_SCRATCH, ignore_errors=True)
+except Exception:
+    pass
 
 print(mod._REPORT_PREFIX + json.dumps(report))
 '''
@@ -482,27 +514,33 @@ print(mod._REPORT_PREFIX + json.dumps(report))
 
 @pytest.mark.no_xdist
 @pytest.mark.timeout(300)
-def test_the_guard_catches_an_unwrapped_repository_read(tmp_path: Path) -> None:
+def test_the_guard_catches_an_unwrapped_repository_read(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> None:
     """G2 — the static guards have TEETH: they go RED on a mutation.
 
     The mutation unwraps ONE of the two ``asyncio.to_thread`` wraps
-    back into a direct call. The guard tests must then FAIL against
-    the mutated tree; the tree is then RESTORED BYTE-IDENTICALLY and
-    the guards must be GREEN again.
-
-    Counts on both sides:
-
-    * clean   — 3 reads in the method scope (5 in the class scope),
-      0 violations;
-    * mutated — the same reads, 1 of them UNWRAPPED.
-
-    The mutation+restore pair runs in a CHILD process (see the module
-    docstring): a pytest timeout kills the parent with ``os._exit``,
-    which unwinds no ``finally`` and runs no ``atexit`` — a mutation
-    owned by THIS process could leave a mutated hot-path source file
-    behind. The child is not killed by the parent's exit, so it always
-    finishes its restore.
+    back into a direct call, applied to a SCRATCH COPY (never the real
+    production file). The guard tests must then FAIL against the mutated
+    tree; the copy is then RESTORED BYTE-IDENTICALLY and the guards
+    must be GREEN again.
     """
+    # M15: pin the load-bearing timeout ordering. INNER (subprocess inside
+    # _run_static_guards) < PARENT (driver subprocess) < MARK (pytest
+    # per-test timeout). Raising INNER above PARENT reopens the
+    # stranded-mutation window the child-process design exists to close.
+    _mark = request.node.get_closest_marker("timeout")
+    assert _mark is not None, "this test must carry the pytest timeout marker"
+    _mark_value = _mark.args[0] if _mark.args else _mark.kwargs.get("timeout")
+    assert INNER_TIMEOUT < PARENT_TIMEOUT < _mark_value, (
+        "timeout ordering invariant broken: INNER < PARENT < MARK must hold "
+        "(INNER = the subprocess timeout inside _run_static_guards, "
+        "PARENT = the mutation-driver subprocess timeout, "
+        "MARK = the pytest per-test timeout). Raising INNER above PARENT "
+        "reopens the stranded-mutation window the child-process design "
+        "exists to close."
+    )
+
     driver = tmp_path / "sghr_guard_mutation_driver.py"
     driver.write_text(_MUTATION_DRIVER, encoding="utf-8")
 
@@ -514,7 +552,7 @@ def test_the_guard_catches_an_unwrapped_repository_read(tmp_path: Path) -> None:
         cwd=str(REPO_ROOT),
         capture_output=True,
         text=True,
-        timeout=280,
+        timeout=PARENT_TIMEOUT,
     )
     assert completed.returncode == 0, (
         "the mutation driver failed:\n" + completed.stdout + completed.stderr
