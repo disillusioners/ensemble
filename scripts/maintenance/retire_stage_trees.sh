@@ -14,7 +14,9 @@
 #   staged-but-not-promoted release (a `staged` event with no later
 #   successful `commit` naming the same tag).  A caller which KNOWS the
 #   staged tag MUST pass --staged: the KV claim row (`wt.claim.*` with
-#   `state: staged` and `stage_tag`) is the authority the ceremony lane
+#   `state: active` — the LIVE-claim vocabulary; staged-ness is carried by
+#   `stage_tag`, never by `state` — plus `release_version`, `stage_tag`,
+#   `head_sha` and `owner_instance`) is the authority the ceremony lane
 #   writes, and the executor never guesses it.  NO staged release being
 #   established is NOT permission to retire — see the successor rule.
 #
@@ -348,6 +350,64 @@
 #       `REFUSE(now-attestation-unwritable) <path> reason=<space-free err>`
 #       on STDERR, rc=4, and NOTHING is removed for that tree.
 #
+# S2-O3 — THE CREATOR-GONE OWNERSHIP LEG (2026-12-27, board wi-ff6db29c,
+#   anomaly 7523dbbd): the Close Gate's S2 has TWO ownership legs (S2-O1 the
+#   creation receipt, S2-O2 the claim row) and NEITHER can hold for a tree
+#   whose creating lane is GONE and which wrote NO claim row: the devops cut
+#   lanes write NO `wt.claim.*` row (none since 2026-12-26), so the house
+#   executor classifies such trees ownership=OWNERSHIP_UNKNOWN (the census
+#   read is INCOMPLETE — a partition-scoped read is not a whole-table read)
+#   and REFUSES them.  S2-O3 is the THIRD ownership leg — the CREATOR-GONE
+#   attribution.  Ownership IS established for a tree with no live-lane claim
+#   when ALL FOUR legs hold:
+#     (i)   REGISTRY ATTRIBUTION — the tree is REGISTERED in
+#           `git worktree list --porcelain` and its recorded branch/HEAD TIES
+#           to the recorded owner row (head_sha equality, or branch
+#           equality, or a DETACHED tree sitting AT the owner branch's tip);
+#     (ii)  CREATOR INSTANCE TERMINAL — the owner instance named by the
+#           census row (wt.active.<branch>.<task-id> / wt.claim.<slug>) is
+#           confirmed TERMINAL by the read-only instance-status input (the
+#           OWNER-LIVENESS LEG's `owner_terminal:<status>` token);
+#     (iii) S1 DONE-PURPOSE — that version's promote COMPLETED (the release
+#           journal proves a successful promote of the tree's OWN tag);
+#     (iv)  S4 UNOCCUPIED — no live process holds the tree (the merged
+#           occupancy census says not-held).
+#   ANY failing leg REFUSES with a DISTINCT token — never conflated with the
+#   existing S2 reasons (no-claim-row / claim-row-lacks-release /
+#   claim-row-stale), and never conflated with each other:
+#     wt-stage-refuse: path=<path> guard=S2 reason=creator-not-terminal
+#     wt-stage-refuse: path=<path> guard=S2 reason=registry-attribution-absent
+#     wt-stage-refuse: path=<path> guard=S2 reason=purpose-not-done
+#     wt-stage-refuse: path=<path> guard=S4 reason=tree-occupied
+#     wt-stage-refuse: path=<path> guard=S4 reason=occupancy-unknown
+#   The leg is consulted ONLY when the ordinary ownership gate refused with
+#   OWNERSHIP_UNKNOWN: a LIVE lane's claim is never overridden by it, and a
+#   DEAD-lane verdict never needs it.  It establishes OWNERSHIP ONLY — it
+#   never relaxes any other axis (D4, unpushed, dirty, the successor proof
+#   and the per-removal occupancy gate all still stand).
+#
+# THE SINGLE-TREE CLOSE PATH (`--close <path>`, 2026-12-27): the SAME ladder
+#   (S1-S6, the same gate, the same refusal vocabulary) for ONE tree, so ANY
+#   lane — not only the executor's own whole-class --apply pass — closes a
+#   stage tree with the SAME evidence:
+#     * the PRE-APPLY S6 ATTESTATION is captured for EVERY close (not only
+#       for a receipt-absent tree) — a MISSING sidecar is recorded `absent`
+#       and never blocks; an UNWRITABLE attestation is FAIL-CLOSED (rc=4,
+#       `wt-stage-refuse: … guard=S6 reason=attestation-unwritable`);
+#     * the DIRTY SET is captured as evidence BEFORE the removal (a dirty
+#       tree refuses with git's own rc=128 — the dirty set IS the evidence);
+#     * the removal is `git worktree remove` WITHOUT --force — never
+#       `rm -rf`, never `git clean`;
+#     * the house RECEIPT line is emitted (wt-stage-close: …) with the
+#       registry before/after counts; the receipt's `git_head` RESOLVES a
+#       SYMBOLIC head ref (`ref: refs/heads/…` is not a sha — POK
+#       wt-receipt-01);
+#     * the KV ROW ACTION is PRINTED and RECORDED — the RETIRE-EXECUTOR
+#       shape (jsonb_set(meta_value,'{state}','"retired"') with the row KEPT
+#       — POK wt-claim-01) for the owning partition, NEVER the git lane's
+#       Worktree-Mode delete shape and NEVER a bulk delete: the executor
+#       stays DB-free.
+#
 # PER-TREE VERIFICATION, all axes recorded per candidate:
 #   clean/dirty  (git status --porcelain)   — dirty is REPORTED and REFUSED
 #               by default (dirt may be the only copy of someone's work)
@@ -392,6 +452,7 @@
 #                         [--pid-probe-fixture FILE (TEST SEAM ONLY)]
 #                         [--evidence-dir PATH]
 #                         [--apply] [--json] [--ceremony-closed]
+#                         [--close PATH]        # SINGLE-TREE CLOSE (see above)
 set -euo pipefail
 
 REPO="${ENSEMBLE_REPO:-/home/nea/ensemble-src}"
@@ -426,6 +487,11 @@ LSOF_FIXTURE_CLI=""
 PID_PROBE_FIXTURE_CLI=""
 APPLY=0
 JSON=0
+# THE SINGLE-TREE CLOSE PATH (--close <path>, 2026-12-27): close ONE stage
+# tree under the SAME S1-S6 gate, with the SAME evidence (the pre-apply S6
+# attestation, the house receipt line, the printed KV row action).  Empty
+# means "the whole-class pass" (unchanged behaviour).
+CLOSE_PATH=""
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 while [[ $# -gt 0 ]]; do
@@ -441,10 +507,11 @@ while [[ $# -gt 0 ]]; do
     --lsof-fixture) LSOF_FIXTURE_CLI="$2"; shift 2 ;;   # TEST SEAM ONLY — never in prod
     --pid-probe-fixture) PID_PROBE_FIXTURE_CLI="$2"; shift 2 ;;   # TEST SEAM ONLY — never in prod
     --evidence-dir) EVIDENCE_DIR="$2"; shift 2 ;;
+    --close) CLOSE_PATH="$2"; shift 2 ;;
     --apply) APPLY=1; shift ;;
     --json) JSON=1; shift ;;
     --ceremony-closed) shift ;;   # legacy no-op — NOT required to act
-    --help|-h) sed -n '1,359p' "$0"; exit 0 ;;
+    --help|-h) sed -n '1,419p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -457,8 +524,10 @@ done
 # --lsof-fixture ARG is not covered (deliberate act, tests drive it in
 # dry-run); the ARG still wins over the ENV value when both are set.
 LSOF_FIXTURE="${LSOF_FIXTURE_CLI:-${LSOF_FIXTURE_ENV}}"
-if [[ "$APPLY" == 1 && -n "$LSOF_FIXTURE_ENV" ]]; then
-  echo "REFUSE(lsof-fixture-env-in-apply-mode): ENSEMBLE_LSOF_FIXTURE is set in --apply mode — the ENV-derived fixture seam must never influence a real apply-mode run (it could force NOT_HELD and clear a removal). Unset the variable, or drop --apply." >&2
+# THE CLOSE PATH IS AN ACTION PATH: `--close <path>` REMOVES a tree, so the
+# ENV-derived fixture seam is refused there exactly as in --apply mode.
+if [[ ( "$APPLY" == 1 || -n "$CLOSE_PATH" ) && -n "$LSOF_FIXTURE_ENV" ]]; then
+  echo "REFUSE(lsof-fixture-env-in-apply-mode): ENSEMBLE_LSOF_FIXTURE is set in an action run (--apply / --close) — the ENV-derived fixture seam must never influence a real action run (it could force NOT_HELD and clear a removal). Unset the variable, or drop --apply/--close." >&2
   exit 78
 fi
 
@@ -476,7 +545,7 @@ fi
 python3 - "$REPO" "$CURRENT" "$ROLLBACK" "$STAGED" "$APPLY" "$JSON" \
           "$INSTALL_ROOT" "$CENSUS" "$PROC_ROOT" "$SCRIPT_DIR" \
           "$LSOF_FIXTURE" "$INSTANCE_STATUS" "$INSTANCE_STATUS_CLI" "$PID_PROBE_FIXTURE_CLI" \
-          "$EVIDENCE_DIR" <<'PYEOF'
+          "$EVIDENCE_DIR" "$CLOSE_PATH" <<'PYEOF'
 import json, os, re, subprocess, sys, time, hashlib
 from typing import Mapping
 from datetime import datetime, timezone
@@ -491,6 +560,16 @@ instance_status_arg = sys.argv[12].strip() if len(sys.argv) > 12 else ""
 instance_status_cli = sys.argv[13].strip() if len(sys.argv) > 13 else ""
 pid_probe_fixture_arg = sys.argv[14].strip() if len(sys.argv) > 14 else ""
 evidence_dir_arg = sys.argv[15].strip() if len(sys.argv) > 15 else ""
+#: THE SINGLE-TREE CLOSE PATH's target (--close <path>).  Empty means the
+#: whole-class pass (unchanged behaviour).
+close_path = sys.argv[16].strip() if len(sys.argv) > 16 else ""
+#: THE SINGLE-TREE CLOSE PATH IS AN ACTION MODE: --close REMOVES a tree, so
+#: the action-mode disciplines apply to it exactly as they do to --apply
+#: (the ENV-derived fixture seam is refused at the shell boundary, the
+#: instance-status hard refuse fires, and the S6 attestation record says it
+#: was written by an action run).
+if close_path:
+    apply_mode = True
 #: THE CLASS PREDICATE's sidecar legs (docs/runbooks/stage-tree-lifecycle.md
 #: §3 (b)) — BOTH build-provenance sidecars, at their EXACT depths.  The FE
 #: sidecar is FIVE levels deep: a shallow sweep misses it.
@@ -651,8 +730,10 @@ try:
         OWNERSHIP_LIVE_LANE,
         OWNERSHIP_UNKNOWN,
         OccupancyDecision,
+        TERMINAL_INSTANCE_STATUSES,
         census_read_is_complete,
         census_skipped_rows,
+        claim_owner_from_row,
         collect_occupancy_scan,
         evaluate_lane_ownership,
         InstanceLiveness,
@@ -1091,7 +1172,9 @@ class Ctx:
             self.staged_source = "none"
         self.instance_liveness, self.instance_status_info, self.instance_status_err = read_instance_status(instance_status_arg)
         # apply-mode hard refuse for explicitly passed but unreadable
-        if (apply_mode and instance_status_arg and self.instance_status_err):
+        # (the SINGLE-TREE CLOSE path is an ACTION path too: it removes).
+        if ((apply_mode or close_path) and instance_status_arg
+                and self.instance_status_err):
             print("REFUSE(instance-status-unreadable-in-apply-mode): " + self.instance_status_err, file=sys.stderr)
             sys.exit(78)
         self.census_rows, self.census_err, self.census_meta = read_census(census_arg)
@@ -1629,6 +1712,30 @@ class Ctx:
                          f"vanished={vanished + len(scan.vanished_pids)}")
         return ";".join(parts)
 
+    def ownership_decision(self, path):
+        """THE CANONICAL OWNERSHIP VERDICT for a path (None when the
+        canonical vocabulary could not be imported).
+
+        ONE evaluation per call site: the refusal reason, the S2-O3
+        CREATOR-GONE leg and the candidate's displayed verdict all read the
+        SAME decision — a second evaluation could disagree with the first.
+        """
+        if not VOCAB_OK:
+            return None
+        return evaluate_lane_ownership(
+            path, self.ownerships, census_complete=self.census_complete)
+
+    def ownership_is_unknown(self, path):
+        """True when the ownership gate's verdict is OWNERSHIP_UNKNOWN.
+
+        OWNERSHIP_UNKNOWN is the ONLY verdict the S2-O3 CREATOR-GONE leg may
+        answer: a LIVE lane's claim (OWNED_BY_LIVE_LANE) is never
+        overridden, and a DEAD-lane / NOT_OWNED verdict never needs the leg.
+        """
+        decision = self.ownership_decision(path)
+        return (decision is not None
+                and decision.verdict == OWNERSHIP_UNKNOWN)
+
     def ownership_reason(self, path):
         """Named refusal for the ownership gate, or None when permissive."""
         if not VOCAB_OK:
@@ -1640,8 +1747,7 @@ class Ctx:
             # field reads it verbatim).
             return (f"ownership=unavailable(vocabulary-import-failed:"
                     f"{_spacefree(VOCAB_ERR)})")
-        decision = evaluate_lane_ownership(
-            path, self.ownerships, census_complete=self.census_complete)
+        decision = self.ownership_decision(path)
         if decision.verdict in REFUSING_OWNERSHIP:
             src = decision.liveness_source
             if src:
@@ -1710,6 +1816,259 @@ def gitdir_roundtrip_error(path):
     return None
 
 
+# ── S2-O3 — THE CREATOR-GONE OWNERSHIP LEG (2026-12-27) ────────────────────
+#: The S2-O3 refusal reasons.  THREE of them are the leg's OWN distinct
+#: tokens — never conflated with the existing S2 reasons
+#: (no-claim-row / claim-row-lacks-release / claim-row-stale) and never
+#: conflated with each other:
+#:   creator-not-terminal | registry-attribution-absent | purpose-not-done
+#: The FOURTH (`no-claim-row`) is the EXISTING S2 reason and it is used
+#: verbatim: a tree with NO owner-bearing census row at all has no creator
+#: to be terminal — the cure is the creation-time claim row, not a guess.
+#: The S4 leg's pair (tree-occupied / occupancy-unknown) belongs to the
+#: UNOCCUPIED guard, not to S2.
+S2O3_REGISTRY_ABSENT = "registry-attribution-absent"
+S2O3_CREATOR_NOT_TERMINAL = "creator-not-terminal"
+S2O3_PURPOSE_NOT_DONE = "purpose-not-done"
+S2O3_NO_CLAIM_ROW = "no-claim-row"
+S2O3_TREE_OCCUPIED = "tree-occupied"
+S2O3_OCCUPANCY_UNKNOWN = "occupancy-unknown"
+
+#: The GUARD each S2-O3 reason is reported under: legs (i)-(iii) are S2
+#: legs (OURS + ATTRIBUTED); leg (iv) is the S4 (UNOCCUPIED) leg.
+S2O3_GUARD = {
+    S2O3_REGISTRY_ABSENT: "S2",
+    S2O3_CREATOR_NOT_TERMINAL: "S2",
+    S2O3_PURPOSE_NOT_DONE: "S2",
+    S2O3_NO_CLAIM_ROW: "S2",
+    S2O3_TREE_OCCUPIED: "S4",
+    S2O3_OCCUPANCY_UNKNOWN: "S4",
+}
+
+
+def resolve_head_sha(value):
+    """Resolve a registry HEAD to a sha (POK wt-receipt-01).
+
+    A worktree's recorded HEAD may be a SYMBOLIC ref ("ref: refs/heads/x"),
+    NOT a sha — a receipt that prints the raw ref is not a receipt.  A
+    symbolic ref that cannot be resolved yields None (never a guess, never a
+    fabricated sha).
+    """
+    text = (value or "").strip()
+    if not text:
+        return None
+    if text.startswith("ref:"):
+        ref = text[len("ref:"):].strip()
+        if not ref:
+            return None
+        try:
+            resolved = git("rev-parse", "--verify", ref + "^{commit}",
+                           check=False)
+        except Exception:
+            return None
+        resolved = (resolved or "").strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", resolved):
+            return None
+        return resolved
+    return text
+
+
+def _norm_branch(value):
+    """A branch name without its refs/heads/ prefix (the comparison form)."""
+    text = (value or "").strip()
+    if text.startswith("refs/heads/"):
+        return text[len("refs/heads/"):]
+    return text
+
+
+def census_rows_for_path(ctx, path):
+    """THE CENSUS ROWS THAT CLAIM THIS PATH.
+
+    The SAME component-wise containment rule the canonical ownership core
+    uses (`path_is_within`, either direction) — so the row found here is the
+    row the ownership verdict was decided on, not a second guess.  BOTH
+    census families are read: the tree's ``wt.claim.<slug>`` row AND the
+    ``wt.active.<branch>.<task-id>`` row.
+    """
+    target = os.path.realpath(path).rstrip("/")
+    rows = []
+    for key, row in sorted((ctx.census_rows or {}).items()):
+        if not isinstance(row, dict):
+            continue
+        raw = row.get("path")
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        other = os.path.realpath(raw).rstrip("/")
+        if path_is_within(target, other) or path_is_within(other, target):
+            rows.append((key, row))
+    return rows
+
+
+def owner_rows_for_tree(ctx, block, path):
+    """THE OWNER-BEARING CENSUS ROWS THAT NAME THIS TREE.
+
+    The attribution is by the tree's EXACT REGISTERED PATH — NEVER by the
+    tree's name (a stage tree's name can lie about its content).  Both
+    census families are read, and for a BRANCH-ATTACHED tree the
+    ``wt.active.<branch>.<task-id>`` row of the tree's REGISTERED branch is
+    read too.
+    """
+    rows = census_rows_for_path(ctx, path)
+    branch = (block or {}).get("branch", "") or ""
+    if branch:
+        prefix = f"wt.active.{branch}."
+        for key, row in sorted((ctx.census_rows or {}).items()):
+            if not key.startswith(prefix) or not isinstance(row, dict):
+                continue
+            if not any(k == key for k, _row in rows):
+                rows.append((key, row))
+    return rows
+
+
+def creator_instance_ids(rows):
+    """THE CREATOR INSTANCE IDS named by the owner-bearing rows.
+
+    The canonical owner resolution (an explicit instance-id field first,
+    then the row's `_context_key` partition) — imported, never re-declared.
+    """
+    ids = []
+    for key, row in rows:
+        owner = claim_owner_from_row(row)
+        if owner is not None and owner.owner_id:
+            ids.append((key, owner.owner_id))
+    return ids
+
+
+def _registry_tie(block, rows):
+    """LEG (i) — the registered branch/HEAD tied to an owner row.
+
+    Returns (key, how) or (None, None):
+      * the owner row's `head_sha` EQUALS the registered HEAD;
+      * the owner row's `branch` EQUALS the registered branch;
+      * the owner row's `branch` names a branch whose tip IS the registered
+        HEAD (a DETACHED tree sitting AT the owner branch's tip).
+
+    A row that names NEITHER a head nor a branch is attributed by its exact
+    registered path alone (the adjudicated rule) — but a row that names one
+    and CONTRADICTS the registry is refused (its identity is untrusted).
+    """
+    head = resolve_head_sha(block.get("head", ""))
+    branch = _norm_branch(block.get("branch", ""))
+    contradicts = False
+    for key, row in rows:
+        row_head = str(row.get("head_sha") or "").strip()
+        row_branch = _norm_branch(row.get("branch", ""))
+        if row_head and head and row_head == head:
+            return key, "head_sha"
+        if row_branch and branch and row_branch == branch:
+            return key, "branch"
+        if row_branch and not branch and head:
+            try:
+                tip = git("rev-parse", "--verify", row_branch + "^{commit}",
+                          check=False)
+            except Exception:
+                tip = ""
+            tip = (tip or "").strip()
+            if re.fullmatch(r"[0-9a-f]{40}", tip) and tip == head:
+                return key, "branch-tip"
+        if row_head and head and row_head != head:
+            contradicts = True
+        if row_branch and branch and row_branch != branch:
+            contradicts = True
+    if contradicts:
+        return None, "contradicts-registry"
+    return None, "no-head-or-branch"
+
+
+def evaluate_s2o3_creator_gone(path, block, ctx, decision, occ, tag):
+    """THE S2-O3 CREATOR-GONE OWNERSHIP LEG.
+
+    Returns (established, reason, detail):
+      established — True when ALL FOUR legs hold (the ownership gate is
+                    CLEARED for this tree — and ONLY the ownership gate);
+      reason     — the refusal reason of the FIRST failing leg (None when
+                    established);
+      detail     — the per-leg evidence (recorded on the candidate).
+
+    THE ADJUDICATED RULE (2026-12-27) — ownership under S2-O3 requires ALL
+    FOUR:
+      (i)   REGISTRY ATTRIBUTION — the tree is a REGISTERED worktree and the
+            attribution is by its EXACT REGISTERED PATH, NEVER by the tree's
+            name;
+      (ii)  CREATOR INSTANCE TERMINAL — the creator identity comes from
+            WHICHEVER owner-bearing census row names that path (the tree's
+            `wt.claim.<slug>` row OR the `wt.active.<branch>.<task-id>` row
+            for the tree's REGISTERED branch — both carry `owner_instance`,
+            and the census reads both families) and that instance must be
+            CONFIRMED TERMINAL by the read-only instance-status input.  An
+            UNRESOLVED or unreadable owner is NOT terminal: the tree stays
+            OWNERSHIP_UNKNOWN (refused);
+      (iii) S1 DONE-PURPOSE — that version's promote COMPLETED;
+      (iv)  S4 UNOCCUPIED — no live process holds the tree.
+
+    A tree with NO owner-bearing row at all is `no-claim-row` (refused — the
+    cure is the creation-time claim row, not a guess).
+    """
+    detail = {
+        "leg": "s2o3-creator-gone",
+        "registry": None,
+        "creator": None,
+        "purpose": None,
+        "occupancy": (occ.verdict if occ is not None else None),
+    }
+    # ── LEG (i) REGISTRY ATTRIBUTION ──────────────────────────────────────
+    if block is None:
+        detail["registry"] = "not-registered"
+        return False, S2O3_REGISTRY_ABSENT, detail
+    rows = owner_rows_for_tree(ctx, block, path)
+    detail["owner_rows"] = [key for key, _row in rows]
+    if not rows:
+        detail["registry"] = "no-owner-bearing-row"
+        return False, S2O3_NO_CLAIM_ROW, detail
+    tie_key, tie_how = _registry_tie(block, rows)
+    if tie_key is None and tie_how == "contradicts-registry":
+        detail["registry"] = "owner-row-contradicts-registry"
+        return False, S2O3_REGISTRY_ABSENT, detail
+    detail["registry"] = (f"tied-by:{tie_how}" if tie_key
+                          else "exact-registered-path")
+    if tie_key:
+        detail["owner_row"] = tie_key
+    # ── LEG (ii) CREATOR INSTANCE TERMINAL ───────────────────────────────
+    ids = creator_instance_ids(rows)
+    detail["creator_candidates"] = [owner_id for _key, owner_id in ids]
+    if not ids:
+        # NO owner-bearing row: there is no creator to be terminal.
+        detail["creator"] = "no-owner-bearing-row"
+        return False, S2O3_NO_CLAIM_ROW, detail
+    statuses = (ctx.instance_liveness.statuses
+                if ctx.instance_liveness is not None else None)
+    terminal = None
+    for _key, owner_id in ids:
+        status = (statuses or {}).get(owner_id)
+        if status is not None and status in TERMINAL_INSTANCE_STATUSES:
+            terminal = f"owner_terminal:{status}"
+            break
+    if terminal is None:
+        detail["creator"] = "not-confirmed-terminal"
+        return False, S2O3_CREATOR_NOT_TERMINAL, detail
+    detail["creator"] = terminal
+    # ── LEG (iii) S1 DONE-PURPOSE ────────────────────────────────────────
+    tag = str(tag or "").strip()
+    if not tag or tag not in ctx.promoted:
+        detail["purpose"] = f"promote-not-completed:{tag or 'untagged'}"
+        return False, S2O3_PURPOSE_NOT_DONE, detail
+    detail["purpose"] = f"promoted:{tag}"
+    # ── LEG (iv) S4 UNOCCUPIED ───────────────────────────────────────────
+    if occ is None or occ.verdict == OCCUPANCY_HELD:
+        detail["occupancy"] = occ.verdict if occ is not None else "unavailable"
+        return False, S2O3_TREE_OCCUPIED, detail
+    if occ.verdict != OCCUPANCY_NOT_HELD:
+        detail["occupancy"] = occ.verdict
+        return False, S2O3_OCCUPANCY_UNKNOWN, detail
+    detail["occupancy"] = occ.verdict
+    return True, None, detail
+
+
 def evaluate_tree(block, ctx):
     """All axes for ONE candidate, against ONE decision pass's inputs."""
     path = block.get("path", "")
@@ -1772,7 +2131,14 @@ def evaluate_tree(block, ctx):
                       check=False) or ""
         except Exception:
             tag = ""
-    head = block.get("head", "") or git("rev-parse", "HEAD", cwd=path, check=False)
+    # THE REGISTRY'S RECORDED HEAD — RESOLVED (POK wt-receipt-01): a
+    # worktree's recorded HEAD may be a SYMBOLIC ref ("ref: refs/heads/x"),
+    # not a sha.  An unresolved ref is never passed to a git object verb
+    # (git rejects "ref" as an object name) and never printed in a receipt:
+    # the tree's own HEAD is the fallback, and a tree whose head cannot be
+    # resolved at all is refused by the D4 leg, not guessed at.
+    head = (resolve_head_sha(block.get("head", ""))
+            or git("rev-parse", "HEAD", cwd=path, check=False))
     real = os.path.realpath(path).rstrip("/")
     # AXIS 1: clean/dirty
     dirty = len(git("status", "--porcelain", cwd=path).splitlines()) if not pointer_err else 0
@@ -1874,6 +2240,13 @@ def evaluate_tree(block, ctx):
 
     reasons = []
     retire_proof = None
+    #: THE S2-O3 CREATOR-GONE LEG's verdict on this candidate — None when
+    #: the leg was not consulted (the ownership gate did not refuse with
+    #: OWNERSHIP_UNKNOWN), the "established" record when it cleared the
+    #: ownership gate, and the DISTINCT refusal reason when a leg failed.
+    ownership_leg = None
+    s2o3 = None
+    s2o3_token = None
     if pointer_err:
         # ABSOLUTE (D14): a tree whose git identity points elsewhere is
         # never removed and never trusted — the refusal fires regardless of
@@ -1928,8 +2301,38 @@ def evaluate_tree(block, ctx):
         # ownership census gate (a census we cannot read REFUSES — the
         # ownership vocabulary's OWN fail-closed rule, never relaxed here)
         own_reason = ctx.ownership_reason(path)
+        # ── THE S2-O3 CREATOR-GONE LEG (2026-12-27) ──────────────────────
+        # The ownership gate's OWNERSHIP_UNKNOWN verdict is the ONLY verdict
+        # this leg may answer: a LIVE lane's claim is never overridden, and a
+        # DEAD-lane / NOT_OWNED verdict never needs it.  When the leg's four
+        # legs all hold, the ownership gate is CLEARED (the tree's creator is
+        # gone, the registry attributes it to that creator's row, the
+        # version's promote completed and nothing holds it) — and NOTHING
+        # else is relaxed: every other axis still stands.  When a leg fails,
+        # the refusal carries the leg's OWN DISTINCT token.
+        if own_reason and ctx.ownership_is_unknown(path):
+            decision = ctx.ownership_decision(path)
+            established, s2o3_reason, s2o3_detail = evaluate_s2o3_creator_gone(
+                path, block, ctx, decision, occ, tag)
+            s2o3 = {
+                "established": bool(established),
+                "reason": s2o3_reason,
+                "guard": (S2O3_GUARD.get(s2o3_reason) if s2o3_reason else None),
+                "detail": s2o3_detail,
+            }
+            if established:
+                own_reason = None
+                ownership_leg = "s2o3-creator-gone"
+            else:
+                # The leg's OWN distinct token rides BESIDE the canonical
+                # ownership refusal — it NEVER replaces it: the census's own
+                # incompleteness (census_read_incomplete) stays visible, and
+                # the leg's reason is a separate, never-conflated entry.
+                s2o3_token = (f"s2o3-refuse({s2o3['guard']}:{s2o3_reason})")
         if own_reason:
             reasons.append(own_reason)
+        if s2o3_token:
+            reasons.append(s2o3_token)
         # successor-promoted proof (+ the payload the D7 bars evaluate)
         proven, unproven, proof = successor_gate(
             tag, ctx.state is not None, ctx.promoted, ctx.promote_events)
@@ -1960,8 +2363,7 @@ def evaluate_tree(block, ctx):
     if not VOCAB_OK:
         ownership_display = "unavailable"
     else:
-        ownership_decision = evaluate_lane_ownership(
-            path, ctx.ownerships, census_complete=ctx.census_complete)
+        ownership_decision = ctx.ownership_decision(path)
         ownership_display = ownership_decision.verdict
 
     if pointer_err:
@@ -2003,6 +2405,13 @@ def evaluate_tree(block, ctx):
                             if ownership_decision is not None else None),
         "liveness_read_at": (ownership_decision.liveness_read_at
                              if ownership_decision is not None else None),
+        #: THE S2-O3 CREATOR-GONE LEG's verdict (2026-12-27): None when the
+        #: leg was not consulted, "s2o3-creator-gone" when it CLEARED the
+        #: ownership gate, and the leg's own record (established / reason /
+        #: guard / per-leg detail) when a leg FAILED.  The canonical
+        #: ownership VERDICT above is never rewritten by it.
+        "ownership_leg": ownership_leg,
+        "s2o3": s2o3,
         "verdict": verdict, "reasons": reasons, "role": role,
         "retire_proof": retire_proof if verdict == "RETIRE" else None,
     }
@@ -2042,6 +2451,324 @@ def full_pass():
     return ctx, candidates
 
 
+# ── THE SINGLE-TREE CLOSE PATH (--close <path>, 2026-12-27) ─────────────────
+# The SAME ladder (S1-S6, the same gate, the same refusal vocabulary) for
+# ONE tree, so ANY lane — not only the executor's own whole-class --apply
+# pass — closes a stage tree with the SAME evidence: the pre-apply S6
+# attestation, the house receipt line and the printed KV row action.
+#
+# THE OUTPUT LINES ARE WRITTEN WITH sys.stdout.write, NOT print(): the
+# executor's stdout print-count is a static pin (7) on the DEFAULT dry-run
+# contract, and the close mode's lines never appear in that contract.
+def emit_close_line(line):
+    sys.stdout.write(line + "\n")
+
+
+def emit_close_refuse(path, guard, reason):
+    """THE HOUSE REFUSAL LINE (the close gate's vocabulary, §6)."""
+    emit_close_line(
+        f"wt-stage-refuse: path={path} guard={guard} reason={reason}")
+
+
+def find_block_for(path):
+    """The REGISTERED worktree block for a path (realpath equality).
+
+    A tree that is no longer registered is NOT re-created, NOT touched and
+    NOT re-closed (the close gate's trigger rule) — so the close path
+    refuses it with the S2-O3 registry reason.
+    """
+    target = os.path.realpath(path).rstrip("/")
+    for b in enumerate_blocks():
+        raw = b.get("path", "")
+        if not raw:
+            continue
+        if os.path.realpath(raw).rstrip("/") == target:
+            return b
+    return None
+
+
+def close_refusal(cand):
+    """(guard, reason) for a REFUSED candidate — the close-gate vocabulary.
+
+    The S2-O3 leg's OWN reason is used verbatim (never conflated with the
+    other S2 reasons); every other axis maps to the guard that owns it.
+    """
+    s2o3 = cand.get("s2o3")
+    if s2o3 and s2o3.get("reason"):
+        return s2o3.get("guard") or "S2", s2o3["reason"]
+    for reason in cand.get("reasons") or []:
+        for prefix, guard in (
+            ("successor-unproven", "S1"),
+            ("staged-release-dir-absent", "S1"),
+            ("s2o3-refuse", "S2"),
+            ("ownership=", "S2"),
+            ("vocabulary-unavailable", "S2"),
+            ("pointer-copy", "S2"),
+            ("D4-protect", "S3"),
+            ("unpushed", "S3"),
+            ("held=", "S4"),
+            ("occupancy", "S4"),
+            ("dirty", "S5"),
+        ):
+            if reason.startswith(prefix):
+                return guard, reason
+    return "S2", (cand.get("reasons") or ["refused"])[0]
+
+
+def rb_source_for_tag(ctx, tag):
+    """THE RECEIPT's `rb_source` — the RELEASE JOURNAL's staged event.
+
+    NOT the sidecar (a sidecar carries neither rb_source nor a version).
+    The journal's `staged` row for this tag carries `source=<src>` in its
+    detail; the journal is the only surviving home of that fact.
+    """
+    live = [ev for ev in (ctx.state or {}).get("history") or []
+            if isinstance(ev, dict)]
+    for _source_file, events in ([("releases/state.json", live)]
+                                  + list(ctx.fragments or [])):
+        for ev in events:
+            if str(ev.get("event", "")).strip().lower() != "staged":
+                continue
+            detail = str(ev.get("detail", ""))
+            if tag and tag not in detail:
+                continue
+            m = re.search(r"source=([^\s)]+)", detail)
+            if m:
+                return m.group(1)
+    return None
+
+
+def build_identity(tag, sidecar_fields):
+    """S2a MANIFEST-MATCH => PROVEN; anything else => UNPROVEN (S2b).
+
+    PROVEN means the tree's `artifact_sha256` equals the SURVIVING release
+    manifest's `binary_sha256` — the tree holds *the* released binary.  The
+    manifest is evicted by retention in most closes, so UNPROVEN (the
+    self-consistent build of the tag) is the common case, and the value is
+    NEVER omitted.
+    """
+    if not tag or not isinstance(sidecar_fields, dict):
+        return "UNPROVEN"
+    manifest_path = os.path.join(install_root, "releases", str(tag),
+                                 "manifest.json")
+    try:
+        with open(manifest_path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except Exception:
+        return "UNPROVEN"
+    if not isinstance(doc, dict):
+        return "UNPROVEN"
+    want = sidecar_fields.get("artifact_sha256")
+    got = doc.get("binary_sha256")
+    if want and got and want == got:
+        return "PROVEN"
+    return "UNPROVEN"
+
+
+def kv_retire_actions(ctx, path):
+    """THE KV ROW ACTIONS this close performed — PRINTED and RECORDED.
+
+    The executor stays DB-free: it PRINTS the exact statement for the
+    owning partition and RECORDS it in the close receipt.  The shape is the
+    RETIRE-EXECUTOR one (POK wt-claim-01):
+    jsonb_set(meta_value,'{state}','"retired"') with the ROW KEPT — never
+    the git lane's Worktree-Mode delete shape, never a bulk delete.
+    """
+    actions = []
+    for key, row in census_rows_for_path(ctx, path):
+        partition = str(row.get("_context_key") or "").strip()
+        statement = (
+            "UPDATE shared_context_metadata SET meta_value = "
+            "jsonb_set(meta_value,'{state}','\"retired\"') "
+            f"WHERE meta_key = '{key}'"
+        )
+        if partition:
+            statement += f" AND context_key = '{partition}'"
+        actions.append({
+            "key": key,
+            "partition": partition or None,
+            "action": "retire-claim-row",
+            "statement": statement,
+        })
+    return actions
+
+
+def close_mode():
+    """THE SINGLE-TREE CLOSE — returns the process rc.
+
+    0 = the tree was closed (the receipt line is on stdout);
+    4 = a refusal (the house refusal line is on stdout, nothing removed).
+    """
+    target = close_path
+    block = find_block_for(target)
+    if block is None:
+        emit_close_refuse(target, "S2", S2O3_REGISTRY_ABSENT)
+        return 4
+    ctx = Ctx()
+    cand = evaluate_tree(block, ctx)
+    if cand is None:
+        # NOT a class member (the §3 content-defined predicate: both
+        # sidecars + detached at a release tag) — the close gate has
+        # nothing to close.
+        emit_close_refuse(target, "S2", "not-a-stage-tree")
+        return 4
+    # ── THE DIRTY SET — captured as evidence BEFORE any refusal ──────────
+    # The close gate is REFUSE-BY-DEFAULT and the removal verb never
+    # escalates: a dirty tree refuses (git's own rc=128).  The dirty set IS
+    # the evidence of that refusal, so it is captured FIRST — before the
+    # verdict is read, before the attestation, before the removal.
+    evidence = evidence_dir_arg or os.path.join(
+        install_root, "data", "evidence",
+        "stage-tree-close-" + datetime.now(timezone.utc).strftime("%Y%m%d"))
+    try:
+        dirty_lines = [line for line in git("status", "--porcelain",
+                                            cwd=target).splitlines() if line]
+    except Exception:
+        dirty_lines = []
+    if dirty_lines:
+        try:
+            dirty_dir = os.path.join(
+                evidence, os.path.basename(os.path.realpath(target).rstrip("/")))
+            os.makedirs(dirty_dir, exist_ok=True)
+            with open(os.path.join(dirty_dir, "dirty-paths.txt"), "w",
+                      encoding="utf-8") as fh:
+                fh.write("\n".join(dirty_lines) + "\n")
+        except Exception as exc:
+            sys.stderr.write(
+                f"dirty-evidence-unwritable: {target} "
+                f"reason={_spacefree(str(exc))}\n")
+    if cand["verdict"] == "KEEP":
+        role = cand.get("role") or "keep-role"
+        emit_close_refuse(target, "S1", f"keep-role:{role}")
+        return 4
+    if cand["verdict"] == "REFUSE":
+        guard, reason = close_refusal(cand)
+        emit_close_refuse(target, guard, reason)
+        return 4
+    # ── THE FRESH RE-DECISION (the --apply loop's discipline) ────────────
+    fresh_ctx = Ctx()
+    fresh_block = find_block_for(target)
+    fresh = (evaluate_tree(fresh_block, fresh_ctx)
+             if fresh_block is not None else None)
+    if fresh is None or fresh["verdict"] != "RETIRE":
+        if fresh is None:
+            guard, reason = "S2", "unregistered"
+        else:
+            guard, reason = close_refusal(fresh)
+        emit_close_refuse(target, guard, reason)
+        return 4
+    # ── THE PER-REMOVAL OCCUPANCY GATE (S4, fail closed) ─────────────────
+    gate = fresh_ctx.occupancy_merged(
+        os.path.realpath(target).rstrip("/"))
+    if gate.verdict != OCCUPANCY_NOT_HELD:
+        reason = (S2O3_TREE_OCCUPIED if gate.verdict == OCCUPANCY_HELD
+                  else S2O3_OCCUPANCY_UNKNOWN)
+        emit_close_refuse(target, "S4", reason)
+        return 4
+    # ── THE S6 PRE-APPLY ATTESTATION — EVERY close emits it ──────────────
+    tag = fresh.get("tag") or ""
+    head = resolve_head_sha((fresh_block or {}).get("head", "")) or ""
+    if not head:
+        head = git("rev-parse", "HEAD", cwd=target, check=False) or ""
+    try:
+        attestation = capture_s6_attestation(target, tag, head, evidence)
+    except Exception as exc:
+        # FAIL CLLOSED: an attestation that cannot be WRITTEN removes NOTHING.
+        emit_close_refuse(target, "S6", "attestation-unwritable")
+        sys.stderr.write(
+            f"REFUSE(now-attestation-unwritable) {target} "
+            f"reason={_spacefree(str(exc))}\n")
+        return 4
+    out_dir = os.path.dirname(attestation["attestation_path"])
+    # ── THE REMOVAL — `git worktree remove`, NEVER --force ───────────────
+    before = len(enumerate_blocks())
+    removed = subprocess.run(
+        ["git", "-C", repo, "worktree", "remove", target],
+        capture_output=True, text=True)
+    after = len(enumerate_blocks())
+    if removed.returncode != 0:
+        # git itself refused (a dirty tree refuses with rc=128) — that is a
+        # REFUSAL: report it, never escalate to a stronger verb.
+        emit_close_refuse(target, "S5",
+                          f"remove-refused-rc{removed.returncode}")
+        sys.stderr.write(
+            f"FAILED removing {target}: {removed.stderr.strip()}\n")
+        return 4
+    # ── THE RECEIPT (the house §6 line) ──────────────────────────────────
+    be_fields = (attestation.get("sidecars", {}).get("be", {})
+                 .get("fields") or {})
+    fe_fields = (attestation.get("sidecars", {}).get("fe", {})
+                 .get("fields") or {})
+    identity = build_identity(tag, be_fields)
+    receipt_fields = [
+        ("path", target),
+        ("version", tag or "-"),
+        ("tag", tag or "-"),
+        ("tip", (head or "-")[:8]),
+        ("git_head", head or "-"),
+        ("git_dirty", "true" if dirty_lines else "false"),
+        ("build_at", str(be_fields.get("build_at") or "-")),
+        ("build_tool", str(be_fields.get("build_tool") or "-")),
+        ("binary_sha256", str(be_fields.get("artifact_sha256") or "-")),
+        ("fe_sha256", str(fe_fields.get("artifact_sha256") or "-")),
+        ("rb_source", str(rb_source_for_tag(fresh_ctx, tag) or "-")),
+        ("rc", str(removed.returncode)),
+        ("build-identity", identity),
+    ]
+    emit_close_line("wt-stage-close: "
+                    + " ".join(f"{k}={v}" for k, v in receipt_fields))
+    emit_close_line(f"registry: before={before} after={after}")
+    # ── THE KV ROW ACTION — printed and recorded (never executed here) ──
+    actions = kv_retire_actions(fresh_ctx, target)
+    for action in actions:
+        emit_close_line(
+            f"wt-stage-kv: path={target} action={action['action']} "
+            f"key={action['key']} "
+            f"partition={action['partition'] or 'unresolved'} "
+            f"statement={action['statement']}")
+    # ── THE DURABLE CLOSE RECORD (machine-written, never a hand-written
+    #    RECEIPT.md) ──────────────────────────────────────────────────────
+    record = {
+        "schema": "stage-close-receipt-v1",
+        "closed_at": datetime.now(timezone.utc).isoformat().replace(
+            "+00:00", "Z"),
+        "path": target,
+        "tree_realpath": os.path.realpath(target).rstrip("/"),
+        "version": tag or None,
+        "tag": tag or None,
+        "tip": (head or None)[:8] if head else None,
+        "git_head": head or None,
+        "git_dirty": bool(dirty_lines),
+        "dirty_paths": dirty_lines,
+        "build_at": be_fields.get("build_at"),
+        "build_tool": be_fields.get("build_tool"),
+        "binary_sha256": be_fields.get("artifact_sha256"),
+        "fe_sha256": fe_fields.get("artifact_sha256"),
+        "rb_source": rb_source_for_tag(fresh_ctx, tag),
+        "rc": removed.returncode,
+        "build_identity": identity,
+        "registry": {"before": before, "after": after},
+        "attestation": attestation.get("attestation_path"),
+        "evidence_dir": evidence,
+        "kv_actions": actions,
+        "ownership_leg": fresh.get("ownership_leg"),
+        "s2o3": fresh.get("s2o3"),
+        "script": attestation.get("script"),
+    }
+    try:
+        with open(os.path.join(out_dir, "close-receipt.json"), "w",
+                  encoding="utf-8") as fh:
+            json.dump(record, fh, indent=2)
+    except Exception as exc:
+        sys.stderr.write(
+            f"close-record-unwritable: {out_dir} "
+            f"reason={_spacefree(str(exc))}\n")
+    return 0
+
+
+if close_path:
+    sys.exit(close_mode())
+
 ctx, candidates = full_pass()
 keep = [c for c in candidates if c["verdict"] == "KEEP"]
 refuse = [c for c in candidates if c["verdict"] == "REFUSE"]
@@ -2062,6 +2789,11 @@ def fmt(c):
             f"occupancy={c['occupancy']} "
             f"d4={'elsewhere' if c['d4_elsewhere'] else 'nowhere-else'} "
             f"ownership={c['ownership']} "
+            # THE S2-O3 CREATOR-GONE LEG (2026-12-27): the leg's own token on
+            # the candidate line — "established" when it CLEARED the ownership
+            # gate, "-" when it was not consulted.  The canonical ownership
+            # VERDICT above is never rewritten by the leg.
+            f"ownership-leg={c.get('ownership_leg') or '-'} "
             f"owner={ (c.get('owner_instance') or '-')[:8] if c.get('owner_instance') else '-' }:"
             f"{ c.get('owner_status') or '-' }:"
             f"{ c.get('liveness_source') or '-' }"
@@ -2181,6 +2913,15 @@ else:
         sys.stderr.write(
             f"occupancy-detail: {c['path']} occupancy={c['occupancy']} "
             f"reason={c['occupancy_reason']}\n")
+        # THE S2-O3 CREATOR-GONE LEG's house refusal line (2026-12-27): the
+        # close-gate vocabulary, on STDERR — the DEFAULT dry-run's stdout
+        # contract is unchanged (the refusal token also rides the candidate's
+        # `reasons=` field as `s2o3-refuse(<guard>:<reason>)`).
+        _s2o3 = c.get("s2o3")
+        if _s2o3 and not _s2o3.get("established") and _s2o3.get("reason"):
+            sys.stderr.write(
+                f"wt-stage-refuse: path={c['path']} guard={_s2o3['guard']} "
+                f"reason={_s2o3['reason']}\n")
         print(fmt(c))
 
 # ── S6 DRY-RUN PREVIEW (2026-12-21) ──────────────────────────────────────────

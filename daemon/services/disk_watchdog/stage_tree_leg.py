@@ -316,6 +316,16 @@ def build_stage_tree_commission(
         )
     parts.append("")
     parts.append(
+        "THE ONE AUTHORITY PER TREE (never two closers on one tree): the "
+        "CREATING lane owns the tree until it hands it over; the CEREMONY LANE "
+        "(the lane that runs the promote ceremony) is the default closer; the "
+        "S2-O3 CREATOR-GONE closer may close a tree whose creator is gone when "
+        "the S2-O3 leg holds; a NON-CLOSER (the worktree-reclaim lane) holds "
+        "its own authority and its own guard set and does not run this gate. "
+        "Exactly one of them acts on a tree."
+    )
+    parts.append("")
+    parts.append(
         "THE CLOSE GATE S1-S6 (ALL must hold; REFUSE BY DEFAULT; evaluate per "
         "tree, immediately before the verbs — docs/runbooks/stage-tree-lifecycle.md "
         "§3):"
@@ -337,6 +347,31 @@ def build_stage_tree_commission(
         "git_dirty == false; the sidecar artifact_sha256 == "
         "sha256(<tree>/dist/ensemble-prod)). An unverifiable tree is REFUSED, "
         "never assumed."
+    )
+    parts.append(
+        "  S2 OWNERSHIP — THREE LEGS. S2-O1 CREATION RECEIPT: this lane "
+        "created the tree; it is MACHINE-CHECKABLE and it is the FALLBACK of "
+        "S2-O2 — the creation receipt IS the systemd USER JOURNAL's "
+        "ensemble-exec-* argv line (the daemon log records NEITHER the add "
+        "NOR the remove). S2-O2 CLAIM ROW: the tree's wt.claim.<slug> row "
+        "carrying release_version=<v> AND stage_tag=<tag> by EQUALITY, re-read "
+        "at close time. S2-O3 CREATOR-GONE: a tree whose creating lane is GONE "
+        "may be closed when ALL FOUR hold — (i) REGISTRY ATTRIBUTION: the tree "
+        "is a REGISTERED worktree and the attribution is by its EXACT "
+        "registered path, NEVER by the tree's name; (ii) CREATOR INSTANCE "
+        "TERMINAL: the creator identity comes from WHICHEVER owner-bearing "
+        "census row names that path (the tree's wt.claim.<slug> row OR the "
+        "wt.active.<branch>.<task-id> row for the tree's REGISTERED branch — "
+        "both carry owner_instance, and the census reads both families) and "
+        "that instance is CONFIRMED TERMINAL by the read-only instance-status "
+        "input (an UNRESOLVED or unreadable owner is NOT terminal: the tree "
+        "stays OWNERSHIP_UNKNOWN, refused); (iii) S1 DONE-PURPOSE; (iv) S4 "
+        "UNOCCUPIED. A tree with NO owner-bearing row at all is "
+        "reason=no-claim-row — the cure is the creation-time claim row, never "
+        "a guess. The S2-O3 refusals are DISTINCT and never conflated with the "
+        "existing S2 reasons (no-claim-row / claim-row-lacks-release / "
+        "claim-row-stale): creator-not-terminal | registry-attribution-absent "
+        "| purpose-not-done."
     )
     parts.append(
         "  S3 UNPROTECTED — the tree is not the canonical checkout, not a "
@@ -370,8 +405,15 @@ def build_stage_tree_commission(
         "itself refuses, that is a refusal: report it, never escalate)."
     )
     parts.append(
-        "  2. delete the stage tree's `wt.claim.<slug>` row and this lane's "
-        "`wt.active.<branch>.<task-id>` row — ONE KEY PER CALL, read back `{}`."
+        "  2. retire the stage tree's `wt.claim.<slug>` row and this lane's "
+        "`wt.active.<branch>.<task-id>` row — ONE KEY PER CALL. THE TWO "
+        "RETIRE SHAPES: the GIT LANE's Worktree-Mode shape DELETES the key "
+        "(one key per call, read back `{}`); the RETIRE-EXECUTOR shape retires "
+        "the row IN PLACE — the row's state is set to \"retired\" with the ROW "
+        "KEPT, so the audit trail survives (the executor is database free: it PRINTS "
+        "the exact statement for the owning partition and the applying lane "
+        "runs it). NEVER a bulk delete of claim rows; never the other lane's "
+        "shape applied silently."
     )
     parts.append(
         "  3. `git branch -d` for the branch this lane created — NEVER its "
