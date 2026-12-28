@@ -311,8 +311,9 @@ It left four MINOR findings, all now closed:
 
 **M12 — the self-referential delta. CLOSED.** The handoff's total included the handoff itself, so
 writing the number moved it (the earlier `+13357` — a HISTORICAL total that included this handoff —
-was written when the handoff was 793 lines and grew to 799 in the very commit that wrote it). The delta is now stated **excluding this handoff**
-(**24 files, +12626 / -11**, EXCLUDING this handoff, which is the 25th file). A total that includes
+was written when the handoff was 793 lines and grew to 799 in the very commit that wrote it). The
+delta is now stated **excluding this handoff** (**24 files, +12626 / -11**, EXCLUDING this handoff,
+which is the 25th file). A total that includes
 the file quoting it cannot be quoted honestly — it moves the moment it is written — so no
 self-referential total is stated here.
 
@@ -1020,8 +1021,8 @@ bodies; and Q3 required a NEW proof test rather than a re-run.
 **NOTE ON THE CORRECTION (it makes the verdict MORE conservative, not less):** this section previously
 quoted the ROUND-2 figures (**23 files, +12271/-11, measured on `a40e015a1` vs base `cffc72735`**,
 a total that included this handoff, and "~5,700 lines of tests" where that tree's measured `tests/`
-delta was **+7,116**), which UNDERSTATED the size of the tree. The refreshed figures are larger, so the MEDIUM call rests on a bigger unit than the
-earlier text claimed. The verdict is unchanged and NOT softened — if anything the correction argues for
+delta was **+7,116**), which UNDERSTATED the size of the tree. The refreshed figures are larger, so
+the MEDIUM call rests on a bigger unit than the earlier text claimed. The verdict is unchanged and NOT softened — if anything the correction argues for
 at least MEDIUM.
 
 Why it was MEDIUM and not HIGH: the branch merge onto the trunk was **conflict-free** (measured before
