@@ -292,12 +292,21 @@ fi
 # ── F2: both-forms + synthetic self-check (suffix handling) ──────────────
 section "F2 (both-forms + synthetic self-check)"
 BF="$(make_scratch bf)"
+# hermetic fixture (scratch copy ONLY): a parametrized node id containing " - " that FAILS
+HERM_FILE="tests/unit/test_hermetic_fixture_f2.py"
+cat > "$BF/$HERM_FILE" <<'HERM_PYEOF'
+import pytest
+
+@pytest.mark.parametrize("x", [0], ids=["census: hermetic - fixture id"])
+def test_hermetic_fails(x):
+    assert False, "msg"
+HERM_PYEOF
 ( cd "$BF" && PYTHONDONTWRITEBYTECODE=1 "$TIMEOUT_BIN" 300 "$PY" -m pytest \
     tests/unit/test_executor_family_declarations.py \
     tests/unit/test_disk_executor_family_declaration.py \
     tests/unit/test_executor_family_retention_elements.py \
     -q -p no:cacheprovider --tb=no ) >"$BF/.pytest_tbno.out" 2>&1
-( cd "$BF" && PYTHONDONTWRITEBYTECODE=1 "$TIMEOUT_BIN" 300 "$PY" -m pytest \
+( cd "$BF" && CI=1 PYTHONDONTWRITEBYTECODE=1 "$TIMEOUT_BIN" 300 "$PY" -m pytest \
     tests/unit/test_executor_family_declarations.py \
     tests/unit/test_disk_executor_family_declaration.py \
     tests/unit/test_executor_family_retention_elements.py \
@@ -310,6 +319,42 @@ assert_eq "F2: extracted FAILED sets identical across forms" "$BF_EXT_TBNO" "$BF
 assert_eq "F2: post-subtraction newreds identical across forms" "$BF_NR_TBNO" "$BF_NR_NOTB"
 assert_eq "F2: post-subtraction newreds empty (with --tb=no)" "" "$BF_NR_TBNO"
 assert_eq "F2: post-subtraction newreds empty (without --tb=no)" "" "$BF_NR_NOTB"
+
+# hermetic fixture run: non-vacuity proof that the two forms differ byte-for-byte
+( cd "$BF" && PYTHONDONTWRITEBYTECODE=1 "$TIMEOUT_BIN" 300 "$PY" -m pytest \
+    "$HERM_FILE" -q -p no:cacheprovider --tb=no ) >"$BF/.herm_tbno.out" 2>&1
+( cd "$BF" && CI=1 PYTHONDONTWRITEBYTECODE=1 "$TIMEOUT_BIN" 300 "$PY" -m pytest \
+    "$HERM_FILE" -q -p no:cacheprovider ) >"$BF/.herm_notb.out" 2>&1
+HERM_EXPECTED="$(cd "$BF" && "$PY" -m pytest "$HERM_FILE" --collect-only -q 2>/dev/null | grep -F "$HERM_FILE" | head -n 1)"
+HERM_RAW_TBNO="$(grep '^FAILED' "$BF/.herm_tbno.out" 2>/dev/null | head -n 1)"
+HERM_RAW_NOTB="$(grep '^FAILED' "$BF/.herm_notb.out" 2>/dev/null | head -n 1)"
+assert_eq "F2 hermetic: form A raw FAILED line has no suffix" "FAILED ${HERM_EXPECTED}" "$HERM_RAW_TBNO"
+case "$HERM_RAW_NOTB" in
+    "FAILED ${HERM_EXPECTED} - "*) _pass ;;
+    *) _fail "F2 hermetic: form B raw FAILED line has a suffix" "FAILED <id> - <reason>" "$HERM_RAW_NOTB" ;;
+esac
+HERM_EXT_TBNO="$(grep '^FAILED' "$BF/.herm_tbno.out" 2>/dev/null | extract_failed_nodeids)"
+HERM_EXT_NOTB="$(grep '^FAILED' "$BF/.herm_notb.out" 2>/dev/null | extract_failed_nodeids)"
+assert_eq "F2 hermetic: extracted ids identical across forms" "$HERM_EXT_TBNO" "$HERM_EXT_NOTB"
+assert_eq "F2 hermetic: extracted id equals full expected id" "$HERM_EXPECTED" "$HERM_EXT_TBNO"
+HERM_NR_TBNO="$(grep '^FAILED' "$BF/.herm_tbno.out" 2>/dev/null | extract_failed_nodeids | grep -v -x -F "$PREEXISTING_REDS" | sort -u)"
+HERM_NR_NOTB="$(grep '^FAILED' "$BF/.herm_notb.out" 2>/dev/null | extract_failed_nodeids | grep -v -x -F "$PREEXISTING_REDS" | sort -u)"
+assert_eq "F2 hermetic: survives PREEXISTING_REDS (form A)" "$HERM_EXPECTED" "$HERM_NR_TBNO"
+assert_eq "F2 hermetic: survives PREEXISTING_REDS (form B)" "$HERM_EXPECTED" "$HERM_NR_NOTB"
+
+# pin the real " - " ids
+REAL_DASH_IDS="$(cd "$BF" && "$PY" -m pytest tests/unit/test_executor_family_retention_elements.py --collect-only -q 2>/dev/null | grep '^tests/unit/test_executor_family_retention_elements.py' | grep ' - ')"
+REAL_SORTED="$(printf '%s\n' "$REAL_DASH_IDS" | sort -u)"
+REAL_COUNT=0
+[ -n "$REAL_DASH_IDS" ] && REAL_COUNT="$(printf '%s\n' "$REAL_DASH_IDS" | wc -l | tr -d ' ')"
+assert_nonempty "F2 real dash ids: derived set is non-empty" "$REAL_DASH_IDS"
+printf 'F2: real " - " ids count=%s\n' "$REAL_COUNT"
+REAL_TRIMMED_SET="$(printf '%s\n' "$REAL_DASH_IDS" | while IFS= read -r r; do [ -n "$r" ] && printf 'FAILED %s\n' "$r"; done | extract_failed_nodeids | sort -u)"
+REAL_UNTRIMMED_SET="$(printf '%s\n' "$REAL_DASH_IDS" | while IFS= read -r r; do [ -n "$r" ] && printf 'FAILED %s - AssertionError: msg\n' "$r"; done | extract_failed_nodeids | sort -u)"
+REAL_NR_SET="$(printf '%s\n' "$REAL_DASH_IDS" | while IFS= read -r r; do [ -n "$r" ] && printf 'FAILED %s\n' "$r"; done | extract_failed_nodeids | grep -v -x -F "$PREEXISTING_REDS" | sort -u)"
+assert_eq "F2 real dash ids: trimmed form extracts verbatim" "$REAL_SORTED" "$REAL_TRIMMED_SET"
+assert_eq "F2 real dash ids: untrimmed form extracts verbatim" "$REAL_SORTED" "$REAL_UNTRIMMED_SET"
+assert_eq "F2 real dash ids: survive PREEXISTING_REDS subtraction" "$REAL_SORTED" "$REAL_NR_SET"
 
 SYNTH_LINES="FAILED tests/unit/test_executor_family_retention_elements.py::test_assertion_names_have_no_duplicates_or_losses - AssertionError: msg
 FAILED tests/unit/test_executor_family_retention_elements.py::test_line_accounting_reconciles - AssertionError: msg
