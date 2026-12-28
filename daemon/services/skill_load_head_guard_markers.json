@@ -1,22 +1,27 @@
 {
   "schema_version": 1,
   "description": "THE PROTECTION MARKERS of a destructive skill: literal strings whose presence in a body means the protection contract is intact. Checked by pure substring test against the SERVED body, so a body that has lost its fence vocabulary reports the missing markers BY NAME. This file is the SINGLE SOURCE of the marker strings: daemon/services/skill_load_head_guard.py holds NO copy of them. The daemon reads this file lazily, caches it, and degrades to 'unresolved-by-seam' when it cannot be reached (never a guess, never an invented count).",
+  "pinned_row_id": "2f735f66-efa5-48bb-8205-dab404a4ecfd",
+  "pinned_generation": 10,
   "source_of_truth": {
-    "lane-disk-sweep": "agents/maintenancer/skills-template/lane-disk-sweep.md",
+    "lane-disk-sweep": "tests/unit/services/fixtures/lane_disk_sweep_head_2f735f66.md",
     "worktree-reclaim": "agents/giter/skills-template/worktree-reclaim.md",
     "resource-threshold-response": "agents/ari/skills-template/resource-threshold-response.md"
   },
   "skills": {
     "lane-disk-sweep": [
-      "tmp-first-level-unattended",
-      "REFUSED_PROTECTED",
-      "REFUSED_ENUMERATION_ERROR",
-      "REFUSED_LINKED_WORKTREE",
-      "REFUSED_REGISTERED_WORKTREE",
-      "FENCE_OK",
-      "disk_sweep_fence.sh",
-      "registration fence",
-      "protected set"
+      "<!-- BEGIN ADDED 2026-12-01 BY THE DISK-CLEANUP SKILLS LANE",
+      "<!-- BEGIN ADDED 2026-12-03 BY THE DISK-LEVERS STAGE LANE",
+      "<!-- BEGIN ADDED 2026-12-04 BY THE SKILL-KEEPER (owner-ruled)",
+      "<!-- BEGIN ADDED 2026-12-04 (SIDECAR-CORRECTION)",
+      "<!-- BEGIN ADDED 2026-12-04 (REACHABILITY-KEYSTORE-CLASSIFICATION)",
+      "<!-- BEGIN ADDED 2026-12-04 (FRONT-DOOR-TMP-FENCE)",
+      "<!-- BEGIN ADDED 2026-12-05 (DELIVERY-DRIFT)",
+      "<!-- BEGIN ADDED 2026-12-16 (RECLAIM-RUN-DEFECTS)",
+      "<!-- BEGIN ADDED 2026-12-20 (TEMPLATE-EXEMPTION)",
+      "<!-- BEGIN ADDED 2026-12-21 (STAGE-TREE-24H-RETENTION)",
+      "MANDATORY COLUMN",
+      "THE SECOND READER"
     ],
     "worktree-reclaim": [
       "REFUSED_PROTECTED",
