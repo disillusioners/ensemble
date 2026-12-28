@@ -850,9 +850,9 @@ class TestTheDestructiveRegistry:
         body = "# Body with no fence vocabulary at all\n"
         missing = missing_protection_markers("lane-disk-sweep", body)
 
-        assert "REFUSED_PROTECTED" in missing
-        assert "FENCE_OK" in missing
-        assert "disk_sweep_fence.sh" in missing
+        assert "MANDATORY COLUMN" in missing
+        assert "THE SECOND READER" in missing
+        assert "<!-- BEGIN ADDED 2026-12-21 (STAGE-TREE-24H-RETENTION)" in missing
 
     def test_a_body_carrying_every_marker_reports_none_missing(self):
         spec = load_protection_markers()
@@ -1322,7 +1322,7 @@ class TestWarnMode:
         assert records
         message = records[0].getMessage()
         assert "destructive=executes" in message
-        assert "REFUSED_PROTECTED" in message
+        assert "MANDATORY COLUMN" in message
 
     @pytest.mark.asyncio
     async def test_an_unclassified_destructive_family_is_reported_distinctly(
