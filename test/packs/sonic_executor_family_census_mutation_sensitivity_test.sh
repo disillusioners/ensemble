@@ -55,12 +55,39 @@ PACK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WT="${WT:-$(cd "$PACK_DIR/../.." && pwd)}"
 TIMEOUT_BIN="${TIMEOUT_BIN:-timeout}"
 
-# The two PRE-EXISTING reds in tests/unit/test_executor_family_retention_elements.py
-# (RED AT BASE 17a8b410ad too — the house-reliability pack grew
-# tests/test_executor_family_payload.sh without updating that file's accounting
-# constants).  They are NOT caused by the declaration and must NOT be counted
-# as a mutant signal.  They are now recorded in .agents/tester/QUARANTINE.md —
-# a separate follow-up row, not this pack's business.
+# The two ids subtracted below were DETERMINISTIC PRE-EXISTING reds in
+# tests/unit/test_executor_family_retention_elements.py: the SAME two node ids
+# (test_assertion_names_have_no_duplicates_or_losses and
+# test_line_accounting_reconciles) at base 59c2771af (2F/22P) and at base
+# 17a8b410ad (2F/22P) — the house-reliability pack grew
+# tests/test_executor_family_payload.sh without the retention file's accounting
+# constants being re-derived.  They were NOT caused by the declaration and were
+# recorded as a quarantine row in .agents/tester/QUARANTINE.md.
+#
+# RESOLVED by the OWNING RE-PIN (module commit 879e6c75e, merged into the lane
+# as efb7d45ff), which re-derived EXPECTED_LABEL_COUNTS 75 -> 88 and the line
+# accounting 968 -> 1139.  Those two nodes are GREEN on this tree and the
+# QUARANTINE row now lives under "## Resolved (history)" — it is no longer an
+# active quarantine.
+#
+# The subtraction list below is RETAINED DELIBERATELY and is a NO-OP on this tree:
+#   * the F2 SYNTH leg's exact-subtraction discrimination needs a POPULATED list
+#     — the near-miss ::test_line_accounting_reconciles_v2 must SURVIVE the
+#     subtraction while the two exact ids are removed — and that discrimination is
+#     only meaningful against a list that actually subtracts something;
+#   * the two nodes' verdicts are PROVABLY INVARIANT under this pack's mutants:
+#     M1/M2/M3 touch the executor-family DECLARATION files only
+#     (scripts/upgrade/executor_family.sh and the daemon/tools/upgrade_journal.py
+#     mirror), never the retention-elements file nor its input
+#     (tests/test_executor_family_payload.sh) — so a retained list can never mask
+#     a mutant signal.
+#
+# RESIDUAL, stated honestly: if either of the two nodes ever goes RED again it
+# would be SUBTRACTED here, i.e. it would NOT surface as a "new red" in this
+# pack's own signal.  It does surface in the declaration pytest output the pack
+# already captures, and it needs a NEW quarantine row: a row for a red that is no
+# longer red is a stale row, and the inverse — a red with no row — is the same
+# defect.
 PREEXISTING_REDS="tests/unit/test_executor_family_retention_elements.py::test_assertion_names_have_no_duplicates_or_losses
 tests/unit/test_executor_family_retention_elements.py::test_line_accounting_reconciles"
 
