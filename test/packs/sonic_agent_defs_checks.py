@@ -102,6 +102,14 @@ Implementation notes (disclosed):
 - Containment assertions whitespace-normalize both haystack and needle
   before matching: the landed prompts wrap sentences across markdown line
   breaks, so raw substring matching would false-RED on verbatim text.
+- A8's baseline leg is a DERIVED PATH-SET PROPERTY, never a row count: the
+  baseline's parsed PATHS must EQUAL the versioned-artifact paths derived at
+  runtime (tests/unit/_prompt_artifact_baseline_prop.py — owned by module
+  bpp-helper, loaded BY FILE PATH; the TREE for the static layer, the
+  fixture's OWN synthetic roster for the self-test layer).  BOTH directions
+  are asserted and BOTH diffs are named in the failure message: MISSING (in
+  the tree, not stamped) / EXTRA (stamped, not in the tree).  A roster
+  add/retire leaves the leg GREEN until the baseline is re-stamped.
 - A9 (steady-team fence) judges the UNION of the committed delta
   (``git diff --name-only 3f45cd6dd..HEAD -- agents/``) and the working-tree
   status (``git status --porcelain -- agents/``); its fence base is the
@@ -638,29 +646,20 @@ _BACKING_NOTE_TOKEN = "backed by Plane"
 BASELINE_FILE = "agents/.prompt-artifacts.sha256"
 SEAL_FILE = "tests/test_chart_image_delivery_e2e.py"
 SEAL_DICT_NAME = "SEALED_SHA_BASELINES"
-# Regenerated at v0.30.5 (was 201 at the v0.30.2 tag; agent dirs added across
-# v0.30.3/v0.30.4 grew the tree to 217).  ba-agent lane (wi-25d0d3c5,
-# 2026-12-21): the BA agent dir adds FOUR versioned artifacts
-# (soul/rule/workflow/tools_note) and the house generator re-stamped the
-# manifest — 217 -> 221.  Prior value: 217.  The row COUNT is fixed by the tree,
-# not by a hand-edit — edit only after a regen.
-# 2026-12-22 (futurer agent lane): +4 futurer prompt artifacts = 225, re-stamped in the SAME change by the ONE generator run. Prior value: 221.
-# 2026-12-26 (adaptive-team reconcile lane, merge d8ddfa75c): the adaptive
-# team (adaptive-leader / adaptive-planner / adaptive-plan-reviewer) adds 3 x 4
-# versioned artifacts = +12 -> 237, re-stamped in the SAME change by the ONE
-# generator run.  Prior value: 225.
-# 2026-12-26 (sonic-filetools / three-team-bench lane): 237 -> 233 — module
-# jober-retire (SAME integration) retires agents/jober/** (its 4 depth-2
-# prompt artifacts: soul/rule/workflow/tools_note).  Arithmetic: 237 - 4 = 233.
-# BRANCH-LOCAL RED: on the sonic-filetools branch the tree STILL has 237 rows
-# (jober-retire is a sibling module, not yet merged), so the A8 row-count leg
-# is RED there until the merge — declared, by this arithmetic.
-# 2026-12-26 (adaptive-twin / A30 lane): 233 -> 249 = +4 dirs x 4 depth-2 .md
-# (adaptive-developer / adaptive-coder / adaptive-tester / adaptive-code-reviewer),
-# re-stamped in the SAME commit by the ONE generator run; the 4
-# `adaptive-reviewer` rows became `adaptive-plan-reviewer` rows (rename, count
-# unchanged).  Prior value: 233.
-EXPECTED_BASELINE_ROWS = 249
+# The baseline ROW COUNT is deliberately NOT pinned in this file.  The count
+# was a ROSTER artifact: every prompt-artifact add/retire moved it, and the
+# pin went RED when the tree grew by four rows with NO behavioural change
+# (the tree simply carried more agents — the same roster churn that already
+# killed the aegis baseline row-count pin).
+#
+# A8 now asserts the SET RELATION instead: the baseline's parsed PATHS must
+# EQUAL the versioned-artifact paths DERIVED at runtime from the tree (the
+# single source: daemon/tools/prompt_artifacts.py, loaded BY FILE PATH
+# through tests/unit/_prompt_artifact_baseline_prop.py — stdlib only, no
+# daemon package import).  A roster add/retire leaves the leg GREEN until
+# the baseline is re-stamped; a DROPPED row (MISSING) or an EXTRA stamped row
+# REDs, naming the path.  NO row-count literal lives in this file — the count
+# is a property of the tree, never a hand-written roster number.
 EXPECTED_SEAL_ROWS = 35
 SONIC_ARTIFACTS = ("soul.md", "rule.md", "workflow.md", "tools_note.md")
 SONIC_BASELINE_PATHS = tuple(
@@ -738,6 +737,61 @@ class CheckFailure(AssertionError):
         self.ac_id = ac_id
         self.message = message
         super().__init__(f"FAIL {ac_id} {message}")
+
+
+# ---------------------------------------------------------------------------
+# Baseline path-set property helper (owned by module bpp-helper).
+#
+# tests/unit/_prompt_artifact_baseline_prop.py owns the DERIVATION (the
+# runtime-derived versioned-artifact path set — never a hand-written list)
+# and the COMPARISON.  It is loaded BY FILE PATH — never as a package import
+# — so this pack keeps running on a bare python3 with NO daemon package
+# import (``import daemon...`` executes daemon/__init__.py, which drags the
+# langchain stack).  REGISTER the module in sys.modules BEFORE exec_module:
+# it declares @dataclass classes under ``from __future__ import annotations``
+# and dataclass string-annotation resolution looks up sys.modules[cls.
+# __module__] — without the registration exec_module raises AttributeError.
+#
+# MERGE DEPENDENCY: the helper file is owned by module bpp-helper — merge
+# that module FIRST (this module's merge order is 2).  A missing helper is a
+# LOUD failure (A8 REDs naming the path), NEVER a silent skip.
+# ---------------------------------------------------------------------------
+BASELINE_PROP_HELPER_PATH = (
+    ROOT / "tests" / "unit" / "_prompt_artifact_baseline_prop.py"
+)
+_BASELINE_PROP_MODULE = None
+
+
+def _baseline_prop_helper():
+    """Load the baseline-property helper BY FILE PATH (see the fence above)."""
+    global _BASELINE_PROP_MODULE
+    if _BASELINE_PROP_MODULE is not None:
+        return _BASELINE_PROP_MODULE
+    import importlib.util
+
+    if not BASELINE_PROP_HELPER_PATH.is_file():
+        raise CheckFailure(
+            "A8",
+            f"baseline-property helper not found: {BASELINE_PROP_HELPER_PATH} "
+            "(owned by module bpp-helper — merge it FIRST)",
+        )
+    spec = importlib.util.spec_from_file_location(
+        "_prompt_artifact_baseline_prop", BASELINE_PROP_HELPER_PATH
+    )
+    if spec is None or spec.loader is None:
+        raise CheckFailure(
+            "A8", f"cannot build import spec for {BASELINE_PROP_HELPER_PATH}"
+        )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # register BEFORE exec_module
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:  # pragma: no cover - helper load failure path
+        raise CheckFailure(
+            "A8", f"cannot load {BASELINE_PROP_HELPER_PATH}: {exc}"
+        ) from exc
+    _BASELINE_PROP_MODULE = module
+    return module
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -849,6 +903,11 @@ class Fixture:
     tool_required_agents: dict
     allowed_models_default: list
     pok_audience: dict
+    # A8's DERIVED side: the versioned-artifact path set this fixture
+    # represents — RUNTIME-DERIVED for the real fixture (the tree), and the
+    # fixture's OWN synthetic roster for the self-test fixture.  Never a
+    # hand-written list, never a row COUNT.
+    derived_paths: tuple = ()
 
     def bytes(self, relpath: str) -> bytes:
         return self.texts[relpath].encode("utf-8")
@@ -924,6 +983,18 @@ def build_real_fixture(root: Path = ROOT) -> Fixture:
         if m:
             baseline[m.group(2)] = m.group(1)
     seal = extract_seal_dict(root / SEAL_FILE)
+    # The DERIVED side of A8's path-set property: the versioned-artifact
+    # paths RUNTIME-DERIVED from this tree (never a hand-written list, never
+    # a row count).  A missing helper (module bpp-helper not merged yet)
+    # leaves it EMPTY and the A8 leg raises the LOUD failure — never a
+    # silent skip.
+    derived_paths: tuple = ()
+    try:
+        derived_paths = tuple(
+            _baseline_prop_helper().derived_versioned_paths(root / "agents")
+        )
+    except CheckFailure:
+        derived_paths = ()
     return Fixture(
         metas=metas,
         texts=texts,
@@ -933,6 +1004,7 @@ def build_real_fixture(root: Path = ROOT) -> Fixture:
         tool_required_agents=extract_tool_required_agents(root),
         allowed_models_default=extract_allowed_models_default(root),
         pok_audience=extract_pok_audience(root),
+        derived_paths=derived_paths,
     )
 
 
@@ -1106,7 +1178,10 @@ def a6_integration_surfaces(fx: Fixture) -> None:
 
 def a8_ari_pins(fx: Fixture, run_generator_check: bool = False) -> None:
     """A8: Ari rule.md exactly-1-Plane + backing note; seal consistency;
-    baseline 20 sonic rows + total EXPECTED_BASELINE_ROWS (+ generator --check)."""
+    baseline 20 sonic rows with LIVE digests + the DERIVED path-set property
+    (the baseline's parsed PATHS must EQUAL the versioned-artifact paths
+    derived at runtime — MEMBERSHIP both directions, NO row count; plus the
+    generator --check)."""
     rule = fx.texts[ARI_RULE]
     plane_count = _count_token(rule, "plane")
     if plane_count != 1:
@@ -1125,16 +1200,33 @@ def a8_ari_pins(fx: Fixture, run_generator_check: bool = False) -> None:
         raise CheckFailure("A8", f"seal map missing row for {ARI_RULE}")
     if want != actual:
         raise CheckFailure("A8", f"seal stale for {ARI_RULE}: pinned {want} != actual {actual}")
-    # (c) baseline: 20 sonic rows with LIVE values + total EXPECTED_BASELINE_ROWS.
+    # (c) baseline, FIRST the DERIVED path-set property: the baseline's
+    #     parsed PATHS must EQUAL the versioned-artifact paths derived at
+    #     runtime (the real tree for the static layer; the fixture's OWN
+    #     synthetic roster for the self-test layer).  MEMBERSHIP only —
+    #     BOTH directions, BOTH diffs named.  A dropped row is MISSING (in
+    #     the tree, not stamped); a stamped row the tree does not carry is
+    #     EXTRA.  The row COUNT is a property of the tree, never a pin: a
+    #     roster add/retire leaves this GREEN until the baseline is
+    #     re-stamped.
+    helper = _baseline_prop_helper()
+    diff = helper.compare_baseline_paths(fx.baseline, fx.derived_paths)
+    if diff.missing or diff.extra:
+        raise CheckFailure(
+            "A8",
+            "baseline path set != derived versioned-artifact path set — "
+            "MISSING from baseline (in tree, not stamped): "
+            f"{sorted(diff.missing) or '∅'}; "
+            "EXTRA in baseline (stamped, not in tree): "
+            f"{sorted(diff.extra) or '∅'}",
+        )
+    # (d) baseline CONTENT pin: the 20 sonic rows carry LIVE digests.
     for rel in SONIC_BASELINE_PATHS:
         row = fx.baseline.get(rel)
         if row is None:
             raise CheckFailure("A8", f"baseline missing sonic row: {rel}")
         if row != fx.sha(rel):
             raise CheckFailure("A8", f"baseline row stale for {rel}: {row} != actual {fx.sha(rel)}")
-    total = len(fx.baseline)
-    if total != EXPECTED_BASELINE_ROWS:
-        raise CheckFailure("A8", f"baseline rows={total} expected {EXPECTED_BASELINE_ROWS}")
     if run_generator_check:
         proc = subprocess.run(
             [sys.executable, "scripts/protection/generate_prompt_artifact_baseline.py",
@@ -1605,7 +1697,7 @@ ASSERTIONS = (
     ("A4", a4_llm_model, "llm_model pin map + both in default set"),
     ("A5", a5_recursion, "multiplier 7 on coder + developer; absent on leader/reviewer/tester"),
     ("A6", a6_integration_surfaces, "HANDOFF-v2 headers in developer workflow + shared-planning HANDOFF_PATH three-way + coder module-report template"),
-    ("A8", a8_ari_pins, "Ari plane==1 + seal + baseline 225/20"),
+    ("A8", a8_ari_pins, "Ari plane==1 + seal + baseline 20 sonic rows + derived path-set property"),
     ("A9", a9_steady_team, "steady/expert-team fence (union predicate vs 3f45cd6dd)"),
     ("A10", a10_dev_pause_handover, "developer pause on high/extremely-high + handover-suggestion line"),
     ("A11", a11_ari_note, "Ari sonic-team note heading + anchors + region hygiene"),
@@ -1958,12 +2050,23 @@ def build_good_fixture() -> Fixture:
     for i in range(EXPECTED_SEAL_ROWS - 1):
         seal[f"agents/filler-{i}/rule.md"] = f"{i:064x}"
     fixture.seal = seal
-    # Baseline: exactly EXPECTED_BASELINE_ROWS rows, sonic rows matching bytes.
+    # Baseline: the fixture's OWN synthetic roster — the 20 sonic rows (with
+    # bytes matching this fixture) + ari/rule.md + ONE filler per sonic
+    # baseline path.  The filler COUNT is DERIVED from the fixture's own
+    # shape (never a hand-written literal, never the real roster's count):
+    # this fixture's baseline row count is a property of THIS fixture.
+    filler_count = len(SONIC_BASELINE_PATHS)
+    roster = {}
     for rel in SONIC_BASELINE_PATHS:
-        fixture.baseline[rel] = fixture.sha(rel)
-    fixture.baseline[ARI_RULE] = fixture.sha(ARI_RULE)
-    for i in range(EXPECTED_BASELINE_ROWS - len(fixture.baseline)):
-        fixture.baseline[f"agents/filler-{i}/rule.md"] = f"{i:064x}"
+        roster[rel] = fixture.sha(rel)
+    roster[ARI_RULE] = fixture.sha(ARI_RULE)
+    for i in range(filler_count):
+        roster[f"agents/filler-{i}/rule.md"] = f"{i:064x}"
+    # The baseline rows and the DERIVED side carry the SAME roster in the
+    # SAME (sorted) order — A8 compares the two PATH SETS.
+    ordered_roster = sorted(roster)
+    fixture.baseline = {rel: roster[rel] for rel in ordered_roster}
+    fixture.derived_paths = tuple(ordered_roster)
     # Synthetic TWIN copies for the self-test good fixture.
     for agent in TWIN_AGENTS:
         fixture.metas[agent] = _meta_text({
@@ -2175,7 +2278,18 @@ def _mutation_legs():
         fixture.seal[ARI_RULE] = "fc0a7542157d79d16011a48d7e79d31d33fe1376ca5fc5c694d47e670bcfdf10"
 
     def a8_baseline_delete_row(fixture):
+        # A dropped baseline row now trips the DERIVED path-set property's
+        # MISSING leg (in the tree, not stamped) — NOT a row count.
         fixture.baseline.pop(SONIC_BASELINE_PATHS[0])
+
+    def a8_baseline_derived_drop_row(fixture):
+        # Drop a row from the fixture's DERIVED side: the baseline then
+        # carries a path the derived set lacks => the EXTRA leg.  The
+        # counterpart of a8_baseline_delete_row (MISSING) — both directions
+        # of the property are mutation-proven.
+        fixture.derived_paths = tuple(
+            p for p in fixture.derived_paths if p != SONIC_BASELINE_PATHS[0]
+        )
 
     def a9_extra_steady_path(fixture):
         fixture.agents_changed = fixture.agents_changed + ["agents/leader/rule.md"]
@@ -2468,6 +2582,7 @@ def _mutation_legs():
         ("A8-ari-plane-append", a8_ari_plane_append),
         ("A8-seal-revert", a8_seal_revert),
         ("A8-baseline-delete-row", a8_baseline_delete_row),
+        ("A8-baseline-derived-drop-row", a8_baseline_derived_drop_row),
         ("A9-extra-steady-path", a9_extra_steady_path),
         ("A10-pause-corrupt", a10_pause_corrupt),
         ("A10-handover-line-corrupt", a10_handover_line_corrupt),
@@ -2550,6 +2665,7 @@ def run_self_test() -> bool:
             tool_required_agents=dict(good.tool_required_agents),
             allowed_models_default=list(good.allowed_models_default),
             pok_audience={k: set(v) for k, v in good.pok_audience.items()},
+            derived_paths=tuple(good.derived_paths),
         )
         mutator(fixture)
         target = leg_id.split("-", 1)[0]

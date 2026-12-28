@@ -38,6 +38,8 @@ runbook keeps its pins while the PHRASE (the contract) must not change.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -53,12 +55,68 @@ RETIRE_RUNBOOK = REPO_ROOT / "docs" / "runbooks" / "disk-stage-tree-retire.md"
 RETIRE_EXECUTOR = REPO_ROOT / "scripts" / "maintenance" / "retire_stage_trees.sh"
 
 # The baseline row that pins the ari tools_note prompt artifact.
-# RE-PINNED 32 -> 44 (commission adaptive-team, 2026-12-26: three new
-# agents x four prompt artifacts = 12 baseline rows inserted BEFORE the
-# ari rows, so the row COUNT moved by 12 and this row's POSITION moved;
-# this row's BYTES pin is unchanged).
-BASELINE_ROW = 44
+# The row position is NO LONGER a hand-pinned literal: it is derived at
+# runtime from the derived versioned-artifact path set (sorted the way the
+# baseline is sorted). The row moved 32 -> 44 -> 60 across two hand
+# re-pins, which is the proof those were never a stable contract.
 BASELINE_ENTRY = "agents/ari/tools_note.md"
+
+BASELINE_PROP_PATH = REPO_ROOT / "tests" / "unit" / "_prompt_artifact_baseline_prop.py"
+
+_BASELINE_PROP_MODULE = None
+_BASELINE_PROP_ERROR = None
+
+
+def _baseline_prop():
+    global _BASELINE_PROP_MODULE, _BASELINE_PROP_ERROR
+    if _BASELINE_PROP_MODULE is not None:
+        return _BASELINE_PROP_MODULE
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "_prompt_artifact_baseline_prop_under_test", BASELINE_PROP_PATH
+        )
+        assert spec is not None and spec.loader is not None, (
+            f"cannot load the baseline property helper at {BASELINE_PROP_PATH}"
+        )
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        _BASELINE_PROP_MODULE = module
+        return module
+    except Exception as exc:
+        _BASELINE_PROP_ERROR = exc
+        raise
+
+
+try:
+    _BASELINE_PROP = _baseline_prop()
+    BASELINE_MUTATION_CASES = tuple(_BASELINE_PROP.MUTATION_CASES)
+except Exception as exc:
+    _BASELINE_PROP = None
+    BASELINE_MUTATION_CASES = ()
+    _BASELINE_PROP_ERROR = exc
+
+
+def _require_baseline_prop():
+    if _BASELINE_PROP is None:
+        raise AssertionError(
+            "tests/unit/_prompt_artifact_baseline_prop.py is not loadable in this "
+            "tree - the shared baseline-property helper (module bpp-helper) must "
+            f"merge BEFORE this branch; loader error: {_BASELINE_PROP_ERROR!r}"
+        )
+    return _BASELINE_PROP
+
+
+class _HelperUnavailableCase:
+    case_id = "helper-unavailable"
+    expected_field = "missing"
+
+    def run(self):
+        _require_baseline_prop()
+        raise AssertionError("unreachable: the shared helper loaded after all")
+
+
+BASELINE_MATRIX_CASES = BASELINE_MUTATION_CASES or (_HelperUnavailableCase(),)
 
 # The persona-lore guard (tests/unit/test_persona_neutrality.py) scans `tests/`
 # for lore TITLES and allowlists them FILE + TOKEN.  This file pins a phrase
@@ -253,12 +311,15 @@ def test_prompt_artifact_baseline_row_pins_the_current_ari_tools_note_bytes() ->
         f"{BASELINE_ENTRY} bytes changed but the baseline row was not re-pinned "
         f"(row {line_no}: {pinned} != {actual})"
     )
-    # The baseline is sorted BY PATH and the row position is stable (217 rows
-    # today) — the row number is part of the fence the brief names.
+    # The baseline is sorted BY PATH and its row position agrees with the
+    # RUNTIME-DERIVED index (derived from the tree, never from the
+    # baseline) -- the row number is part of the fence the brief names.
     paths = [row.split("  ", 1)[1] for row in rows]
     assert paths == sorted(paths)
-    assert line_no == BASELINE_ROW, (
-        f"{BASELINE_ENTRY} is baseline row {line_no}, expected row {BASELINE_ROW}"
+    prop = _require_baseline_prop()
+    derived_index = prop.derived_versioned_paths().index(BASELINE_ENTRY)  # 0-based
+    assert line_no == derived_index + 1, (
+        f"{BASELINE_ENTRY} is baseline row {line_no}, expected row {derived_index + 1}"
     )
 
 
@@ -570,3 +631,33 @@ def test_retire_runbook_carries_the_dated_s6_capture_note() -> None:
     assert "[--evidence-dir PATH]" in text
     assert "REFUSE(now-attestation-unwritable)" in flat
     assert "stage-tree-lifecycle.md" in flat
+
+
+# ---------------------------------------------------------------------------
+# The baseline row-position property's NON-VACUITY matrix (committed).
+# ---------------------------------------------------------------------------
+
+
+class TestBaselineRowPositionMutationMatrix:
+    """Committed mutation matrix over the shared helper's synthetic cases.
+
+    Each synthetic mutation must RED its own diff leg; the
+    ``baseline-rows-reordered`` case is the one that bites this row-position
+    property (ORDER agreement between baseline and derived tree).
+    """
+
+    @pytest.mark.parametrize(
+        "case",
+        BASELINE_MATRIX_CASES,
+        ids=[case.case_id for case in BASELINE_MATRIX_CASES],
+    )
+    def test_mutation_case_fires_its_own_leg(self, case) -> None:
+        diff = case.run()
+        detected = getattr(diff, case.expected_field)
+        assert detected, (
+            f"VACUOUS LEG: the baseline comparison did not detect the "
+            f"{case.case_id!r} mutation - expected a NON-EMPTY "
+            f"{case.expected_field!r} diff, got missing={list(diff.missing)} "
+            f"extra={list(diff.extra)} malformed={list(diff.malformed)} "
+            f"misordered={list(diff.misordered)}"
+        )
