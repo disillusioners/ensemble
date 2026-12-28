@@ -261,6 +261,7 @@ HARD FENCES
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib
 import importlib.util
@@ -270,7 +271,7 @@ import sys
 import threading
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace as _dc_replace
 from pathlib import Path
 from typing import Any, Optional
 
@@ -905,6 +906,10 @@ class ScopeLocalHead:
         scope_class: The head's scope CLASSIFICATION —
             ``same-scope`` / ``system-default`` (``""`` when the head
             was hand-built by a caller).
+        row: The elected head's RAW ROW (the object the election read
+            ``generation`` / ``content`` / ``project_id`` from). The S1
+            resolver half recovers the elected ROW through this field
+            so both halves elect the same row without a second lookup.
     """
 
     skill_id: str
@@ -915,6 +920,7 @@ class ScopeLocalHead:
     digest: str
     ab_test_group: str = ""
     scope_class: str = ""
+    row: Any = None
 
 
 @dataclass(frozen=True)
@@ -981,7 +987,18 @@ class HeadGuardReport:
             (:data:`SKILL_STALE_DESTRUCTIVE_HEAD`) when the explicit
             load must be REFUSED — a stale mismatch on the DB-row load
             class for a skill in the destructive registry. ``None``
-            otherwise (the load continues, WARN-only).
+            otherwise (the load continues, WARN-only). THE REFUSAL IS
+            ABOUT ``served`` ONLY: a stale PRE-selection body never
+            produces a refusal of the served body (F2).
+        pre_selection_outcome: The ``OUTCOME_*`` of the SECOND
+            comparison — the PRE-selection body (the body this load
+            WOULD have served) against the SAME elected head (ONE
+            resolution, TWO comparisons). ``""`` when the pre-selection
+            body was not observed (F2: it makes the BACKWARD case
+            DETECTABLE).
+        pre_selection_mismatch_kind: ``generation_mismatch`` /
+            ``digest_mismatch`` when the PRE-selection comparison is a
+            mismatch, else ``None``.
         detail: A short human-readable note (never a body excerpt).
     """
 
@@ -1011,6 +1028,8 @@ class HeadGuardReport:
     head_scope_class: str = ""
     cross_scope_row_ids: tuple[str, ...] = field(default=())
     refusal: Optional[str] = None
+    pre_selection_outcome: str = ""
+    pre_selection_mismatch_kind: Optional[str] = None
     detail: str = ""
 
 
@@ -1093,6 +1112,77 @@ def _head_beats(
     return candidate[2] < incumbent[2]
 
 
+# ================================================================
+# THE SHARED HEAD-CANDIDATE PREDICATE — ONE rule set, ONE home (F1)
+# ================================================================
+
+
+def is_shared_head_candidate(
+    row: Any,
+    *,
+    name: str = "",
+    skill_repo: Any = None,
+    ab_test_repo: Any = None,
+    active_only: bool = False,
+) -> bool:
+    """THE ONE head-candidate predicate — BOTH halves elect through it.
+
+    This is the reconciliation F1 asks for: the guard half and the S1
+    resolver half used to carry TWO DIFFERENT rule sets for "what may
+    be the reference head".  The rule set now lives HERE, once, and
+    both halves call it.  There is no third copy.
+
+    The rule set, in evaluation order:
+
+    1. **NAME** — the row must carry the family's bare key (an empty
+       ``name`` skips the check: the resolver's rows are already
+       gathered BY NAME).
+    2. **SERVABLE, NOT MAX** — :func:`is_servable_skill`.  In six
+       families the highest in-scope generation is not servable while
+       a lower servable sibling is the one actually served; selecting
+       among servable rows only is what makes the verdict right.
+    3. **NOT A DECLARED DISPOSITION** — :func:`is_excluded_from_injection`.
+       A tooling artifact is never injected, so it can never be the
+       reference body either.
+    4. **THE P5 BELT** — a row that an OPEN A/B group shadows is NOT a
+       head candidate (:func:`is_open_ab_shadowed`).  Needs BOTH repos;
+       a half-wired seam SKIPS the belt rather than guessing, and a
+       failure INSIDE the belt degrades to "not shadowed" (the belt
+       never breaks the election).
+    5. **``active_only`` (the resolver's S1 rule)** — when ``True``,
+       the row must carry ``status == 'active'``: an A/B ARM is
+       legitimate live state, never the ratified head.
+
+    The GUARD half calls this with ``active_only=False`` (an
+    ``ab_testing`` arm may be elected as the reference the served body
+    is compared against); the RESOLVER half calls it with
+    ``active_only=True`` (S1: an arm is never the head it delivers).
+    For the load-bearing case — a name whose rows are ACTIVE variants
+    of one open A/B group — both halves apply rule 4 and therefore
+    elect the SAME reference row.
+    """
+    if row is None:
+        return False
+    if name and _as_text(getattr(row, "name", "")) != name:
+        return False
+    if not is_servable_skill(row):
+        return False
+    if is_excluded_from_injection(row):
+        return False
+    if skill_repo is not None and ab_test_repo is not None:
+        try:
+            shadowed, _blocking = is_open_ab_shadowed(
+                row, skill_repo, ab_test_repo
+            )
+        except Exception:  # noqa: BLE001 — the belt never breaks the election
+            shadowed = False
+        if shadowed:
+            return False
+    if active_only and _as_text(getattr(row, "status", "")) != "active":
+        return False
+    return True
+
+
 @dataclass(frozen=True)
 class HeadResolution:
     """The outcome of ONE head resolution.
@@ -1139,6 +1229,7 @@ def resolve_head_with_scope_class(
     name: str,
     skill_repo: Any = None,
     ab_test_repo: Any = None,
+    active_only: bool = False,
 ) -> HeadResolution:
     """Resolve the servable head of ``name`` and CLASSIFY its scope (⑥).
 
@@ -1170,6 +1261,11 @@ def resolve_head_with_scope_class(
         ab_test_repo: The ``SkillABTestRepository`` — enables the P5
             belt (the open A/B shadow filter). ``None`` disables the
             belt.
+        active_only: The RESOLVER half's S1 rule — when ``True`` a head
+            candidate must also carry ``status == 'active'`` (an A/B
+            arm is never the ratified head). The guard half leaves this
+            ``False``. See :func:`is_shared_head_candidate` — the ONE
+            rule set both halves elect through.
 
     Returns:
         The :class:`HeadResolution`.
@@ -1183,33 +1279,18 @@ def resolve_head_with_scope_class(
     for row in rows or ():
         if row is None:
             continue
-        row_name = _as_text(getattr(row, "name", ""))
-        if row_name != name:
+        # THE SHARED CANDIDATE PREDICATE (F1) — ONE rule set, ONE home:
+        # servable + not a declared disposition + the P5 belt (+ the
+        # resolver's ``active`` rule when ``active_only``). Neither half
+        # carries its own copy any more.
+        if not is_shared_head_candidate(
+            row,
+            name=name,
+            skill_repo=skill_repo,
+            ab_test_repo=ab_test_repo,
+            active_only=active_only,
+        ):
             continue
-        # SERVABLE, NOT MAX — only a servable row may be the head. In
-        # six families the highest in-scope generation is not servable
-        # while a lower servable sibling is the one served.
-        if not is_servable_skill(row):
-            continue
-        # A DECLARED-DISPOSITION row is a tooling artifact, not a skill
-        # body: it is never injected, so it can never be the reference
-        # body either.
-        if is_excluded_from_injection(row):
-            continue
-        # P5 belt (open A/B shadow): a row that is believed replaced
-        # but is actually shadowed (open A/B test) must NOT be elected
-        # as the reference head — same filter as the serving path
-        # (skill_injection_service.py). Applied only when the repos are
-        # available; otherwise the filter is skipped (no fabrication).
-        if skill_repo is not None and ab_test_repo is not None:
-            try:
-                shadowed, _blocking = is_open_ab_shadowed(
-                    row, skill_repo, ab_test_repo
-                )
-            except Exception:  # noqa: BLE001 — never break the guard
-                shadowed = False
-            if shadowed:
-                continue
         scope_class = _classify_scope(
             getattr(row, "project_id", None), project_id, system_default
         )
@@ -1241,6 +1322,7 @@ def resolve_head_with_scope_class(
             digest=body_digest(content),
             ab_test_group=_as_text(getattr(best_row, "ab_test_group", "")),
             scope_class=best_class,
+            row=best_row,
         )
 
     head_generation = best_key[0] if best_key is not None else None
@@ -1514,14 +1596,28 @@ def compare_served_to_head(
             **common,
         )
 
+    # THE RULING-A GATE (the F1 reconciliation, second rule). The guard
+    # refuses a STALE body — one BEHIND the head, or DIVERGENT from it
+    # at the head's generation. A body NEWER than the elected head is
+    # the cohort running FORWARD (S1 ruling A, "preserve the cohort
+    # arm"): the resolver deliberately delivered it, so refusing it
+    # would typed-refuse a body the resolver upgraded — the spurious
+    # refusal F1 closes. It stays a REPORTED mismatch, never a refusal.
+    forward_of_head = generation_delta < 0
+    refusal_token = (
+        None
+        if forward_of_head
+        else _refusal_token(
+            classification=classification,
+            load_class=load_class,
+        )
+    )
+
     if generation_delta != 0:
         return HeadGuardReport(
             outcome=OUTCOME_MISMATCH,
             mismatch_kind=MISMATCH_GENERATION,
-            refusal=_refusal_token(
-                classification=classification,
-                load_class=load_class,
-            ),
+            refusal=refusal_token,
             detail=(
                 "served generation is not the servable head's generation"
             ),
@@ -1532,10 +1628,7 @@ def compare_served_to_head(
         return HeadGuardReport(
             outcome=OUTCOME_MISMATCH,
             mismatch_kind=MISMATCH_DIGEST,
-            refusal=_refusal_token(
-                classification=classification,
-                load_class=load_class,
-            ),
+            refusal=refusal_token,
             detail=(
                 "same generation, different body digest - the served body "
                 "is not the servable head's body"
@@ -1567,6 +1660,7 @@ async def check_explicit_load_head(
     rows_provider: Callable[[str, Optional[str]], Awaitable[Any]],
     skill_repo: Any = None,
     ab_test_repo: Any = None,
+    pre_selection_body: Any = None,
 ) -> HeadGuardReport:
     """Observe one explicit load against its servable head.
 
@@ -1581,6 +1675,23 @@ async def check_explicit_load_head(
 
     It never raises into the load path — an internal failure degrades
     to a logged note and an ``error`` outcome, and the load continues.
+
+    F2 — ONE resolution, TWO comparisons. When
+    ``pre_selection_body`` is provided (the body this load WOULD have
+    served BEFORE the selection layer picked the head — the BACKWARD
+    case that motivated the arc), the guard ALSO compares it against
+    the SAME elected head — the head is resolved ONCE, never twice —
+    and emits its own DETECTION line + counter, so the backward case
+    becomes detectable. The PRE-selection comparison NEVER produces a
+    refusal: ``refusal`` stays about ``served`` ONLY. The report
+    carries the second verdict in ``pre_selection_outcome`` /
+    ``pre_selection_mismatch_kind``.
+
+    F6 — the belt is ASYNC-SAFE. The P5 belt inside the head resolution
+    reads the A/B repos (``get_by_group`` / ``get_ab_variants`` — SYNC
+    DB calls). The resolution runs through ``asyncio.to_thread`` so
+    those reads happen OFF the event loop, while the sync resolver
+    stays callable from a sync context.
 
     Args:
         served: The body actually served (a ``Skill`` row or a
@@ -1602,6 +1713,12 @@ async def check_explicit_load_head(
         ab_test_repo: The ``SkillABTestRepository`` — enables the P5 belt
             (the open A/B shadow filter) in the head resolution. ``None``
             disables the belt.
+        pre_selection_body: The body this load WOULD have served before
+            the selection layer picked the head (F2). ``None`` ⇒ the
+            pre-selection comparison is not observed and the report's
+            ``pre_selection_outcome`` stays ``""``. It may be a
+            DIFFERENT row than ``served``; the elected head is the SAME
+            in both comparisons.
 
     Returns:
         The :class:`HeadGuardReport`.
@@ -1612,9 +1729,15 @@ async def check_explicit_load_head(
         if scope is None:
             scope = project_id
         rows = await rows_provider(name, scope)
-        resolution = resolve_head_with_scope_class(
-            rows, project_id=scope, name=name,
-            skill_repo=skill_repo, ab_test_repo=ab_test_repo,
+        # F6 — the DB-touching part (the P5 belt's A/B reads) runs OFF
+        # the event loop; the resolver itself stays SYNC-callable.
+        resolution = await asyncio.to_thread(
+            resolve_head_with_scope_class,
+            rows,
+            project_id=scope,
+            name=name,
+            skill_repo=skill_repo,
+            ab_test_repo=ab_test_repo,
         )
         report = compare_served_to_head(
             served=served,
@@ -1625,6 +1748,24 @@ async def check_explicit_load_head(
             scope_class=resolution.scope_class,
             cross_scope_row_ids=resolution.cross_scope_row_ids,
         )
+        if pre_selection_body is not None:
+            # F2 — the SECOND comparison against the SAME elected head
+            # (ONE resolution, TWO comparisons — the head is NOT
+            # resolved twice).
+            pre_report = compare_served_to_head(
+                served=pre_selection_body,
+                head=resolution.head,
+                skill_name=name,
+                project_id=scope,
+                load_class=load_class,
+                scope_class=resolution.scope_class,
+                cross_scope_row_ids=resolution.cross_scope_row_ids,
+            )
+            report = _dc_replace(
+                report,
+                pre_selection_outcome=pre_report.outcome,
+                pre_selection_mismatch_kind=pre_report.mismatch_kind,
+            )
     except Exception as exc:  # noqa: BLE001 — never break the load
         logger.warning(
             "[SkillLoadHeadGuard] the head guard failed for name=%s "
@@ -1641,7 +1782,46 @@ async def check_explicit_load_head(
         )
 
     _emit(report)
+    _emit_pre_selection_detection(report)
     return report
+
+
+def _emit_pre_selection_detection(report: HeadGuardReport) -> None:
+    """The F2 DETECTION line — the BACKWARD case becomes detectable.
+
+    The arc's motivating defect was a body that WOULD have been served
+    and was stale: the guard only ever compared the body actually
+    SERVED, so that backward case never fired the mismatch counter or
+    the mismatch event. The pre-selection comparison (F2) observes it;
+    THIS function makes it count and speak. The pre-selection verdict
+    NEVER produces a refusal — ``refusal`` stays about ``served``.
+    """
+    try:
+        if report.pre_selection_outcome != OUTCOME_MISMATCH:
+            return
+        record_head_mismatch(
+            skill_id=report.served_skill_id,
+            skill_name=report.skill_name,
+            reason=report.pre_selection_mismatch_kind,
+        )
+        logger.warning(
+            "[SkillLoadHeadGuard] the PRE-SELECTION body this load would "
+            "have served is NOT the servable head (the backward case, "
+            "now detected): skill=%s "
+            "pre_selection_outcome=%s pre_selection_mismatch_kind=%s "
+            "served_id=%s head_id=%s head_generation=%s load_class=%s "
+            "(reported only - the served body's verdict is unaffected)",
+            report.skill_name,
+            report.pre_selection_outcome,
+            report.pre_selection_mismatch_kind or "-",
+            report.served_skill_id,
+            report.head_skill_id or "-",
+            report.head_generation if report.head_generation is not None else "-",
+            report.load_class or "-",
+            extra={"event": "skill_explicit_load_pre_selection_mismatch"},
+        )
+    except Exception:  # pragma: no cover — observability never breaks
+        pass
 
 
 def _emit(report: HeadGuardReport) -> None:
@@ -1861,6 +2041,7 @@ __all__ = [
     "destructive_class_keys",
     "get_head_mismatch_total",
     "get_stale_destructive_refusal_total",
+    "is_shared_head_candidate",
     "load_disk_class_registry",
     "load_protection_markers",
     "missing_protection_markers",
