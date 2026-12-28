@@ -78,6 +78,54 @@ def _fake_proc(tmp_path, pid, start_epoch, btime=1000000000):
     return root
 
 
+def _fake_proc_btime_proven(tmp_path, btime=1000000000):
+    """A fake proc root whose OWN stat PROVES a numeric btime — the SAME seam
+    the liveness probe uses. A root that cannot prove its btime proves
+    NOTHING (SHOULD-6): every pid then reads as absent and the sweep would
+    reap on no evidence at all."""
+    root = tmp_path / "fakeproc"
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "stat").write_text(f"btime {btime}\n")
+    return root
+
+
+def _write_pid_stat(root, pid, content):
+    """Write <root>/<pid>/stat — the fixture seam the identity probe reads."""
+    pdir = root / str(pid)
+    pdir.mkdir(parents=True, exist_ok=True)
+    (pdir / "stat").write_text(content)
+    return pdir
+
+
+def _staging_reap_sweep(install, proc_root):
+    """Run the gated retention sweep with a FAKED proc root (the seam the
+    liveness probe AND the pid-identity probe share)."""
+    env = {
+        "INSTALL_DIR": str(install),
+        "ENSEMBLE_RETENTION_APPLY": "1",
+        "ENSEMBLE_RETENTION_PROC_ROOT": str(proc_root),
+    }
+    script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
+    return _bash(script, env=env)
+
+
+# The pid-stat content shapes that make the START-TIME field unparsable.
+# Each drives a DIFFERENT rc-2 sub-guard of _retention_pid_start_epoch (the
+# function's contract: rc 2 = the identity is UNREADABLE -> the caller must
+# REFUSE the reap, fail closed):
+#   "no-tail"     — the stat line carries no ')' at all: the tail is then the
+#                   whole line (non-empty), so the START-TICKS guard fires
+#                   (field 22 is absent).
+#   "empty-tail"  — the stat line ends at ')' -> the TAIL guard fires.
+#   "non-numeric" — the tail carries 20 fields but field 22 is not numeric ->
+#                   the NON-NUMERIC START-TICKS guard fires.
+_GARBAGE_PID_STAT = {
+    "no-tail": "garbage-without-tail\n",
+    "empty-tail": "12345 (fakeproc)\n",
+    "non-numeric": "12345 (fakeproc) R " + " ".join(["0"] * 18) + " not-a-number\n",
+}
+
+
 def _init_journal(install_dir, current=None, previous=None, quarantined=None):
     releases = Path(install_dir) / "releases"
     releases.mkdir(parents=True, exist_ok=True)
@@ -417,30 +465,136 @@ def test_staging_creator_pid_alive_refused(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="/proc start-time identity is Linux-only")
-def test_staging_unreadable_pid_identity_refused(tmp_path):
-    """An unreadable pid start time refuses the reap (fail closed)."""
+@pytest.mark.parametrize("stat_shape", sorted(_GARBAGE_PID_STAT))
+def test_staging_unreadable_pid_identity_refused(tmp_path, stat_shape):
+    """An unreadable pid start time refuses the reap (fail closed).
+
+    S3 (THE TEST PASSED FOR THE WRONG REASON): the OLD fixture wrote ONLY
+    `<fake>/<pid>/stat` and NO `<fake>/stat`, so the root carried no btime
+    line. `_retention_pid_start_epoch` proves the ROOT's btime FIRST and
+    returns 2 on a btime-less root — the refusal therefore came from the
+    BTIME guard and the garbage pid-stat guard was NEVER exercised: the test
+    was GREEN for a reason it did not name (and the same reason would have
+    been produced by ANY unparsable pid stat, garbage or not).
+
+    The fixture now PROVES the btime (the root carries a numeric btime line),
+    so the btime leg PASSES and the refusal is produced by the PID-STAT leg.
+    The attribution is pinned by two siblings:
+      * `test_staging_btime_less_root_refuses_the_same_garbage_pid_stat` — the
+        SAME garbage pid stat under a btime-LESS root refuses as well, so the
+        btime leg is a guard of its own (and the btime-PROVEN case above is
+        demonstrably NOT refused by it);
+      * `test_staging_garbage_pid_stat_refusal_follows_the_pid_stat_not_the_root`
+        — the SAME btime-proven root reaps a valid-stat sibling, so the root
+        refuses nothing on its own.
+    """
     install = tmp_path / "install"
     (install / "releases").mkdir(parents=True, exist_ok=True)
-    sd = install / "releases" / f".staging.v1.{_dead_pid()}"
+    pid = _dead_pid()
+    sd = install / "releases" / f".staging.v1.{pid}"
+    sd.mkdir()
+    _backdate(sd)
+    _init_journal(install)
+    fake = _fake_proc_btime_proven(tmp_path)
+    _write_pid_stat(fake, pid, _GARBAGE_PID_STAT[stat_shape])
+    r = _staging_reap_sweep(install, fake)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sd.exists(), (
+        f"{stat_shape}: an unreadable pid identity must refuse the reap\n"
+        f"out={r.stdout}\nerr={r.stderr}"
+    )
+    j = _read_journal(install)
+    refuses = [h for h in j["history"] if h.get("event") == "retention_refuse"]
+    assert any("pid-identity-unreadable" in h["detail"] for h in refuses), (
+        f"{stat_shape}: the refusal must be journaled as pid-identity-unreadable; got {refuses}"
+    )
+    reaps = [h for h in j["history"] if h.get("event") == "retention_staging_reap"]
+    assert not reaps, f"{stat_shape}: a refused reap must NOT emit a retention_staging_reap row"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="/proc start-time identity is Linux-only")
+def test_staging_btime_less_root_refuses_the_same_garbage_pid_stat(tmp_path):
+    """The SIBLING case of the fixture above: the SAME garbage pid stat under
+    a root that CANNOT prove its btime refuses too. The btime leg is a guard
+    of its own — so the btime-PROVEN case is not being refused by it (which
+    is what makes THAT case a real exercise of the pid-stat guard).
+
+    The root here carries a `<fake>/stat` WITHOUT a btime line (not a missing
+    file): the read succeeds and the PROOF still fails, which is the shape a
+    real `/proc` would have if its btime line were unreadable.
+    """
+    install = tmp_path / "install"
+    (install / "releases").mkdir(parents=True, exist_ok=True)
+    pid = _dead_pid()
+    sd = install / "releases" / f".staging.v1.{pid}"
     sd.mkdir()
     _backdate(sd)
     _init_journal(install)
     fake = tmp_path / "fakeproc"
     fake.mkdir()
-    (fake / _dead_pid()).mkdir()
-    (fake / _dead_pid() / "stat").write_text("garbage-without-tail\n")
-    env = {
-        "INSTALL_DIR": str(install),
-        "ENSEMBLE_RETENTION_APPLY": "1",
-        "ENSEMBLE_RETENTION_PROC_ROOT": str(fake),
-    }
-    script = f'export INSTALL_DIR="{install}"; . "{LIBSH}"; retention_evict'
-    r = _bash(script, env=env)
+    (fake / "stat").write_text("cpu  1 2 3 4\nprocesses 42\n")   # NO btime line
+    _write_pid_stat(fake, pid, _GARBAGE_PID_STAT["no-tail"])
+    r = _staging_reap_sweep(install, fake)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert sd.exists(), "an unreadable pid identity must refuse the reap"
+    assert sd.exists(), (
+        "a btime-less root must refuse the reap (fail closed)\n"
+        f"out={r.stdout}\nerr={r.stderr}"
+    )
     j = _read_journal(install)
     refuses = [h for h in j["history"] if h.get("event") == "retention_refuse"]
-    assert any("pid-identity-unreadable" in h["detail"] for h in refuses)
+    assert any("pid-identity-unreadable" in h["detail"] for h in refuses), (
+        f"the refusal must be journaled as pid-identity-unreadable; got {refuses}"
+    )
+    reaps = [h for h in j["history"] if h.get("event") == "retention_staging_reap"]
+    assert not reaps, "a refused reap must NOT emit a retention_staging_reap row"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="/proc start-time identity is Linux-only")
+def test_staging_garbage_pid_stat_refusal_follows_the_pid_stat_not_the_root(tmp_path):
+    """WHICH GUARD refused: ONE sweep, ONE btime-PROVEN root, TWO staging dirs
+    that differ ONLY in their pid's stat content.
+
+    The garbage-stat dir is HELD (the pid-stat guard refuses); the valid-stat
+    sibling is REAPED (the pid is provably RECYCLED — its owner started after
+    the dir was created). The root — and therefore the btime leg — is
+    IDENTICAL for both, so the refusal follows the PID STAT and nothing else.
+    Without this sibling the refusal could still be attributed to the root.
+    """
+    install = tmp_path / "install"
+    (install / "releases").mkdir(parents=True, exist_ok=True)
+    pid_bad = _dead_pid()
+    pid_good = str(int(pid_bad) + 1)
+    sd_bad = install / "releases" / f".staging.v1.{pid_bad}"
+    sd_good = install / "releases" / f".staging.v2.{pid_good}"
+    sd_bad.mkdir()
+    sd_good.mkdir()
+    _backdate(sd_bad)
+    _backdate(sd_good)
+    _init_journal(install)
+    # ONE root: btime-PROVEN, carrying the valid stat of the recycled pid...
+    fake = _fake_proc(tmp_path, int(pid_good), time.time() + 3600)
+    # ...and the garbage stat of the other pid.
+    _write_pid_stat(fake, pid_bad, _GARBAGE_PID_STAT["no-tail"])
+    r = _staging_reap_sweep(install, fake)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sd_bad.exists(), (
+        f"the garbage-stat dir must be HELD\nout={r.stdout}\nerr={r.stderr}"
+    )
+    assert not sd_good.exists(), (
+        "the valid-stat sibling must still be REAPED — the btime-proven root "
+        "must not refuse every reap (this is what pins the refusal onto the "
+        f"pid stat)\nout={r.stdout}\nerr={r.stderr}"
+    )
+    j = _read_journal(install)
+    refuses = [h for h in j["history"] if h.get("event") == "retention_refuse"]
+    assert any(
+        "pid-identity-unreadable" in h["detail"] and pid_bad in h["detail"]
+        for h in refuses
+    ), f"the garbage-stat dir must be refused as pid-identity-unreadable; got {refuses}"
+    reaps = [h for h in j["history"] if h.get("event") == "retention_staging_reap"]
+    assert any(pid_good in h["detail"] for h in reaps), (
+        f"the valid-stat sibling must emit its reap row; got {reaps}"
+    )
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="/proc start-time identity is Linux-only")
