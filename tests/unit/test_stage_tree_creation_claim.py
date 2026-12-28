@@ -37,7 +37,8 @@ This file pins the 2026-12-27 commission (house-reliability-pack, module
 7. **THE DOC PINS** — the sibling runbook carries the ONE AUTHORITY PER
    TREE statement, the S2-O3 creator-gone leg (creator identity from
    EITHER owner-bearing census row family), the TWO RETIRE SHAPES, the
-   machine-checkable S2-O1 creation receipt and the field contract; the
+   ONE-MODEL S2-O1 statement (an OPERATOR/HUMAN check, NEVER an executor
+   leg — reconciled 2026-12-28) and the field contract; the
    retire runbook carries the SAME authority statement.
 
 Every fixture is a THROWAWAY git repo under pytest's ``tmp_path`` — the real
@@ -652,10 +653,34 @@ def test_runbook_s2_o3_takes_the_creator_from_either_owner_bearing_row(
     assert "reason=no-claim-row" in flat
 
 
-def test_runbook_makes_s2_o1_machine_checkable(lifecycle: str) -> None:
-    """The creation receipt is the systemd journal line — not a spec, not the log."""
+def test_runbook_s2_o1_is_an_operator_check_never_an_executor_leg(
+    lifecycle: str,
+) -> None:
+    """S2-O1 IS AN OPERATOR/HUMAN CHECK — NEVER AN EXECUTOR LEG (RECONCILED).
+
+    DELIBERATE PIN CHANGE (2026-12-28, fix-round-2 M1 + the M3 contradiction):
+    the OLD pin asserted the §S2-O1 heading's "MACHINE-CHECKABLE (SUPERSEDES
+    THE SPEC-ONLY TEXT)" claim. That claim was FALSE in exactly the N1 way —
+    the executor performs no journal read and never emits S2-O1 — so the
+    heading was reconciled to ONE model (S2-O1 operator check / S2-O2 the
+    executor-read claim-row leg / S2-O3 the creator-gone leg) and THIS pin
+    now asserts the reconciled statement and the STRUCK claim's absence.
+    A pin left asserting a false claim is worse than a changed pin.
+
+    MUTANT (must be RED): restore the old "MACHINE-CHECKABLE" heading — the
+    struck-claim pin below then fails.
+    """
     flat = _flat(lifecycle)
-    assert "S2-O1 CREATION RECEIPT — MACHINE-CHECKABLE" in flat
+    assert "S2-O1 CREATION RECEIPT — AN OPERATOR/HUMAN CHECK" in flat
+    assert "NEVER AN EXECUTOR LEG" in flat
+    # the struck claim is GONE — everywhere in the runbook
+    assert "MACHINE-CHECKABLE" not in flat
+    # the one-model statement is present
+    assert "S2-O1" in flat and "OPERATOR/HUMAN check" in flat
+    assert "is THE executor-read leg" in flat
+    assert "S2-O3 is the creator-gone leg" in flat
+    # the substance that must survive: the journal line, the daemon-log
+    # gap, the operator grep recipe, and the fallback framing
     assert "THE CREATION RECEIPT IS THE SYSTEMD USER JOURNAL" in flat
     assert "ensemble-exec-" in flat
     assert "THE DAEMON LOG RECORDS NEITHER THE ADD NOR THE REMOVE" in flat
@@ -924,3 +949,105 @@ def test_retire_runbook_states_the_post_close_kv_verification_leg(
     assert "wt-stage-kv-overdue: path=<path> key=<meta_key> state=active " \
         "reason=kv-retire-overdue" in flat
     assert "kv_retire_overdue" in flat
+
+
+# ── THE FIX-ROUND-2 DOC ALIGNMENT (2026-12-28) — THE THREE S2 REASONS, THE
+#    STATEMENT-KIND CONTRACT AND THE RECEIPT RECONCILIATION ARE WRITTEN ────
+#
+# The executor now EMITS what these sections document; a mutant that strikes
+# the reconciled sentence MUST go RED.
+
+def test_runbook_states_the_three_s2_claim_row_reasons_and_the_not_owned_close(
+    lifecycle: str,
+) -> None:
+    """THE THREE S2 REASONS ARE DISTINCT AND THE EXECUTOR EMITS THEM.
+
+    `no-claim-row` (including the NOT_OWNED verdict — a close asserts WHOSE
+    claim row carried it), `claim-row-lacks-release`, `claim-row-stale`.
+
+    MUTANT (must be RED): strike the "THE EXECUTOR EMITS ALL THREE" clause
+    or demote the three reasons back to two — the pin then fails.
+    """
+    flat = _flat(lifecycle)
+    assert "The THREE reasons are DISTINCT and are never conflated" in flat
+    assert "the EXECUTOR EMITS ALL THREE on the close path" in flat
+    assert "guard=S2 reason=no-claim-row" in flat
+    assert "guard=S2 reason=claim-row-lacks-release" in flat
+    assert "guard=S2 reason=claim-row-stale" in flat
+    assert "**THIS INCLUDES THE NOT_OWNED VERDICT**" in flat
+    assert "`NOT_OWNED` never carries a close." in flat
+    assert "**THE ROW IS NEVER SILENTLY REFRESHED.**" in flat
+
+
+def test_runbook_states_the_statement_kind_contract(lifecycle: str) -> None:
+    """ONE EXECUTABLE STATEMENT — THE RESOLUTION SELECT ALONE, LABELED.
+
+    MUTANT (must be RED): restore the old SELECT+UPDATE concatenation
+    wording ("PRINTS THE RESOLUTION SELECT FIRST AND MARKS THE ACTION") —
+    the pin then fails.
+    """
+    flat = _flat(lifecycle)
+    assert ("THE EXECUTOR PRINTS THE RESOLUTION SELECT ALONE, LABELED "
+            "`statement-kind=resolution-select`") in flat
+    assert "ONE EXECUTABLE STATEMENT" in flat
+    assert "never a SELECT and an UPDATE concatenated into a string no lane can run" \
+        in flat
+    assert "statement-kind=<retire-update|resolution-select>" in flat
+    assert "rides the ACTION as `followup_statement`" in flat
+
+
+def test_runbook_states_the_receipt_reconciliation(lifecycle: str) -> None:
+    """A RECEIPTED ROW IS RECONCILED, NEVER OVERDUE — AND THE FIELD SAYS WHICH.
+
+    MUTANT (must be RED): strike the reconciliation paragraph — the pin
+    then fails.
+    """
+    flat = _flat(lifecycle)
+    assert "**THE RECEIPT RECONCILES THE STATIC CENSUS (2026-12-28).**" in flat
+    assert "An **executor-receipted action is NOT overdue**" in flat
+    assert "overdue means STILL `pending-executor`" in flat
+    assert ("wt-stage-kv-reconciled: path=<path> key=<meta_key> "
+            "state=active reason=executor-receipted(<receipt>)") in flat
+    assert "`kv_retire_verification` field says" in flat
+    assert "`executor-receipted` (a `--kv-receipt` covered the still-active rows)" \
+        in flat
+    # the sibling runbook carries the same reconciliation
+    retire_flat = _flat(RETIRE_RUNBOOK.read_text(encoding="utf-8"))
+    assert "THE RECEIPT RECONCILES THE STATIC CENSUS (2026-12-28)" in retire_flat
+    assert "wt-stage-kv-reconciled" in retire_flat
+
+
+def test_runbook_states_the_truthful_s2_o2_receipt_condition(
+    lifecycle: str,
+) -> None:
+    """S2-O2 IS NAMED ONLY ON A DEAD-LANE CLOSE CARRIED BY AN OWNER ROW.
+
+    MUTANT (must be RED): restore the old unconditional wording
+    ("`ownership-leg=S2-O2` (the claim row)") — the pin then fails.
+    """
+    flat = _flat(lifecycle)
+    assert ("**ONLY when the ordinary ownership gate cleared the close on an "
+            "OWNER-BEARING census row**") in flat
+    assert "**ONLY when the creator-gone leg ESTABLISHED it**" in flat
+
+
+def test_retire_runbook_states_the_not_owned_close_exception_and_the_one_model(
+    retire: str,
+) -> None:
+    """THE RETIRE RUNBOOK CARRIES THE CLOSE-PATH NOT_OWNED EXCEPTION.
+
+    The GENERIC reclaim contract stays permissive on NOT_OWNED for the
+    RECLAIM path; the sibling runbook's CLOSE gate refuses it — and the
+    three-leg model is stated the same way in both runbooks.
+
+    MUTANT (must be RED): strike the exception block or the one-model
+    statement — the pin then fails.
+    """
+    flat = _flat(retire)
+    assert "THE CLOSE PATH IS THE ONE EXCEPTION (2026-12-28)" in flat
+    assert "guard=S2 reason=no-claim-row" in flat
+    assert "it never carries a stage-tree close" in flat
+    assert "named ONLY on a DEAD-lane verdict carried by an owner-bearing row" in flat
+    assert "THE THREE OWNERSHIP LEGS, ONE MODEL (2026-12-28" in flat
+    assert "an OPERATOR/HUMAN check, NEVER an executor leg" in flat
+    assert "is THE executor-read leg" in flat

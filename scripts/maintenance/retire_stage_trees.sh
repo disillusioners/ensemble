@@ -402,11 +402,21 @@
 #       registry before/after counts; the receipt's `git_head` RESOLVES a
 #       SYMBOLIC head ref (`ref: refs/heads/…` is not a sha — POK
 #       wt-receipt-01);
+#     * the OWNERSHIP AUTHORITY is resolved BEFORE the S4 gate, the S6
+#       attestation or the removal, and it is REFUSAL-ONLY (2026-12-28):
+#       the GENERIC reclaim contract's permissive NOT_OWNED never carries a
+#       close — a tree with NO owner-bearing census row at all refuses
+#       (guard=S2, reason=no-claim-row), and a `wt.claim.*` row for the path
+#       that lacks `release_version`/`stage_tag` (or carries other values)
+#       refuses with reason=claim-row-lacks-release, one whose `head_sha`
+#       does not match the tree's HEAD with reason=claim-row-stale.  The row
+#       is NEVER silently refreshed;
 #     * the RECEIPT NAMES THE OWNERSHIP LEG that carried the close —
-#       `ownership-leg=S2-O2` (the claim row) or
-#       `ownership-leg=S2-O3(owner=<instance[:8]>,registry=<path>)` (the
-#       creator-gone leg).  NEVER `-`, NEVER null: a close whose leg
-#       cannot be established REFUSES (guard=S2,
+#       `ownership-leg=S2-O2` ONLY on a DEAD-LANE verdict carried by an
+#       owner-bearing census row, or
+#       `ownership-leg=S2-O3(owner=<instance[:8]>,registry=<path>)` ONLY
+#       when the creator-gone leg ESTABLISHED it.  NEVER `-`, NEVER null: a
+#       close whose leg cannot be established REFUSES (guard=S2,
 #       reason=ownership-leg-undetermined) and removes NOTHING — a receipt
 #       without a leg is a bug, not a receipt.  S2-O1 IS NOT A VERDICT
 #       HERE: the executor never reads the journal, so it never emits that
@@ -417,8 +427,11 @@
 #       AND meta_key = '<key>';` — the row's OWN id, the row KEPT for
 #       audit — POK wt-claim-01), NEVER the git lane's Worktree-Mode
 #       delete shape and NEVER a bulk delete: the executor stays DB-free.
-#       When the census row carries no id, the action prints the exact
-#       RESOLUTION SELECT first and is marked `id=unresolved`;
+#       When the census row carries no id, the action is marked
+#       `id=unresolved` and its PRINTED statement is the exact RESOLUTION
+#       SELECT ALONE (labeled `statement-kind=resolution-select`) — ONE
+#       executable statement, never a SELECT+UPDATE concatenation; the
+#       shape-B UPDATE rides the action as `followup_statement`;
 #     * the KV ACTION NAMES ITS EXECUTOR AND SEAT — `ens_db_repair_execute`
 #       (the ONLY in-house DML verb that can reach a FOREIGN partition;
 #       `shared_meta_kv`'s context_key auto-resolves to the CALLER) and
@@ -432,7 +445,12 @@
 #       as `wt-stage-kv-overdue: path=… key=… state=active
 #       reason=kv-retire-overdue`, and records `kv_retire_overdue` in the
 #       close receipt: the removal succeeded, the retire did not, and the
-#       debt is VISIBLE, never silent.
+#       debt is VISIBLE, never silent.  (2026-12-28) A row covered by an
+#       EXECUTOR RECEIPT (`--kv-receipt <token>`) is NOT overdue — the
+#       static census cannot see the committed jsonb_set — it is recorded
+#       as `wt-stage-kv-reconciled: … reason=executor-receipted(…)` and the
+#       receipt's `kv_retire_verification` field says which it was
+#       (executor-receipted / pending-executor / settled / unverified).
 #
 # PER-TREE VERIFICATION, all axes recorded per candidate:
 #   clean/dirty  (git status --porcelain)   — dirty is REPORTED and REFUSED
@@ -547,7 +565,7 @@ while [[ $# -gt 0 ]]; do
     --apply) APPLY=1; shift ;;
     --json) JSON=1; shift ;;
     --ceremony-closed) shift ;;   # legacy no-op — NOT required to act
-    --help|-h) sed -n '1,445p' "$0"; exit 0 ;;
+    --help|-h) sed -n '1,463p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -771,6 +789,8 @@ try:
         OCCUPANCY_NOT_HELD,
         OCCUPANCY_UNKNOWN,
         OWNERSHIP_LIVE_LANE,
+        OWNERSHIP_NOT_OWNED,
+        OWNERSHIP_DEAD_LANE,
         OWNERSHIP_UNKNOWN,
         OccupancyDecision,
         TERMINAL_INSTANCE_STATUSES,
@@ -827,6 +847,14 @@ if not VOCAB_OK:
     OCCUPANCY_HELD = "held"
     OCCUPANCY_NOT_HELD = "not-held"
     OCCUPANCY_UNKNOWN = "unknown"
+    # (2026-12-28) the CLOSE path compares verdicts BY NAME (the NOT_OWNED
+    # refusal, the S2-O2 leg's DEAD-LANE condition) — the stand-ins carry
+    # the canonical verdict strings so a failed import still refuses with a
+    # NAMED token instead of raising NameError.
+    OWNERSHIP_LIVE_LANE = "OWNED_BY_LIVE_LANE"
+    OWNERSHIP_DEAD_LANE = "OWNED_BY_DEAD_LANE"
+    OWNERSHIP_UNKNOWN = "OWNERSHIP_UNKNOWN"
+    OWNERSHIP_NOT_OWNED = "NOT_OWNED"
 
     class OccupancyDecision:  # noqa: N801 — stand-in for the canonical class
         """Minimal stand-in: verdict / reason / held_pids, nothing else."""
@@ -2417,6 +2445,16 @@ def evaluate_tree(block, ctx):
     else:
         ownership_decision = ctx.ownership_decision(path)
         ownership_display = ownership_decision.verdict
+    #: THE OWNER-BEARING CENSUS ROWS that name this tree — the rows the
+    #: ownership verdict was decided on.  The close path reads them to name
+    #: the leg that ACTUALLY carried a close (S2-O2 needs an owner-bearing
+    #: row; a NOT_OWNED verdict with no row behind it never carries one).
+    #: Computed ONLY when the canonical vocabulary imported: the row
+    #: containment test is the vocabulary's own `path_is_within`, and the
+    #: fail-closed path (import failed) must stay a NAMED refusal, never a
+    #: NameError.
+    owner_row_keys = (list(census_rows_for_path(ctx, path))
+                      if VOCAB_OK else [])
 
     if pointer_err:
         held_state = "unknown(pointer-copy)"
@@ -2464,6 +2502,10 @@ def evaluate_tree(block, ctx):
         #: ownership VERDICT above is never rewritten by it.
         "ownership_leg": ownership_leg,
         "s2o3": s2o3,
+        #: THE OWNER-BEARING CENSUS ROW KEYS that name this tree (2026-12-28)
+        #: — the evidence the close path needs to tell a claim-row-carried
+        #: close (S2-O2) from a close with NO row behind it (a refusal).
+        "owner_rows": owner_row_keys,
         "verdict": verdict, "reasons": reasons, "role": role,
         "retire_proof": retire_proof if verdict == "RETIRE" else None,
     }
@@ -2681,10 +2723,13 @@ def kv_retire_actions(ctx, path):
     runs the verb, so it never mints one.
 
     THE ROW ID: the census row carries the KV row's `id` only when the
-    producer put it there.  When it does not, the action carries the
-    RESOLUTION SELECT followed by the UPDATE with the id placeholder and is
-    marked `id=unresolved` — never a predicate that is not the runbook's
-    shape.
+    producer put it there.  When it does not, the action is marked
+    `id=unresolved` and its PRINTED statement is the RESOLUTION SELECT ALONE
+    (labeled `statement-kind=resolution-select`) — ONE executable statement,
+    never the SELECT and the UPDATE concatenated into a string no lane can
+    run.  The shape-B UPDATE rides the action as `followup_statement` and is
+    printed only once the id is resolved — never a predicate that is not the
+    runbook's shape.
     """
     actions = []
     for key, row in census_rows_for_path(ctx, path):
@@ -2697,10 +2742,18 @@ def kv_retire_actions(ctx, path):
         if row_id:
             resolution = None
             statement = kv_shape_b_statement(key, row_id)
+            statement_kind = "retire-update"
+            followup = None
         else:
             resolution = kv_resolution_select(key, partition)
-            statement = (resolution + " "
-                         + kv_shape_b_statement(key, "<row id>"))
+            # (N3, 2026-12-28) ONE EXECUTABLE STATEMENT on the line: the
+            # resolution SELECT alone — the UPDATE needs the id the SELECT
+            # resolves, so a concatenated pair is NOT executable.  The
+            # shape-B UPDATE stays on the action (`followup_statement`),
+            # never concatenated into the printed statement.
+            statement = resolution
+            statement_kind = "resolution-select"
+            followup = kv_shape_b_statement(key, "<row id>")
         actions.append({
             "key": key,
             "partition": partition,
@@ -2708,7 +2761,9 @@ def kv_retire_actions(ctx, path):
             "state_before": state_before,
             "action": "retire-claim-row",
             "statement": statement,
+            "statement_kind": statement_kind,
             "resolution": resolution,
+            "followup_statement": followup,
             "executor": KV_RETIRE_VERB,
             "seat": KV_RETIRE_SEAT,
             "status": "pending-executor",
@@ -2718,34 +2773,84 @@ def kv_retire_actions(ctx, path):
     return actions
 
 
-def close_ownership_leg_token(fresh, target):
-    """THE OWNERSHIP LEG that carried this close — NEVER `-`, NEVER null.
+def close_claim_row_refusal(ctx, path, tag, head):
+    """THE CLAIM ROW'S WRITTEN FIELDS, RE-READ AT CLOSE TIME (S2).
 
-    ``S2-O2`` — the CLAIM ROW carried the close (the ordinary ownership
-    gate cleared on the tree's claim row).
-    ``S2-O3(owner=<instance[:8]>,registry=<path>)`` — the CREATOR-GONE leg
-    carried it.
+    The runbook's §S2-O2 field contract is ENFORCED here, refuse-only: for
+    every ``wt.claim.*`` census row that names this path,
+
+      ``claim-row-lacks-release`` — the row carries NO ``release_version`` or
+        NO ``stage_tag``, or carries a value other than the tree's version
+        (the tag without its leading ``v``) / the tree's tag;
+      ``claim-row-stale`` — the row's ``head_sha`` does not match the tree's
+        HEAD (a row with NO head_sha fails the head leg too).
+
+    Returns the FIRST failing reason, or None when every wt.claim row for
+    the path qualifies (or none exists — that case is the separate
+    ``no-claim-row`` refusal).  THE ROW IS NEVER SILENTLY REFRESHED: a
+    failing row refuses the close; the cure is the lane re-writing its own
+    row, never the executor papering over it.
+    """
+    tag = str(tag or "").strip()
+    head = str(head or "").strip()
+    version = tag[1:] if tag.startswith("v") else tag
+    for key, row in census_rows_for_path(ctx, path):
+        if not str(key).startswith("wt.claim."):
+            continue
+        release_version = str(row.get("release_version") or "").strip()
+        stage_tag = str(row.get("stage_tag") or "").strip()
+        if not release_version or not stage_tag:
+            return "claim-row-lacks-release"
+        if stage_tag != tag or release_version != version:
+            return "claim-row-lacks-release"
+        row_head = str(row.get("head_sha") or "").strip()
+        if not head or row_head != head:
+            return "claim-row-stale"
+    return None
+
+
+def close_ownership_leg_token(fresh, target):
+    """THE OWNERSHIP LEG that ACTUALLY carried this close — truthfully.
+
+    ``S2-O2`` ONLY when the ordinary ownership gate CLEARED the close on an
+    OWNER-BEARING census row: the OWNED_BY_DEAD_LANE verdict (the row's lane
+    is closed, the census read was COMPLETE) with at least one census row
+    that names this tree.  A verdict of NOT_OWNED names NO row — it is the
+    GENERIC reclaim contract's permissive verdict, and it never carries a
+    close (the close path refuses it upstream).
+    ``S2-O3(owner=<instance[:8]>,registry=<path>)`` ONLY when the CREATOR-GONE
+    leg ESTABLISHED the ownership (all four legs held).
 
     S2-O1 IS NOT A VERDICT HERE: the executor never performs a journal
     read, so it never emits that leg — S2-O1 is an OPERATOR check (§S2-O1).
 
-    None means the leg could not be established: a close with no leg is a
-    BUG, not a receipt — the caller fails loud and removes NOTHING.
+    None means no leg actually carried the close — and a close with no leg
+    is a BUG, not a receipt: the caller fails loud and removes NOTHING.
+    (The old behaviour — ``S2-O2`` for EVERY falsy leg — asserted a claim
+    row that may not exist; that was the lie this function exists to stop.)
     """
-    leg = (fresh or {}).get("ownership_leg")
-    if leg == "s2o3-creator-gone":
-        detail = ((fresh or {}).get("s2o3") or {}).get("detail") or {}
-        owner = str(detail.get("creator_instance") or "").strip()
-        if not owner:
-            candidates = detail.get("creator_candidates") or []
-            owner = str(candidates[0]).strip() if candidates else ""
-        if not owner:
-            owner = str((fresh or {}).get("owner_instance") or "").strip()
-        return f"S2-O3(owner={owner[:8] or 'unknown'},registry={target})"
+    fresh = fresh or {}
+    leg = fresh.get("ownership_leg")
     if leg:
+        if leg == "s2o3-creator-gone":
+            s2o3 = fresh.get("s2o3") or {}
+            if not s2o3.get("established"):
+                return None
+            detail = s2o3.get("detail") or {}
+            owner = str(detail.get("creator_instance") or "").strip()
+            if not owner:
+                candidates = detail.get("creator_candidates") or []
+                owner = str(candidates[0]).strip() if candidates else ""
+            if not owner:
+                owner = str(fresh.get("owner_instance") or "").strip()
+            return f"S2-O3(owner={owner[:8] or 'unknown'},registry={target})"
         # an UNKNOWN leg token is a bug, not a verdict — never printed.
         return None
-    return "S2-O2"
+    if (VOCAB_OK
+            and fresh.get("ownership") == OWNERSHIP_DEAD_LANE
+            and fresh.get("owner_rows")):
+        return "S2-O2"
+    return None
 
 
 def close_mode():
@@ -2812,6 +2917,42 @@ def close_mode():
             guard, reason = close_refusal(fresh)
         emit_close_refuse(target, guard, reason)
         return 4
+    # ── THE OWNERSHIP AUTHORITY — resolved BEFORE the S4 gate, the S6
+    #    attestation or the removal; REFUSAL-ONLY, fail closed ────────────
+    # (B1, 2026-12-28) The GENERIC disk-reclaim contract treats NOT_OWNED as
+    # permissive, but a CLOSE asserts WHOSE claim row carried it.  A legacy
+    # stage tree with NO wt.claim.* row naming it classifies NOT_OWNED on a
+    # complete census read — and the old close cleared it, then printed a
+    # receipt asserting the claim row carried it.  That receipt was a lie:
+    # with no owner-bearing row there is NO authority to close under, so the
+    # close path refuses it (reason=no-claim-row) and removes NOTHING.
+    tag = fresh.get("tag") or ""
+    head = resolve_head_sha((fresh_block or {}).get("head", "")) or ""
+    if not head:
+        head = git("rev-parse", "HEAD", cwd=target, check=False) or ""
+    if fresh.get("ownership") == OWNERSHIP_NOT_OWNED:
+        emit_close_refuse(target, "S2", S2O3_NO_CLAIM_ROW)
+        sys.stderr.write(
+            f"REFUSE(no-claim-row) {target} "
+            "reason=the ownership census names NO owner-bearing row for this "
+            "tree (NOT_OWNED) — the generic reclaim contract's permissive "
+            "verdict never carries a close; the cure is the creation-time "
+            "claim row\n")
+        return 4
+    # (S2, 2026-12-28) THE CLAIM ROW'S WRITTEN FIELDS, RE-READ AT CLOSE TIME
+    # — the two refusals the runbook documents but the executor never emit-
+    # ted: a wt.claim.* row for the path that lacks release_version/stage_tag
+    # (or carries values other than the tree's version/tag), or whose
+    # head_sha does not match the tree's HEAD.  The row is NEVER silently
+    # refreshed to make it match.
+    claim_refusal = close_claim_row_refusal(fresh_ctx, target, tag, head)
+    if claim_refusal:
+        emit_close_refuse(target, "S2", claim_refusal)
+        sys.stderr.write(
+            f"REFUSE({claim_refusal}) {target} "
+            "reason=the claim row's written fields failed the close-time "
+            "re-read — the row is NEVER silently refreshed\n")
+        return 4
     # ── THE OWNERSHIP LEG — resolved BEFORE the removal, fail loud ───────
     # A close with no ownership leg named is a BUG, not a receipt: the leg
     # is resolved here (before anything is removed) so an undetermined leg
@@ -2833,10 +2974,9 @@ def close_mode():
         emit_close_refuse(target, "S4", reason)
         return 4
     # ── THE S6 PRE-APPLY ATTESTATION — EVERY close emits it ──────────────
-    tag = fresh.get("tag") or ""
-    head = resolve_head_sha((fresh_block or {}).get("head", "")) or ""
-    if not head:
-        head = git("rev-parse", "HEAD", cwd=target, check=False) or ""
+    # (`tag` and `head` were resolved ABOVE, before the ownership-authority
+    # refusals — the attestation reuses the SAME values the claim-row
+    # re-read compared against.)
     try:
         attestation = capture_s6_attestation(target, tag, head, evidence)
     except Exception as exc:
@@ -2909,6 +3049,7 @@ def close_mode():
             f"executor={action['executor']} "
             f"seat={action['seat']} "
             f"status={action['status']} "
+            f"statement-kind={action['statement_kind']} "
             f"statement={action['statement']}")
     # ── THE POST-CLOSE KV VERIFICATION LEG (2026-12-27) ──────────────────
     # The executor is DB-free: it NEVER ran the jsonb_set, so the debt is
@@ -2918,6 +3059,17 @@ def close_mode():
     # succeeded, the retire did not, and the receipt says so.
     post_rows, post_err, _post_meta = read_census(census_arg)
     overdue = []
+    reconciled = []
+    # (S1, 2026-12-28) THE RECEIPT COVERS THE STILL-ACTIVE ROWS.  This
+    # verification re-reads the SAME STATIC census the actions were derived
+    # from, so a row can read `active` here AND carry an executor receipt at
+    # the same time: the census file cannot see the jsonb_set the applying
+    # lane committed.  An EXECUTOR-RECEIPTED action is NOT overdue — overdue
+    # means STILL pending-executor.  A receipted still-active row is
+    # recorded as RECONCILED (a distinct STDERR token, never the overdue
+    # one); only rows with NO receipt behind them stay overdue.
+    receipted_keys = {a["key"] for a in actions
+                      if a.get("status") == "executor-receipted"}
     if post_err:
         # the VERIFICATION could not be performed — the debt is UNKNOWN,
         # never silently "fine".
@@ -2928,6 +3080,13 @@ def close_mode():
         for key, row in census_rows_for_rows(post_rows, target):
             state = str(row.get("state") or "").strip().lower()
             if state != "active":
+                continue
+            if key in receipted_keys:
+                reconciled.append(key)
+                sys.stderr.write(
+                    f"wt-stage-kv-reconciled: path={target} key={key} "
+                    f"state={state} "
+                    f"reason=executor-receipted({_spacefree(str(kv_receipt))})\n")
                 continue
             overdue.append(key)
             sys.stderr.write(
@@ -2964,11 +3123,25 @@ def close_mode():
         # so the receipt is `null` until one exists.
         "kv_receipt": kv_receipt or None,
         # THE POST-CLOSE VERIFICATION's verdict — `true` when a census row
-        # for the closed path is STILL `active` (the retire is overdue),
-        # `false` when every row was already settled, `null` when the
+        # for the closed path is STILL `active` with NO receipt behind it
+        # (the retire is overdue), `false` when every row was already
+        # settled OR was covered by an executor receipt, `null` when the
         # verification itself could not be performed.
         "kv_retire_overdue": (None if post_err else bool(overdue)),
         "kv_retire_overdue_keys": overdue,
+        # (S1, 2026-12-28) WHICH the post-close verification found —
+        # `executor-receipted` when a --kv-receipt covered the still-active
+        # census rows (the static census cannot see the executor's
+        # committed jsonb_set; receipted rows are RECONCILED, never
+        # overdue), `pending-executor` when rows are still active with NO
+        # receipt (the retire is OVERDUE), `settled` when nothing is still
+        # active, and `unverified` when the census re-read itself failed.
+        "kv_retire_verification": (
+            "unverified" if post_err
+            else "executor-receipted" if reconciled
+            else "pending-executor" if overdue
+            else "settled"),
+        "kv_retire_reconciled_keys": reconciled,
         "ownership_leg": fresh.get("ownership_leg"),
         "ownership_leg_receipt": ownership_leg,
         "s2o3": fresh.get("s2o3"),
@@ -3008,11 +3181,14 @@ def fmt(c):
             f"occupancy={c['occupancy']} "
             f"d4={'elsewhere' if c['d4_elsewhere'] else 'nowhere-else'} "
             f"ownership={c['ownership']} "
-            # THE S2-O3 CREATOR-GONE LEG (2026-12-27): the leg's own token on
-            # the candidate line — "established" when it CLEARED the ownership
-            # gate, "-" when it was not consulted.  The canonical ownership
-            # VERDICT above is never rewritten by the leg.
-            f"ownership-leg={c.get('ownership_leg') or '-'} "
+            # (N2, 2026-12-28) THE OWNERSHIP-LEG TOKEN IS THE RECEIPT
+            # VOCABULARY — the SAME token a close of this tree would name:
+            # `S2-O2` when the ownership gate cleared on an owner-bearing
+            # row (DEAD lane), `S2-O3(owner=…,registry=…)` when the
+            # creator-gone leg established it, and `-` ONLY when no leg was
+            # established.  The raw internal leg record
+            # (`s2o3-creator-gone`) is no longer a THIRD vocabulary.
+            f"ownership-leg={close_ownership_leg_token(c, c['path']) or '-'} "
             f"owner={ (c.get('owner_instance') or '-')[:8] if c.get('owner_instance') else '-' }:"
             f"{ c.get('owner_status') or '-' }:"
             f"{ c.get('liveness_source') or '-' }"

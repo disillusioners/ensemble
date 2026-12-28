@@ -72,6 +72,14 @@ the authority statement is stated here too, in the same substance:
 - **THE NON-CLOSER** — the `worktree-reclaim` skill: it holds its own authority and its
   own guard set, and it never runs the stage-tree gate.
 
+**THE THREE OWNERSHIP LEGS, ONE MODEL (2026-12-28 — ALIGNED WITH THE SIBLING RUNBOOK
+§S2).** S2-O1 (the creation receipt — the systemd user journal's `ensemble-exec-*`
+line) is an OPERATOR/HUMAN check, NEVER an executor leg and never executor-emitted;
+S2-O2 (the tree's `wt.claim.<slug>` row with its WRITTEN `release_version` /
+`stage_tag` / `head_sha` fields) is THE executor-read leg; S2-O3 is the creator-gone
+leg. The executor's close receipt names S2-O2 or S2-O3 — never S2-O1, and never a
+`creation-receipt=` token.
+
 **THE TWO RETIRE SHAPES — AND WHERE EACH ONE APPLIES.**  Closing a `wt.claim.<slug>` row
 has exactly TWO shapes, and this runbook's executor uses the SECOND one, because it never
 owns the rows it reads:
@@ -122,7 +130,14 @@ owns the rows it reads:
   be performed leaves `kv_retire_overdue: null` — that value means UNVERIFIED (the
   verification could not be performed), NEVER "clean": a reader must not read `null`
   as a clean bill.  The removal succeeded, the retire did not, and the debt is VISIBLE,
-  never silent.
+  never silent.  **THE RECEIPT RECONCILES THE STATIC CENSUS (2026-12-28):** the
+  verification re-reads the SAME STATIC census the actions were derived from, so one
+  row can read `active` there AND carry an executor receipt — the census file cannot
+  see the committed `jsonb_set`.  An EXECUTOR-RECEIPTED action is NOT overdue (overdue
+  means STILL `pending-executor`): a receipted still-active row is recorded as
+  `wt-stage-kv-reconciled: … reason=executor-receipted(<receipt>)`, and the close
+  receipt's `kv_retire_verification` field names WHICH it was (`executor-receipted` /
+  `pending-executor` / `settled` / `unverified`).
 
 **NEVER BULK-DELETE CLAIM ROWS** and never `clear_all` a partition to tidy up a claim:
 **a stale row is closed per-row, with a receipt.**  A stale `active` row is the gate
@@ -207,7 +222,16 @@ OWNERSHIP CENSUS GATE — the canonical ownership vocabulary
 
 - `OWNED_BY_LIVE_LANE` and `OWNERSHIP_UNKNOWN` ⇒ REFUSE (named, with the
   verdict and the core's own reason string);
-- `OWNED_BY_DEAD_LANE`, `NOT_OWNED`, `NOT_APPLICABLE` ⇒ may proceed;
+- `OWNED_BY_DEAD_LANE`, `NOT_OWNED`, `NOT_APPLICABLE` ⇒ may proceed —
+  **in THIS runbook's GENERIC reclaim contract. THE CLOSE PATH IS THE ONE
+  EXCEPTION (2026-12-28): the sibling runbook's stage-tree CLOSE gate
+  (`--close <path>`) REFUSES `NOT_OWNED` with
+  `wt-stage-refuse: path=<path> guard=S2 reason=no-claim-row` — a close
+  asserts WHOSE claim row carried it, and a COMPLETE census read that
+  names NO owner-bearing row is no authority to close under. The
+  permissive reading stands for the RECLAIM path only; it never carries a
+  stage-tree close, and the close receipt's `ownership-leg=S2-O2` is
+  named ONLY on a DEAD-lane verdict carried by an owner-bearing row.**
 - the census rows come from `--census <file>` (or `$ENSEMBLE_WT_CENSUS`), a
   JSON OBJECT of `wt.active.*` / `wt.claim.*` KV rows (the same shape
   `lane_ownerships_from_kv_rows` consumes);

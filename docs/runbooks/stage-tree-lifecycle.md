@@ -245,13 +245,22 @@ interchangeable:**
   release, and still fails on a stale head. A stale row is a fact about the tree's state,
   not a clerical error to paper over.
 
-- **S2-O1 CREATION RECEIPT — MACHINE-CHECKABLE (SUPERSEDES THE SPEC-ONLY TEXT), AND A
-  FALLBACK — NEVER THE PRIMARY LEG.** **THE CREATION RECEIPT IS THE SYSTEMD USER
+- **S2-O1 CREATION RECEIPT — AN OPERATOR/HUMAN CHECK, NEVER AN EXECUTOR LEG, AND A
+  FALLBACK — NEVER THE PRIMARY LEG.** **ONE MODEL, STATED ONCE (2026-12-28):** S2-O1
+  (the creation receipt — the systemd user journal's `ensemble-exec-*` line) is an
+  OPERATOR/HUMAN check, never an executor leg and never executor-emitted; S2-O2 (the
+  tree's `wt.claim.<slug>` row with its WRITTEN `release_version` / `stage_tag` fields)
+  is THE executor-read leg; S2-O3 is the creator-gone leg. (An earlier heading presented
+  S2-O1 as machine-checkable and superseding the spec-only text — that was the N1-class
+  overstatement: the executor performs no journal read, so a check only a human can
+  confirm is not a machine-checkable executor leg. The reconciled model is the one
+  stated here.)
+  **THE CREATION RECEIPT IS THE SYSTEMD USER
   JOURNAL'S `ensemble-exec-*` ARGV LINE** — the journal line that records the
   `git worktree add --detach <path> <tag>` invocation. **THE DAEMON LOG RECORDS NEITHER
   THE ADD NOR THE REMOVE**, so the journal is the ONLY carrier: a "creation receipt"
   read out of the daemon log is NOT a receipt.
-  The check is a JOURNAL READ, never a tree-name match:
+  The OPERATOR's check is a JOURNAL READ, never a tree-name match:
 
   ```bash
   journalctl --user --no-pager -o cat \
@@ -315,20 +324,33 @@ interchangeable:**
   carried it: `ownership-leg=S2-O3(owner=<instance[:8]>,registry=<path>)`.
 
 If NO leg establishes ownership, fail CLOSED — and the reason says WHICH claim-row
-fact failed. The two reasons are DISTINCT and are never conflated:
+fact failed. The THREE reasons are DISTINCT and are never conflated — and (2026-12-28)
+the EXECUTOR EMITS ALL THREE on the close path (`--close <path>`), before the S4 gate,
+the S6 attestation and the removal; a refused close removes NOTHING:
 
 ```text
 wt-stage-refuse: path=<path> guard=S2 reason=no-claim-row
 wt-stage-refuse: path=<path> guard=S2 reason=claim-row-lacks-release
+wt-stage-refuse: path=<path> guard=S2 reason=claim-row-stale
 ```
 
 - `reason=no-claim-row` — **NO row exists at all** for this path (`wt.claim.<slug>` is
-  absent). Nothing claims the tree.
+  absent). Nothing claims the tree. **THIS INCLUDES THE NOT_OWNED VERDICT**: the
+  generic reclaim contract (disk-reclaim) treats a COMPLETE census read that names no
+  owner-bearing row as permissive `NOT_OWNED` — but a CLOSE asserts WHOSE claim row
+  carried it, and with no row behind it there is no authority to close under, so the
+  close path refuses. `NOT_OWNED` never carries a close.
 - `reason=claim-row-lacks-release` — **a row EXISTS but LACKS the fields**: the row is
   present and readable, yet it carries no `release_version` / `stage_tag` (or carries them
   with a value other than this lane's `<v>` / `<tag>`). The row was FOUND and did not
   qualify — a different fact from "no row", and the two must stay distinguishable in the
   receipt.
+- `reason=claim-row-stale` — the row EXISTS, names the right release, and still fails
+  on the head: its `head_sha` does not match the tree's HEAD (§S2-O2's re-read).
+
+**THE ROW IS NEVER SILENTLY REFRESHED.** A failing claim row refuses the close; the
+cure is the OWNING LANE re-writing its own row (or the operator's decision), never the
+executor papering over a mismatch.
 
 Ownership is NEVER attributed by tree name.
 ### THE RETIRE GATE'S OWNER-LIVENESS LEG (2026-12-20)
@@ -1147,14 +1169,18 @@ read-back) changes the action to `status=executor-receipted` and fills `kv_recei
 **THE ROW ID, AND WHAT TO PRINT WHEN IT IS UNKNOWN.** The predicate is keyed on the
 row's OWN `id` — never on a `meta_key`+`context_key` pair. The census row carries that
 `id` only when the census producer put it there. **WHEN THE CENSUS ROW CARRIES NO ID,
-THE EXECUTOR PRINTS THE RESOLUTION SELECT FIRST AND MARKS THE ACTION `id=unresolved`:**
+THE EXECUTOR PRINTS THE RESOLUTION SELECT ALONE, LABELED `statement-kind=resolution-select`,
+AND MARKS THE ACTION `id=unresolved` — ONE EXECUTABLE STATEMENT, never a SELECT and an
+UPDATE concatenated into a string no lane can run:**
 
 ```sql
 SELECT id FROM shared_context_metadata WHERE meta_key = 'wt.claim.<slug>' AND context_key = '<partition>';
-UPDATE shared_context_metadata SET meta_value = jsonb_set(meta_value,'{state}','"retired"') WHERE id = <row id> AND meta_key = 'wt.claim.<slug>';
 ```
 
-**A PREDICATE THAT IS NOT THE RUNBOOK'S SHAPE IS NEVER PRINTED** — no `meta_key`+
+The shape-B UPDATE (with the `<row id>` placeholder) rides the ACTION as
+`followup_statement` in the close record — it is printed as the action's statement
+(`statement-kind=retire-update`) only once the id is resolved. **A PREDICATE THAT IS
+NOT THE RUNBOOK'S SHAPE IS NEVER PRINTED** — no `meta_key`+
 `context_key` UPDATE, no bulk statement, no delete.
 
 **WHICH SHAPE, WHERE:** the closing lane's OWN rows -> SHAPE A (delete, one key per
@@ -1172,7 +1198,7 @@ One line per stage tree — a closed tree must be distinguishable from a vanishe
 ```text
 wt-stage-close: path=<path> version=<v> tag=<tag> tip=<sha8> git_head=<40hex> git_dirty=<true|false> build_at=<ISO-Z> build_tool=<tool> binary_sha256=<sha> fe_sha256=<sha> rb_source=<source> rc=<rc of git worktree remove> build-identity=<PROVEN|UNPROVEN> ownership-leg=<S2-O2|S2-O3(owner=<instance[:8]>,registry=<path>)>
 registry: before=<N> after=<M>
-wt-stage-kv: path=<path> action=retire-claim-row key=<meta_key> partition=<context_key|unresolved> id=<row id|unresolved> state-before=<state the row carried> executor=ens_db_repair_execute seat=maintenancer status=<pending-executor|executor-receipted> statement=<the SHAPE B statement>
+wt-stage-kv: path=<path> action=retire-claim-row key=<meta_key> partition=<context_key|unresolved> id=<row id|unresolved> state-before=<state the row carried> executor=ens_db_repair_execute seat=maintenancer status=<pending-executor|executor-receipted> statement-kind=<retire-update|resolution-select> statement=<ONE executable statement>
 ```
 
 **`build-identity` is mandatory on every close** — it is the verdict of the ATTRIBUTION
@@ -1189,9 +1215,11 @@ leg, not a restatement of the gate:
 N/M = `git worktree list --porcelain | grep -c '^worktree '`.
 
 **THE OWNERSHIP LEG IS NAMED ON THE RECEIPT** — so a reader can tell WHICH leg carried
-the close: `ownership-leg=S2-O2` (the claim row) or
-`ownership-leg=S2-O3(owner=<instance[:8]>,registry=<path>)` (the creator-gone leg).
-**THE LEG IS NEVER `-` AND NEVER NULL** — a close with no ownership leg named is an
+the close: `ownership-leg=S2-O2` **ONLY when the ordinary ownership gate cleared the
+close on an OWNER-BEARING census row** (the `OWNED_BY_DEAD_LANE` verdict — the row's
+lane is closed, the census read was COMPLETE, and at least one row NAMES the tree), or
+`ownership-leg=S2-O3(owner=<instance[:8]>,registry=<path>)` **ONLY when the creator-gone
+leg ESTABLISHED it**. **THE LEG IS NEVER `-` AND NEVER NULL** — a close with no ownership leg named is an
 incomplete receipt, so the executor REFUSES instead of removing anything:
 `wt-stage-refuse: path=<path> guard=S2 reason=ownership-leg-undetermined`.
 **`ownership-leg=S2-O1` IS NEVER EMITTED BY THE EXECUTOR** — S2-O1 is an OPERATOR check
@@ -1210,6 +1238,23 @@ wt-stage-kv-overdue: path=<path> key=<meta_key> state=active reason=kv-retire-ov
 
 That line goes to **STDERR**, and the close receipt records `kv_retire_overdue: true`
 (the removal succeeded, the retire did not). **THE DEBT IS VISIBLE, NEVER SILENT.**
+
+**THE RECEIPT RECONCILES THE STATIC CENSUS (2026-12-28).** The verification re-reads
+the SAME STATIC census file the actions were derived from, so one row can read
+`active` in it AND carry an executor receipt at the same time — the census file cannot
+see the `jsonb_set` the applying lane committed. An **executor-receipted action is NOT
+overdue**: overdue means STILL `pending-executor`. A receipted still-active row is
+recorded as
+
+```text
+wt-stage-kv-reconciled: path=<path> key=<meta_key> state=active reason=executor-receipted(<receipt>)
+```
+
+(never the overdue token), and the close receipt's `kv_retire_verification` field says
+WHICH it was: `executor-receipted` (a `--kv-receipt` covered the still-active rows),
+`pending-executor` (rows still active with NO receipt — the retire is OVERDUE),
+`settled` (nothing still active), or `unverified` (the census re-read itself failed —
+`kv_retire_overdue: null`).
 
 A refusal is:
 
