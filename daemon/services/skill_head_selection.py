@@ -1160,6 +1160,7 @@ def _resolve_rows(
             _row_generation(served_row),
             _row_id(head),
             _row_generation(head),
+            project_id,
             scope_class,
             direction,
             presence[0] if presence else "UNKNOWN",
