@@ -1972,7 +1972,22 @@ class TestF1OneSharedHeadElection:
     async def test_the_halves_elect_the_same_head_in_an_open_ab_group(self):
         """ACCEPTANCE (1) — under an open A/B group (>= 2 same-name
         active variants) the resolver's elected head and the guard's
-        elected head are THE SAME ROW."""
+        elected head are THE SAME ROW.
+
+        SCOPE OF THE ASSERTION (stated, not papered over): the repos
+        are passed EXPLICITLY to BOTH halves here — the guard gets
+        ``skill_repo`` + ``ab_test_repo``, and the resolver gets the
+        same ``skill_repo`` + ``ab_test_repo`` — because the belt (the
+        rule that makes the two halves agree under an open A/B group)
+        needs BOTH repositories. A caller that passes only one (or
+        none) gets NO belt on that side: the belt is SKIPPED, never
+        fabricated (pinned by
+        ``test_the_belt_is_skipped_when_the_ab_test_repo_is_absent``).
+        In the production call shape the resolver's callers do not yet
+        forward ``ab_test_repo`` — that call-site wiring is owned by a
+        separate module; this row pins the ELECTION RULE, not the
+        call-site wiring.
+        """
         family = _open_ab_family()
         stale = family["stale"]
         arm = family["arm"]
@@ -2115,11 +2130,146 @@ class TestF1OneSharedHeadElection:
         ]
         assert offenders == []
 
+    @pytest.mark.asyncio
+    async def test_the_belt_is_skipped_when_the_ab_test_repo_is_absent(self):
+        """THE NO-FABRICATION RULE, pinned on the SHARED election.
+
+        The belt (the open-A/B shadow filter) needs BOTH repositories.
+        With ``ab_test_repo=None`` it is SKIPPED ENTIRELY — the rows
+        are NOT shadow-guessed: the shared predicate admits them,
+        exactly as the guard half has always done when the seam is
+        half-wired.
+
+        NOTE (stated, not papered over): with the belt SKIPPED the two
+        halves do NOT necessarily elect the same row, and that is NOT
+        the belt's doing — it is the resolver's own ``active`` rule (an
+        ``ab_testing`` arm is never the head the resolver delivers),
+        which the guard half does not share (there the arm may be the
+        reference body the served body is compared against). The
+        soundness suite pins that complementarity. What this row pins
+        is the BELT: with the repos absent, NO row is excluded as
+        shadowed, on either half.
+        """
+        family = _open_ab_family()
+        stale = family["stale"]
+        arm = family["arm"]
+        variant = family["variant"]
+        rows = family["rows"]
+        skill_repo = family["skill_repo"]
+        ab_repo = family["ab_repo"]
+
+        # Precondition: the belt WOULD exclude both group rows.
+        from daemon.services.skill_deactivation import is_open_ab_shadowed
+
+        assert is_open_ab_shadowed(arm, skill_repo, ab_repo)[0] is True
+        assert is_open_ab_shadowed(variant, skill_repo, ab_repo)[0] is True
+
+        async def rows_provider(name: str, project_id: Any) -> list[Any]:
+            return rows
+
+        # ── the guard half, half-wired: the belt is SKIPPED ──────
+        report = await check_explicit_load_head(
+            served=arm,
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            rows_provider=rows_provider,
+            skill_repo=skill_repo,
+            ab_test_repo=None,
+        )
+        assert report.head_skill_id == arm.id
+
+        # ── the resolver half, half-wired: the belt is SKIPPED ───
+        # (the ACTIVE variant is admitted — with the belt it would be
+        # excluded and the head would fall back to the gen-0 clone).
+        resolution = resolve_for_serving(
+            "lane-disk-sweep",
+            PROJECT,
+            skill_repo,
+            rows=rows,
+            ab_test_repo=None,
+        )
+        assert resolution.head_row is not None
+        assert resolution.head_row.id == variant.id
+        assert resolution.head_row.id != stale.id
+
+        # ── the SAME resolver with the belt ON: the belt applies ──
+        with_belt = resolve_for_serving(
+            "lane-disk-sweep",
+            PROJECT,
+            skill_repo,
+            rows=rows,
+            ab_test_repo=ab_repo,
+        )
+        assert with_belt.head_row is not None
+        assert with_belt.head_row.id == stale.id
+
 
 class TestF2PreSelectionBody:
     """F2 — the BACKWARD case (a stale body this load WOULD have
     served) becomes DETECTABLE, and never produces a refusal of the
     served body."""
+
+    @pytest.mark.asyncio
+    async def test_one_load_bumps_the_mismatch_counter_at_most_once(self):
+        """THE COUNTER COUNTS LOADS, NOT OBSERVATIONS.
+
+        Two legs, one explicit load each:
+
+        * leg A — the pre-selection body IS the served body (the seam
+          hands the guard the very body it served) and BOTH are stale:
+          ONE physical staleness observed twice ⇒ the counter is 1;
+        * leg B — the pre-selection body is stale while the served body
+          IS the head (the BACKWARD case): the pre-selection
+          observation is the only evidence ⇒ the counter is 1.
+        """
+        stale = make_skill(
+            skill_id="row-gen0-stale",
+            generation=0,
+            content="# The stale body\n",
+        )
+        head_row = make_skill(
+            skill_id="row-gen3-head",
+            generation=3,
+            content="# The head body\n",
+        )
+        rows = [stale, head_row]
+
+        async def rows_provider(name: str, project_id: Any) -> list[Any]:
+            return rows
+
+        # ── leg A: served == pre-selection, both stale ───────────
+        reset_head_mismatch_total()
+        report_a = await check_explicit_load_head(
+            served=stale,
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            rows_provider=rows_provider,
+            pre_selection_body=stale,
+        )
+        assert report_a.outcome == OUTCOME_MISMATCH
+        # The pre-selection verdict is still REPORTED truthfully...
+        assert report_a.pre_selection_outcome == OUTCOME_MISMATCH
+        assert report_a.pre_selection_mismatch_kind == MISMATCH_GENERATION
+        # ... but the load is counted ONCE.
+        assert get_head_mismatch_total() == 1
+
+        # ── leg B: served is the head, the pre-selection body is stale
+        reset_head_mismatch_total()
+        report_b = await check_explicit_load_head(
+            served=head_row,
+            skill_name="lane-disk-sweep",
+            project_id=PROJECT,
+            load_class=LOAD_CLASS_DB_ROW,
+            rows_provider=rows_provider,
+            pre_selection_body=stale,
+        )
+        assert report_b.outcome == OUTCOME_MATCH
+        assert report_b.pre_selection_outcome == OUTCOME_MISMATCH
+        assert report_b.pre_selection_mismatch_kind == MISMATCH_GENERATION
+        assert get_head_mismatch_total() == 1
+        reset_head_mismatch_total()
 
     @pytest.mark.asyncio
     async def test_the_pre_selection_mismatch_is_reported_and_refusal_stays_none(
