@@ -59,8 +59,8 @@ TIMEOUT_BIN="${TIMEOUT_BIN:-timeout}"
 # (RED AT BASE 17a8b410ad too — the house-reliability pack grew
 # tests/test_executor_family_payload.sh without updating that file's accounting
 # constants).  They are NOT caused by the declaration and must NOT be counted
-# as a mutant signal.  They are also NOT in .agents/tester/QUARANTINE.md —
-# a separate follow-up, not this pack's business.
+# as a mutant signal.  They are now recorded in .agents/tester/QUARANTINE.md —
+# a separate follow-up row, not this pack's business.
 PREEXISTING_REDS="tests/unit/test_executor_family_retention_elements.py::test_assertion_names_have_no_duplicates_or_losses
 tests/unit/test_executor_family_retention_elements.py::test_line_accounting_reconciles"
 
