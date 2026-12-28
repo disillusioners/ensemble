@@ -933,6 +933,8 @@ class SkillInjectionService:
                 project_id=project_id,
                 load_class=load_class,
                 rows_provider=self._rows_for_name_all_scopes,
+                skill_repo=self._skill_repo,
+                ab_test_repo=self._ab_test_repo,
             )
         except Exception as e:  # noqa: BLE001 — never break the load
             logger.warning(
