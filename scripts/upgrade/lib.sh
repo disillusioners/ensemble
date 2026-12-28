@@ -13814,7 +13814,11 @@ _retention_liveness_holder() {
 # a UNIX epoch second (Linux /proc only).
 #   rc 0 — the epoch second is printed on stdout
 #   rc 1 — the pid is NOT running (no <proc_root>/<pid>) — the caller may
-#          treat the recorded pid as DEAD (NOT as a holder)
+#          treat the recorded pid as DEAD (NOT as a holder). PROVEN ONLY from a
+#          root whose btime is VALIDATED (see below): an absent pid may only
+#          be reported DEAD from a root whose btime is proven — otherwise the
+#          probe passes VACUOUSLY (SHOULD-6: an EMPTY proc root, or one whose
+#          stat carries no btime, can prove NOTHING at all)
 #   rc 2 — the start time is UNREADABLE/UNPARSEABLE (FAIL-CLOSED: the caller
 #          must NOT treat the pid as proven-recycled)
 #
@@ -13840,6 +13844,14 @@ _retention_pid_start_epoch() {
     case "$pid" in ''|*[!0-9]*) return 2 ;; esac
     [ -n "$proc_root" ] || proc_root="/proc"
     if [ ! -d "$proc_root" ] || [ ! -r "$proc_root" ]; then return 2; fi
+    # FAIL-CLOSED ROOT (SHOULD-6): the root's btime is PROVEN BEFORE any
+    # "this pid is absent -> DEAD" conclusion can be drawn. Without it the
+    # rc-1 path is a VACUOUS PASS: an EMPTY proc root (or one whose stat
+    # carries no btime) would report EVERY pid as dead, and the sweep would
+    # then reap on NO evidence at all. An unprovable root is rc 2
+    # (UNREADABLE / FAIL-CLOSED), never rc 1.
+    btime="$(awk '/^btime /{print $2; exit}' "$proc_root/stat" 2>/dev/null)"
+    case "$btime" in ''|*[!0-9]*) return 2 ;; esac
     stat_line="$(cat "$proc_root/$pid/stat" 2>/dev/null)" || stat_line=""
     [ -n "$stat_line" ] || return 1
     # (comm) may contain spaces/parens — split on the LAST ')'.
@@ -13848,8 +13860,6 @@ _retention_pid_start_epoch() {
     # field 22 == the 20th whitespace-separated field AFTER the ')' tail
     start_ticks="$(printf '%s\n' "$tail" | awk '{print $20}')"
     case "$start_ticks" in ''|*[!0-9]*) return 2 ;; esac
-    btime="$(awk '/^btime /{print $2; exit}' "$proc_root/stat" 2>/dev/null)"
-    case "$btime" in ''|*[!0-9]*) return 2 ;; esac
     hz="$(getconf CLK_TCK 2>/dev/null)"
     case "$hz" in ''|*[!0-9]*) hz=100 ;; esac
     printf '%s\n' "$(( btime + start_ticks / hz ))"
@@ -14252,7 +14262,25 @@ retention_evict() {
                             || _warn "retention: journal append FAILED for retention_refuse (dir-epoch-unknown, $_hrp_sname)"
                         continue
                     fi
-                    if [ "$_hrp_pstart" -le "$_hrp_dbound" ] 2>/dev/null; then
+                    # SHOULD-5 (FAIL-CLOSED COMPARISON): the start epoch MUST be
+                    # NUMERIC before it is compared with the dir bound. The old
+                    # shape (`[ "$_hrp_pstart" -le "$_hrp_dbound" ] 2>/dev/null`)
+                    # FELL THROUGH TO THE REAP when the comparison ERRORED: a
+                    # non-numeric start epoch makes the test fail (rc 2), the
+                    # 2>/dev/null HID the error, and the `if` treated the error
+                    # as "not the creator" — an UNREADABLE identity silently
+                    # became a REAP. The guard makes the error direction HOLD.
+                    case "$_hrp_pstart" in
+                        ''|*[!0-9]*)
+                            _warn "retention: HOLD $_hrp_sname — pid $_hrp_pid start epoch UNREADABLE (value='$_hrp_pstart'); refusing reap (fail-closed)"
+                            journal_history_append retention_refuse \
+                                "reason=pid-identity-unreadable dir=$_hrp_sname path=$_hrp_sdir pid=$_hrp_pid evictions=0" \
+                                >/dev/null 2>&1 \
+                                || _warn "retention: journal append FAILED for retention_refuse (pid-identity-unreadable, $_hrp_sname)"
+                            continue
+                            ;;
+                    esac
+                    if [ "$_hrp_pstart" -le "$_hrp_dbound" ]; then
                         # the process COULD be the creator — refuse
                         _warn "retention: HOLD $_hrp_sname — pid $_hrp_pid could be the creator (start=$_hrp_pstart <= dir bound=$_hrp_dbound); refusing reap"
                         journal_history_append retention_refuse \
@@ -14263,6 +14291,9 @@ retention_evict() {
                     fi
                     # RECYCLED pid: the owner started AFTER the dir was created
                     # → it is NOT the creator → it must NOT block the reap.
+                    # The conclusion is EXPLICIT here: the recycle verdict needs
+                    # start > bound, and the ONLY way past the guard above is a
+                    # numeric start that is strictly NEWER than the bound.
                     _log "retention: NOTE $_hrp_sname — pid $_hrp_pid is RECYCLED (start=$_hrp_pstart > dir bound=$_hrp_dbound); not the creator, reap proceeds"
                 fi
                 # rc 1 — the pid is NOT running: no creator, no holder.
@@ -14330,32 +14361,19 @@ retention_evict() {
         ptarget="no"; [ "$name" = "$tgt" ] && ptarget="yes"
         st_at="$(manifest_field "$name" staged_at 2>/dev/null)"
         [ -n "$st_at" ] || st_at="unknown"
-        # FIX-CONTRACT (b) — FAIL-CLOSED on a journal-append failure: a
-        # retention_evict row we could NOT write means the eviction is NOT
-        # durably recorded, so we do NOT evict. The dir SURVIVES (the
-        # semantics module C's pack pins) and the sweep CONTINUES with the
-        # other candidates. rc stays 0: this is the post-commit seat, which
-        # must never fail; over-retention is the safe direction. This mirrors
-        # stage.sh's fail-loud staged append (stage.sh:1192) IN SPIRIT — but
-        # WITHOUT exiting, because the stage seat may exit and this one may
-        # not. The pre-fix shape ("eviction still performed") was the
-        # fail-OPEN window: an unrecorded rm -rf is indistinguishable from a
-        # never-happened eviction.
-        if ! journal_history_append retention_evict \
-            "version=$name staged_at=$st_at reason=$cand_reason staged_row=$cand_staged pointer_target=$ptarget journal_current=$cur journal_previous=$prev" \
-            >/dev/null 2>&1; then
-            _warn "retention: HOLD $name — held: journal row append failed — refusing to evict without a journal record (fix-contract b)"
-            journal_history_append retention_pin_hold \
-                "held=$name reasons=journal-append-failed keep=$RETENTION_KEEP total=$total evictions=0" \
-                >/dev/null 2>&1 \
-                || _warn "retention: journal append FAILED for retention_pin_hold ($name — the journal path may be down entirely)"
-            continue
-        fi
         # PROVENANCE PRESERVATION (house-reliability-pack, (D)): before an evicted
         # payload is removed, copy its manifest.json to the house evidence root
         # <install_root>/data/evidence/retention-evict-<YYYYMMDD>/<name>.manifest.json
         # (derived from INSTALL_DIR, never hardcoded). If the manifest is missing
         # or the copy fails, REFUSE that eviction (fail closed).
+        #
+        # ORDERING (SHOULD-3): this block runs BEFORE the `retention_evict`
+        # journal append. The OLD order (append first, provenance check after)
+        # left a FALSE `retention_evict` row beside the `retention_refuse` row
+        # of a REFUSED eviction — and promote.sh's absent-target guidance tells
+        # operators to READ those rows to learn whether retention removed a dir.
+        # A refusal must therefore emit ONLY the refuse row: the evict row is
+        # the record of a REMOVAL, and a refusal removes nothing.
         _hrp_evict_dir="$rel/$name"
         _hrp_manifest="$_hrp_evict_dir/manifest.json"
         if [ -f "$_hrp_manifest" ]; then
@@ -14386,6 +14404,27 @@ retention_evict() {
                 "reason=manifest-missing version=$name path=$p evictions=0" \
                 >/dev/null 2>&1 \
                 || _warn "retention: journal append FAILED for retention_refuse (manifest-missing, $name)"
+            continue
+        fi
+        # FIX-CONTRACT (b) — FAIL-CLOSED on a journal-append failure: a
+        # retention_evict row we could NOT write means the eviction is NOT
+        # durably recorded, so we do NOT evict. The dir SURVIVES (the
+        # semantics module C's pack pins) and the sweep CONTINUES with the
+        # other candidates. rc stays 0: this is the post-commit seat, which
+        # must never fail; over-retention is the safe direction. This mirrors
+        # stage.sh's fail-loud staged append (stage.sh:1192) IN SPIRIT — but
+        # WITHOUT exiting, because the stage seat may exit and this one may
+        # not. The pre-fix shape ("eviction still performed") was the
+        # fail-OPEN window: an unrecorded rm -rf is indistinguishable from a
+        # never-happened eviction.
+        if ! journal_history_append retention_evict \
+            "version=$name staged_at=$st_at reason=$cand_reason staged_row=$cand_staged pointer_target=$ptarget journal_current=$cur journal_previous=$prev" \
+            >/dev/null 2>&1; then
+            _warn "retention: HOLD $name — held: journal row append failed — refusing to evict without a journal record (fix-contract b)"
+            journal_history_append retention_pin_hold \
+                "held=$name reasons=journal-append-failed keep=$RETENTION_KEEP total=$total evictions=0" \
+                >/dev/null 2>&1 \
+                || _warn "retention: journal append FAILED for retention_pin_hold ($name — the journal path may be down entirely)"
             continue
         fi
         _log "retention: evicting $name (staged $st) — $cand_reason (staged_row=$cand_staged)"
