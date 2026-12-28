@@ -5,9 +5,14 @@ route sonic · THREE modules in FOUR merge-order slots (slot 3 = module m-f2's S
 
 - Integration branch (the lane worktree): `feature/test-debt-followup-f2-repin-registry`
 - Worktree: `/home/nea/ensemble-src-wt-test-debt-followup`
-- Base: `d2a657f5d1a30a6ef320a13ba7c56edb4da3237b` (= `origin/latest`, re-verified unchanged immediately before the push)
-- Merged tip (before this handoff commit): `2dacef6f8ac8b11382491f05e239d7f58dc2c6c7`
-- Diff range: `d2a657f5d..2dacef6f8` (4 files, +138 / -14)
+- Base: `d2a657f5d1a30a6ef320a13ba7c56edb4da3237b` (= `origin/latest` at lane open)
+- FINALIZE: `origin/latest` **ADVANCED during the lane** (`d2a657f5d` -> `a93e52b25`; the unrelated
+  ari-room prompt-bullet lane). It was absorbed with `merge --no-ff` as `8f1d7bfed` — it touches NONE of
+  this lane's four files and NONE of the pinned subject — and EVERY measurement in this handoff was
+  RE-RUN on the absorbed tip (24 passed / 57 passed / PASS=33 FAIL=0 rc 0 / 140 passed 0 failed rc 0).
+- Merged tip (lane content, after the FINALIZE absorb): `8f1d7bfede285a878dc7e47682812e69142ae061`
+- Diff range: `d2a657f5d..8f1d7bfed` — this lane's 4 files, +138 / -14 (the absorb brings the ari-room
+  lane's 4 files, none of which this lane touched)
 
 | slot | module branch | module commit(s) | merge | files |
 |---|---|---|---|---|
@@ -146,6 +151,15 @@ every mutant's signal" — is GONE (0 occurrences): the row now states that thos
 re-pin (`879e6c75e`, merged `efb7d45ff`), that the QUARANTINE row now lives under `## Resolved (history)`, and
 that the retained subtraction list is a DELIBERATE NO-OP with its reasoning and its honest residual.
 
+**FINALIZE — the remote advanced during the lane and was absorbed.** `origin/latest` moved
+`d2a657f5d` -> `a93e52b25` (the unrelated ari-room prompt-bullet lane: `agents/ari/tools_note.md`,
+`agents/.prompt-artifacts.sha256`, a new `tests/unit/agents/test_ari_room_tools_note_completeness.py`,
+and its own handoff). It touches NONE of this lane's four files and NONE of the pinned subject
+(`tests/test_executor_family_payload.sh` and `scripts/upgrade/executor_family.sh` are byte-identical
+across the absorb), so the merge was CLEAN. Every measurement in this handoff was RE-RUN on the
+absorbed tip `8f1d7bfed`: retention-elements **24 passed**, declaration units **57 passed**, mutation
+pack **PASS=33 FAIL=0** (rc 0, `real " - " ids count=9`), payload pack **140 passed / 0 failed** (rc 0).
+
 **BEFORE / AFTER (measured on this tree, quoted verbatim):**
 
 | measure | base `d2a657f5d` | final `2dacef6f8` | delta |
@@ -219,7 +233,8 @@ that the retained subtraction list is a DELIBERATE NO-OP with its reasoning and 
   convention, since the row's own commit necessarily moves the tip.
 - **The line-accounting pin is now a SIX-term sum.** A future lane that adds a post-merge lane must add a named
   bucket; the accounting REDS otherwise (the intended behaviour) and the failure message now names six terms.
-- **Merge seams: four `merge --no-ff` merges, all CLEAN, zero conflicts** (disjoint files per module; slot 3's
+- **Merge seams: FIVE `merge --no-ff` merges, all CLEAN, zero conflicts** (four module slots + the
+  FINALIZE absorb of the advanced `origin/latest`) (disjoint files per module; slot 3's
   comment-only edit was made ON TOP of the merged tip by the same module owner, so it could not collide). The
   only cross-module dependencies were DATA (ITEM 3 needed wave 1's measured numbers; slot 3 needed ITEM 2's
   outcome) — both resolved by the two-wave split plus one same-owner second commit, never by guessing.
@@ -230,7 +245,7 @@ that the retained subtraction list is a DELIBERATE NO-OP with its reasoning and 
 
 ## How to verify
 
-Run from the merged tree (`/home/nea/ensemble-src-wt-test-debt-followup` OR any checkout at `2dacef6f8`):
+Run from the merged tree (`/home/nea/ensemble-src-wt-test-debt-followup` OR any checkout at `8f1d7bfed`):
 
     # 1. retention-elements suite — expect "24 passed" (was "2 failed, 22 passed" at base)
     PYTHONDONTWRITEBYTECODE=1 /home/nea/ensemble-src/.venv/bin/python -m pytest \
@@ -313,5 +328,5 @@ and both mutants' semantics were measured in the plan, not discovered in the cod
 attribution was derived from the git graph in the plan (the `fd4acbaf1` merge's two sides measured at 704 and
 854 lines) rather than guessed. The two genuine couplings were DATA couplings (ITEM 3 needed wave 1's measured
 numbers; slot 3 needed ITEM 2's outcome) and both were resolved by the wave split plus one same-owner second
-commit — never by a guess. One module round-trip was NOT needed: no merge conflict occurred (all four merges
+commit — never by a guess. One module round-trip was NOT needed: no merge conflict occurred (all five merges
 were clean) and no module had to be bounced.
