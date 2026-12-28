@@ -156,6 +156,32 @@ def _human_bytes(value: Any) -> str:
     return f"{size:.1f} TiB"
 
 
+def _verdict_measurement(verdict: Any) -> tuple[float | None, int | None]:
+    """The verdict's MEASURED fields — carried through, NEVER laundered.
+
+    ``used_ratio`` / ``avail_bytes`` are MEASUREMENTS. A verdict that
+    carries none (the evaluator could not read the filesystem) keeps
+    that ABSENCE: a 0.0/0 pair is the SHAPE of a clean reading, never
+    a failed one — so ``None`` stays ``None`` and the board card says
+    "NOT MEASURED" instead of "0.0% used".
+
+    A value that is present but unparseable counts as ABSENT.
+    """
+    used_ratio = getattr(verdict, "used_ratio", None)
+    if used_ratio is not None:
+        try:
+            used_ratio = float(used_ratio)
+        except (TypeError, ValueError):
+            used_ratio = None
+    avail_bytes = getattr(verdict, "avail_bytes", None)
+    if avail_bytes is not None:
+        try:
+            avail_bytes = int(avail_bytes)
+        except (TypeError, ValueError):
+            avail_bytes = None
+    return used_ratio, avail_bytes
+
+
 def _human_age(seconds: Any) -> str:
     """An age in seconds as a short human string."""
     try:
@@ -949,14 +975,21 @@ def _board_service(manager: Any) -> Any:
 
 def _board_body(result: dict, verdict: Any = None) -> str:
     """The board card body (the attribution findings)."""
-    try:
-        used_ratio = float(getattr(verdict, "used_ratio", 0.0) or 0.0)
-    except (TypeError, ValueError):
-        used_ratio = 0.0
+    used_ratio, _avail_bytes = _verdict_measurement(verdict)
     level = str(getattr(verdict, "level", "") or "")
+    if used_ratio is None:
+        # NO MEASUREMENT: the verdict carries no reading (the evaluator
+        # could not read the filesystem). It NEVER prints "0.0% used" —
+        # a 0.0/0 pair is the SHAPE of a clean reading, never a failed
+        # one.
+        measurement = (
+            "NOT MEASURED (the evaluator could not read the filesystem)"
+        )
+    else:
+        measurement = f"{used_ratio * 100:.1f}% used"
     lines = [
         "disk owner tap — temporary artefacts at or above the size floor.",
-        f"verdict: {level or 'unknown'} — {used_ratio * 100:.1f}% used.",
+        f"verdict: {level or 'unknown'} — {measurement}.",
         "",
     ]
     notices = result.get("notices_sent") or []
