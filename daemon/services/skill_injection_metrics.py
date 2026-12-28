@@ -248,3 +248,91 @@ def reset_declaration_excluded_total() -> None:
     global _total_declaration_excluded
     with _lock:
         _total_declaration_excluded = 0
+
+# ─── P6 — THE AUTO-LOAD DROP (F4) ────────────────────────────────
+#
+# The P6 auto-load render boundary (:mod:`daemon.services.context_messages`)
+# DROPS rows: a typed refusal from the S1 resolver, or a row that carries
+# no renderable body.  Fail-closed stays fail-closed; this counter makes
+# the drop VISIBLE (one event, one count — the non-servable TRIPWIRE drop
+# is counted by :func:`record_deactivated_served` and is NOT counted here).
+
+#: An auto-load row was DROPPED at the P6 render boundary — the agent
+#: did NOT receive that skill.
+AUTO_LOAD_DROPPED_TOTAL: str = "skill_autoload_dropped_total"
+
+_auto_load_dropped_total: int = 0
+_auto_load_dropped_by_reason: dict[str, int] = {}
+
+
+def record_auto_load_dropped(
+    *,
+    skill_name: str | None = None,
+    scope: str | None = None,
+    reason: str | None = None,
+    detail: str | None = None,
+) -> None:
+    """Record one auto-load row dropped at the P6 render boundary.
+
+    The body was NOT rendered (fail-closed).  Whole-body guarded —
+    observability must never break message assembly.  Never raises.
+    The drop-site WARNING (the operator-visible F4 line) is emitted by
+    the caller; this entry point owns the COUNT and the sink fan-out.
+    """
+    global _auto_load_dropped_total
+    try:
+        token = str(reason or "auto_load_refused_by_head_selection")
+        with _lock:
+            _auto_load_dropped_total += 1
+            _auto_load_dropped_by_reason[token] = (
+                _auto_load_dropped_by_reason.get(token, 0) + 1
+            )
+            new_total = _auto_load_dropped_total
+        logger.info(
+            "%s=%d skill_name=%s scope=%s reason=%s",
+            AUTO_LOAD_DROPPED_TOTAL,
+            new_total,
+            skill_name or "-",
+            scope or "-",
+            token,
+        )
+        sink = _sink
+        if sink is not None:
+            try:
+                sink(
+                    {
+                        "metric": AUTO_LOAD_DROPPED_TOTAL,
+                        "value": 1,
+                        "total": new_total,
+                        "skill_name": skill_name,
+                        "scope": scope,
+                        "reason": token,
+                        "detail": detail,
+                    }
+                )
+            except Exception:  # pragma: no cover — sink must not break caller
+                pass
+    except Exception as e:  # pragma: no cover — observability never breaks
+        logger.debug(
+            "skill-injection servability counter failed (non-fatal): %s", e
+        )
+
+
+def get_auto_load_dropped_total() -> int:
+    """Current P6 auto-load drop total (test/observability read)."""
+    with _lock:
+        return _auto_load_dropped_total
+
+
+def get_auto_load_dropped_by_reason() -> dict[str, int]:
+    """The per-reason breakdown of the P6 auto-load drops."""
+    with _lock:
+        return dict(_auto_load_dropped_by_reason)
+
+
+def reset_auto_load_dropped_total() -> None:
+    """Zero the P6 auto-load drop counters (test seam)."""
+    global _auto_load_dropped_total
+    with _lock:
+        _auto_load_dropped_total = 0
+        _auto_load_dropped_by_reason.clear()

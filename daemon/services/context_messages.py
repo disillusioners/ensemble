@@ -75,7 +75,14 @@ from .skill_identity_dedupe import (
     strip_duplicate_skill_sections,
     turn1_skill_dedup_enabled,
 )
-from .skill_injection_metrics import record_deactivated_served
+from .skill_injection_metrics import (
+    AUTO_LOAD_DROPPED_TOTAL,
+    get_auto_load_dropped_by_reason,
+    get_auto_load_dropped_total,
+    record_auto_load_dropped,
+    record_deactivated_served,
+    reset_auto_load_dropped_total,
+)
 from .skill_head_selection import (
     ACTION_REFUSE,
     resolve_for_serving,
@@ -2167,11 +2174,48 @@ async def _stale_skill_marker(_skill: Any, manager: Any) -> str | None:
         return None
 
 
+# ─── P6 — THE AUTO-LOAD DROP OBSERVABILITY (F4) ──────────────────
+#
+# Fail-closed is NOT silent.  The COUNTER machinery lives in
+# ``daemon/services/skill_injection_metrics.py`` (the codebase's home
+# for this shape: lock-guarded totals, record_*, get_*, reset_*).  This
+# module keeps the drop-site WARNING (F4 — the operator-visible line is
+# the point) and the seam-local reason tokens; the recorder is called
+# from the drop site.
+
+#: Drop reason: the S1 resolver returned a TYPED REFUSAL.  The
+#: refusal's OWN token (``resolution.reason``) is the reason that is
+#: recorded — never a "not found" story.
+AUTO_LOAD_DROP_REASON_REFUSED: str = "auto_load_refused_by_head_selection"
+
+#: Drop reason: the row carries no renderable body, so nothing could
+#: be rendered for it.
+AUTO_LOAD_DROP_REASON_NO_BODY: str = "auto_load_row_without_body"
+
+#: Drop reason: the skill REPOSITORY could not be resolved, so the
+#: head-preference guard could not evaluate the family AT ALL.  A
+#: refusal that follows names a missing HEAD; this token names the
+#: ACTUAL cause.
+AUTO_LOAD_DROP_REASON_NO_REPO: str = "auto_load_guard_repository_unresolved"
+class _AutoLoadSelection(NamedTuple):
+    """The outcome of the P6 head-preferred selection.
+
+    ``row`` is the row to RENDER (``None`` → the row is DROPPED).
+    ``reason`` is the stable reason token of a drop and ``detail`` the
+    operator-facing explanation of it (both empty when nothing was
+    dropped).
+    """
+
+    row: Any = None
+    reason: str = ""
+    detail: str = ""
+
+
 async def _head_preferred_auto_load_row(
     skill: Any,
     project_id: str | None,
     manager: Any,
-) -> Any:
+) -> _AutoLoadSelection:
     """The row to RENDER at the auto-load boundary — the ACTIVE HEAD when
     the auto-load row is behind it.
 
@@ -2181,17 +2225,24 @@ async def _head_preferred_auto_load_row(
     owns the algorithm, the class registry and the typed refusals.
 
     * the resolver says ``SERVE_HEAD`` -> the head is rendered;
-    * the resolver REFUSES (a typed refusal) -> ``None`` is returned
-      and the caller skips the row;
+    * the resolver REFUSES (a typed refusal) -> the SELECTION carries
+      NO row; the caller DROPS the row (fail-closed) and reports the
+      refusal through the P6 drop ledger (the operator-visible line
+      and the counter);
     * anything else -> the row we had is rendered unchanged.
 
     The resolver NEVER raises out of a serving path; this adapter wraps
     it anyway, so a fault in the selection layer degrades to "render
     what we had" rather than breaking message assembly.
+
+    Returns:
+        The :class:`_AutoLoadSelection` — the row to render plus the
+        reason token / detail of a drop (empty when nothing was
+        dropped).
     """
     name = (getattr(skill, "name", "") or "").strip()
     if not name:
-        return skill
+        return _AutoLoadSelection(row=skill)
     repo = None
     try:
         clone_service = getattr(manager, "_skill_clone_service", None)
@@ -2202,6 +2253,21 @@ async def _head_preferred_auto_load_row(
             repo = getattr(manager, "_skill_repo", None)
     except Exception:  # noqa: BLE001 — the seam degrades
         repo = None
+    if repo is None:
+        # The guard CANNOT evaluate the family: the resolver sees an
+        # EMPTY family and may refuse a destructive name for a reason
+        # that describes a missing HEAD.  Say so, loudly, and name WHAT
+        # could not be resolved — never a "not found" story.
+        logger.warning(
+            "[ContextMessages] AUTO-LOAD GUARD DEGRADED — the skill "
+            "repository could not be resolved: name=%s scope=%s (neither "
+            "manager._skill_clone_service._skill_repo nor "
+            "manager._skill_repo resolved) — the head-preference guard "
+            "could NOT evaluate the family; a refusal it returns names a "
+            "missing HEAD, not this missing repository.",
+            name,
+            project_id or "-",
+        )
     try:
         resolution = await asyncio.to_thread(
             resolve_for_serving,
@@ -2217,19 +2283,26 @@ async def _head_preferred_auto_load_row(
             name,
             e,
         )
-        return skill
+        return _AutoLoadSelection(row=skill)
     if resolution is None:
-        return skill
+        return _AutoLoadSelection(row=skill)
     if resolution.action == ACTION_REFUSE:
-        logger.warning(
-            "[ContextMessages] REFUSING to render '%s': %s",
-            name,
-            resolution_envelope(resolution) or "-",
-        )
-        return None
+        detail = resolution_envelope(resolution) or ""
+        s1_reason = (getattr(resolution, "reason", "") or "").strip()
+        if repo is None:
+            # The refusal describes a missing HEAD; the ACTUAL cause is
+            # the repository that could not be resolved.  Name both.
+            reason = AUTO_LOAD_DROP_REASON_NO_REPO
+            detail = (
+                f"{detail} [the skill repository was not resolved, so the "
+                f"family was never evaluated; s1_reason={s1_reason or '-'}]"
+            ).strip()
+        else:
+            reason = s1_reason or AUTO_LOAD_DROP_REASON_REFUSED
+        return _AutoLoadSelection(row=None, reason=reason, detail=detail)
     if resolution.row is not None:
-        return resolution.row
-    return skill
+        return _AutoLoadSelection(row=resolution.row)
+    return _AutoLoadSelection(row=skill)
 
 
 async def _build_auto_load_block(
@@ -2304,13 +2377,37 @@ async def _build_auto_load_block(
         # apply here too.  The ONE resolver
         # (:func:`daemon.services.skill_head_selection.resolve_for_serving`)
         # owns the decision; this block only adapts it.
-        _skill = await _head_preferred_auto_load_row(
+        _served_name = (getattr(_skill, "name", "") or "").strip()
+        _selection = await _head_preferred_auto_load_row(
             _skill, project_id, manager
         )
-        if _skill is None:
+        if _selection.row is None:
             # A typed refusal (the only head is another project's body,
             # or no head and no verified body): the row is NOT rendered.
+            # Fail-closed stays fail-closed — but the drop is now
+            # OBSERVABLE: the recorder (in skill_injection_metrics) bumps
+            # the counter, and THIS module emits ONE operator-visible
+            # WARNING naming the skill, the scope and the ACTUAL reason.
+            _reason_token = _selection.reason or AUTO_LOAD_DROP_REASON_REFUSED
+            record_auto_load_dropped(
+                skill_name=_served_name,
+                scope=project_id,
+                reason=_reason_token,
+                detail=_selection.detail,
+            )
+            logger.warning(
+                "[ContextMessages] %s=%d AUTO-LOAD ROW DROPPED — the agent "
+                "did NOT receive this skill (fail-closed): skill_name=%s "
+                "scope=%s reason=%s detail=%s",
+                AUTO_LOAD_DROPPED_TOTAL,
+                get_auto_load_dropped_total(),
+                _served_name or "-",
+                project_id or "-",
+                _reason_token,
+                _selection.detail or "-",
+            )
             continue
+        _skill = _selection.row
         _content = (getattr(_skill, "content", "") or "").strip()
         if _content:
             _al_name = (getattr(_skill, "name", "") or "").strip()
@@ -2330,6 +2427,29 @@ async def _build_auto_load_block(
             al_sections.append(f"{_al_header}\n\n{_content}")
             if _al_name:
                 al_trackable_names.append(_al_name)
+        else:
+            # A row that CANNOT be served: it carries no renderable
+            # body, so the agent gets NOTHING for it.  The block was
+            # silent about that — say so (the agent-visible content is
+            # unchanged: the row is simply absent).  The recorder bumps
+            # the counter; this module emits the operator-visible line.
+            record_auto_load_dropped(
+                skill_name=(getattr(_skill, "name", "") or "").strip(),
+                scope=project_id,
+                reason=AUTO_LOAD_DROP_REASON_NO_BODY,
+                detail="the auto-load row carries no renderable body",
+            )
+            logger.warning(
+                "[ContextMessages] %s=%d AUTO-LOAD ROW DROPPED — the agent "
+                "did NOT receive this skill (fail-closed): skill_name=%s "
+                "scope=%s reason=%s detail=%s",
+                AUTO_LOAD_DROPPED_TOTAL,
+                get_auto_load_dropped_total(),
+                (getattr(_skill, "name", "") or "").strip() or "-",
+                project_id or "-",
+                AUTO_LOAD_DROP_REASON_NO_BODY,
+                "the auto-load row carries no renderable body",
+            )
     if not al_sections:
         return None
     al_body = "\n\n---\n\n".join(al_sections)
@@ -3635,6 +3755,15 @@ __all__ = [
     "blueprint_scope_trim_enabled",
     # Phase 1a M4 — per-rule fail-open counters
     "blueprint_scope_rule_counts",
+    # P6 — the auto-load DROP ledger (F4): a row the auto-load render
+    # boundary refused to deliver is observable, never silent.
+    "AUTO_LOAD_DROPPED_TOTAL",
+    "AUTO_LOAD_DROP_REASON_REFUSED",
+    "AUTO_LOAD_DROP_REASON_NO_BODY",
+    "AUTO_LOAD_DROP_REASON_NO_REPO",
+    "get_auto_load_dropped_total",
+    "get_auto_load_dropped_by_reason",
+    "reset_auto_load_dropped_totals",
     # Async orchestrator
     "assemble_context_messages",
 ]
