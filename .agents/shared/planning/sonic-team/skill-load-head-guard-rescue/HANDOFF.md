@@ -120,7 +120,8 @@ pass) · `c297b9926` -> `f4eff8b31` (Feature C, the S1 resolver). The three docs
 `tests/unit/services/test_skill_head_belt_at_call_sites.py` (NEW).
 
 **Phase 4 — ROUND 4/5, the final review findings:**
-**R7 `sghr-r7-m14-hardening`** (`5b1a1a3c2` -> `62848cda4`, merged as `8defeef5c`): the M14/M15
+**R7 `sghr-r7-m14-hardening`** (`b8f46b448` -> `62848cda4`, merged as `8defeef5c`; `b8f46b448` is R7's
+SOLE PARENT — the true fork point — and `git diff b8f46b448..8defeef5c` is ONE test file, +63/-25): the M14/M15
 hardening — the mutation leg's copy fork and the timeout ordering pin.
 **R8 `sghr-r8-docstring`** (`23d2953b1` -> `4576d4a18`): the guard module's docstring rewritten to
 describe the M14 design instead of the pre-M14 one (docstring-only, proven by an AST comparison with
@@ -788,8 +789,11 @@ so **no module star-imports the guard module** (which is why the defect was late
 agreement guard now covers `daemon.services.skill_load_head_guard` as well as `context_messages`,
 and EACH module has a **star-import binding test** (`exec("from ... import *", ns)` into a fresh
 namespace, then every `__all__` name must be bound) plus a **source-vs-runtime `__all__` agreement**
-assertion; the two typo names also carry their own regression pins. The guard file is **9 tests**
-and the guard module's own suite is **3** — **12 passed** on the developer's re-run.
+assertion; the two typo names also carry their own regression pins. The guard file is **9 tests —
+FIVE targeting `context_messages` (`:133`, `:150`, `:164`, `:181`, `:216`) and FOUR targeting
+`skill_load_head_guard` (`:234`, `:251`, `:261`, `:267`)** — and the unit's other suite,
+`test_skill_injection_no_unwrapped_repo_reads.py`, is **3** — **12 passed** on the developer's
+re-run.
 **The `__all__` figures quoted elsewhere in this handoff (59 / 113 / 54 / 92) are about
 `context_messages`, NOT about this module** — measured and re-derived at the code tip, and correct for
 that module.
@@ -835,9 +839,12 @@ that module.
 11. **A body-less skill logs a WARNING per message assembly** (drop-path logging is sanctioned by the
     brief; no dedupe/rate-limit was added).
 12. **ELEVEN pre-existing reds are NOT fixed and NOT re-pinned** (C4). Identical in count and cause on
-    `origin/latest` — the tester leg's 42-suite extended comparison puts the count at **5 red suites
-    / 9 red nodes**, with the failing node-id sets IDENTICAL on base and tip (TIP-only ∅, BASE-only
-    ∅). The node ids are listed in "How to verify" above. The three suites this unit's own 37-suite
+    `origin/latest` — **HISTORICAL measurement**: the tester leg's 42-suite extended comparison, on
+    the base `b860158b1` against the tip `c125de972`, put the count at **5 red suites / 9 red
+    nodes**, with the failing node-id sets IDENTICAL on base and tip (TIP-only ∅, BASE-only ∅). The
+    CURRENT count — **7 red suites / 11 red nodes** — is the developer's own 61-suite re-measurement on
+    the base `1c43437e` against the tip `3dd5efe5b` (also TIP-only ∅, BASE-only ∅), and the two extra
+    reds are attributed below. The node ids are listed in "How to verify" above. The three suites this unit's own 37-suite
     set saw were:
     - `tests/unit/services/disk_watchdog/test_skill_head_guard.py` — **2 failed, 17 passed**: the
       refusal text is `'refused: host facts unresolved - protected set unknown (fail-closed; no
@@ -1060,7 +1067,84 @@ is exactly the unit's new tests (170 in the first phase + 46 in the fix round) a
 
 
 **THE FIRM BAR — MEASURED BY SET, NOT BY COUNT (the independent tester leg, instance `6d3d4b47`).**
-The tester ran a **42-suite EXTENDED set** — this unit's 37-suite set **PLUS FIVE**: the three
+**THE COMPARISON SET'S LITERAL MEMBERSHIP — PUBLISHED, SO IT NEVER HAS TO BE RE-DERIVED.**
+The unit's central claim is "zero new failures, measured BY SET", and that claim is only reproducible if
+the set is written down. The **61-suite comparison set** is exactly these 61 paths:
+
+  - `tests/services/test_skill_evolution_service.py`
+  - `tests/test_chart_image_delivery_e2e.py`
+  - `tests/tools/test_skill_id_verbatim_contract.py`
+  - `tests/unit/agents/test_aegis_security_family.py`
+  - `tests/unit/agents/test_ba_agent.py`
+  - `tests/unit/agents/test_futurer_agent.py`
+  - `tests/unit/routers/test_skill_patch_dual_column.py`
+  - `tests/unit/routers/test_skills.py`
+  - `tests/unit/services/disk_watchdog/test_alert_no_measurement.py`
+  - `tests/unit/services/disk_watchdog/test_measurement_age.py`
+  - `tests/unit/services/disk_watchdog/test_measurement_age_chain.py`
+  - `tests/unit/services/disk_watchdog/test_owner_tap_golden.py`
+  - `tests/unit/services/disk_watchdog/test_reason_age.py`
+  - `tests/unit/services/disk_watchdog/test_sampler_dead_branch_gone.py`
+  - `tests/unit/services/disk_watchdog/test_service_no_fake_zero.py`
+  - `tests/unit/services/disk_watchdog/test_skill_head_guard.py`
+  - `tests/unit/services/disk_watchdog/test_stage_tree_leg.py`
+  - `tests/unit/services/disk_watchdog/test_verdict_none_consumers.py`
+  - `tests/unit/services/disk_watchdog/test_verdict_reading_age.py`
+  - `tests/unit/services/disk_watchdog/test_verdict_view_age.py`
+  - `tests/unit/services/test_context_messages_all_agreement.py`
+  - `tests/unit/services/test_context_messages_refusal_observability.py`
+  - `tests/unit/services/test_context_messages_stable_id.py`
+  - `tests/unit/services/test_context_module_split.py`
+  - `tests/unit/services/test_d1_seam_langgraph_2013_mimic.py`
+  - `tests/unit/services/test_destructive_marker_spec.py`
+  - `tests/unit/services/test_guard_log_arity.py`
+  - `tests/unit/services/test_skill_class_registry.py`
+  - `tests/unit/services/test_skill_guard_composed.py`
+  - `tests/unit/services/test_skill_head_belt_at_call_sites.py`
+  - `tests/unit/services/test_skill_head_guard_soundness.py`
+  - `tests/unit/services/test_skill_head_selection.py`
+  - `tests/unit/services/test_skill_injection_capability_gate.py`
+  - `tests/unit/services/test_skill_injection_metrics.py`
+  - `tests/unit/services/test_skill_injection_no_unwrapped_repo_reads.py`
+  - `tests/unit/services/test_skill_injection_prefix_probe.py`
+  - `tests/unit/services/test_skill_injection_servable_predicate.py`
+  - `tests/unit/services/test_skill_lineage_head.py`
+  - `tests/unit/services/test_skill_load_head_guard.py`
+  - `tests/unit/services/test_w5_claim_order_wc_wake.py`
+  - `tests/unit/test_anomaly_report_duty_prompts.py`
+  - `tests/unit/test_ari_tools_note_budget.py`
+  - `tests/unit/test_baseline_prop_registration_agreement.py`
+  - `tests/unit/test_blueprint_scope.py`
+  - `tests/unit/test_context_messages.py`
+  - `tests/unit/test_disk_class_budget.py`
+  - `tests/unit/test_project_skill_source_phase4_wiring.py`
+  - `tests/unit/test_question_deferred_pause_callback.py`
+  - `tests/unit/test_question_deferred_pause_edge_cases.py`
+  - `tests/unit/test_skill_ab_stall_traffic_predicate.py`
+  - `tests/unit/test_skill_capture_killswitch.py`
+  - `tests/unit/test_skill_clone_service.py`
+  - `tests/unit/test_skill_corrective_generation_allocation.py`
+  - `tests/unit/test_skill_dual_column_live_writer.py`
+  - `tests/unit/test_skill_evolution_lane_gate.py`
+  - `tests/unit/test_skill_evolution_non_servable_guard.py`
+  - `tests/unit/test_skill_fix_burst_guard.py`
+  - `tests/unit/test_skill_metrics_capture_lane_off_seam.py`
+  - `tests/unit/test_skill_stale_deactivation.py`
+  - `tests/unit/test_skill_write_pair_unchecked_single_caller.py`
+  - `tests/unit/test_stage_tree_lifecycle_docs.py`
+
+**Its composition, spelled out:** this unit's **37-suite** relevant set (the 31 pre-existing suites
+listed in the table below plus this unit's own suites, of which the 11 NEW ones are in the 11-suite
+table) **PLUS FIVE** — the three pre-existing coverage suites the lane's own set had omitted
+(`test_skill_evolution_lane_gate.py`, `test_skill_metrics_capture_lane_off_seam.py`,
+`test_skill_evolution_non_servable_guard.py`) plus the two of this unit's own eleven suites that were
+not in the 37-suite set — **PLUS the nine disk-watchdog files the sixth advance touched** — **PLUS the
+ninth advance's own touched e2e file** (`tests/test_chart_image_delivery_e2e.py`). **The 11 unit suites
+are ABSENT on the base** (they are new in this unit), which is why the base runs 50 of the 61 and the
+tip runs all 61 ✓.
+
+**THE 61-SUITE COMPARISON SET** (the tables below are its result; its literal membership is published
+in "How to verify"). It is this unit's 37-suite set **PLUS FIVE**: the three
 pre-existing coverage suites the lane's own set had omitted (`test_skill_evolution_lane_gate.py`,
 `test_skill_metrics_capture_lane_off_seam.py`, `test_skill_evolution_non_servable_guard.py`) **plus
 the two of this unit's own eleven suites that were not in the 37-suite set**. The composition is
@@ -1075,8 +1159,11 @@ on **BOTH** trees:
 **The comparison set is the 60-suite set PLUS the ninth advance's own touched e2e file — 61 suites in
 all** — so the tip side runs 11 more suites than the base side (the unit's own 11 are absent on the
 base). **RE-MEASURED by the developer** on the final base and the tip after the ninth absorb (the
-earlier tester leg's runs were on `b860158b1` vs `c125de972` and on `328524e1` vs `b1f0288d9`; both
-gave the SAME nine-red membership ✓ — the tenth and eleventh reds are explained below).
+earlier tester leg's run on `b860158b1` vs `c125de972` gave the **NINE**-red membership ✓, while the
+developer's own 51-suite re-measurement on the SAME base `328524e1` against `b1f0288d9` gave the
+**TEN**-red membership ✓ — the two runs are NOT the same, and the difference is the tenth red
+(explained below). The eleventh entered with the next advance's own touched file (also explained
+below).
 
 **The failing NODE-ID sets are IDENTICAL across both trees — TIP-only = EMPTY and BASE-only = EMPTY.**
 The unit therefore **introduces ZERO failures and fixes NONE**: every red below is pre-existing.
@@ -1126,13 +1213,13 @@ fixed.**
 **EVERY NODE ID IN THAT LIST IS EXECUTABLE — verified, not asserted.** Each of the eleven was resolved
 as a PATH at the live code tip `b1f0288d9`: the file EXISTS there, the file CONTAINS that node, and
 the node id is the one pytest ACTUALLY REPORTED in the developer's own base↔tip run. **Four of the
-of them were mis-pathed under `tests/unit/services/` in an earlier revision** (the three
+ELEVEN were mis-pathed under `tests/unit/services/` in an earlier revision** (the three
 `test_disk_class_budget` nodes and the `test_skill_evolution_lane_gate` node): those
 `tests/unit/services/` variants **NEVER EXISTED at any tree** (`git log --all` shows no such path),
 so a verifier running the list verbatim would have hit pytest "file or directory not found" on four of
-the nine — and on two of the five red suites. They now name their real paths,
+the eleven — and on two of the seven red suites. They now name their real paths,
 `tests/unit/test_disk_class_budget.py` and `tests/unit/test_skill_evolution_lane_gate.py`. **The
-other five were already correct** (`tests/unit/services/disk_watchdog/test_skill_head_guard.py` ×2,
+other seven were already correct** (`tests/unit/services/disk_watchdog/test_skill_head_guard.py` ×2,
 `tests/unit/test_blueprint_scope.py` ×2, `tests/unit/services/test_context_module_split.py` ×1) and
 are unchanged. The list is now the instrument it claims to be.
 
@@ -1167,7 +1254,16 @@ suite**:
 |---|---|---|
 | (a) unwrap ONE `asyncio.to_thread` back to a direct `self._skill_repo.get_by_name(...)` in `inject_explicit_skill` | **3** | all in `test_skill_injection_no_unwrapped_repo_reads.py` (the new AST guard) |
 | (b) reintroduce the `__all__` typo (plural) | **5** | all in `test_context_messages_all_agreement.py` (the new `__all__` guard) |
-| (c) disable the F1 shared head election (`is_shared_head_candidate` -> always True) | **33** | across 4 suites: head_selection **13**, belt_at_call_sites **7**, load_head_guard **7**, soundness **6** |
+| (c) disable the F1 shared head election (`is_shared_head_candidate` -> always True) | **34** | across 4 suites: head_selection **13**, belt_at_call_sites **7**, load_head_guard **8**, soundness **6** |
+
+**THE (c) COUNT IS SHAPE-DEPENDENT, AND IS STATED AS THE SHAPE YIELDS IT.** The tester's mutant (c)
+rewrote the shared-election rule in a way that ALSO removed the source strings the source-inspection
+guard reads, so at the current tree it turns **34** nodes red — the extra one over this handoff's
+earlier **33** is `TestF6TheBeltRunsOffTheEventLoop::test_the_belt_rules_survive_the_async_wrap`,
+**a source-inspection guard, not a "nothing asserts it" finding** ✓. The earlier 33 was measured at an
+earlier tree with the predicate flipped in place, which left those source strings intact. **Both
+counts are true of their own mutant shape**; the figure to reproduce is the SHAPE, not the number
+alone.
 
 **WHY THIS CARRIES FORWARD TO THE FINAL CODE TIP `b1f0288d9`.** These mutants mutate **production**
 code. At `c125de972` and at `7bf62d6c4` the production code was **byte-identical** — the only
@@ -1254,8 +1350,10 @@ they are NOT published anywhere):**
 | `c297b9926` | `refs/heads/fix/skill-load-active-head-guard` |
 | `6351ce9b6` (branch tip) | `refs/heads/fix/skill-load-active-head-guard` |
 
-`git for-each-ref --contains 6351ce9b6 refs/remotes/` -> **empty**. The held tree's HEAD `d340b5f44` IS
-an ancestor of the branch tip. The **archived delta is reachable from NO ref at all** — it survived only
+`git for-each-ref --contains 6351ce9b6 refs/remotes/` -> **empty**. The held tree's HEAD `d340b5f44`
+IS an ancestor of the **HELD tip `6351ce9b6`** — and is **NOT** an ancestor of the branch tip
+(`git merge-base --is-ancestor d340b5f44 feature/skill-load-head-guard-rescue` -> false), which is
+exactly what "skipped, not merged-then-deleted" means: the docs commits never entered this branch. The **archived delta is reachable from NO ref at all** — it survived only
 as a working-tree delta and is preserved **ONLY** by the archive `/home/nea/agents-ensemble/data/evidence/reclaim/wt-landing-20261228T120724Z/` (`sha256sum -c SHA256SUMS`
 -> all OK; the archive was not modified by this lane).
 
