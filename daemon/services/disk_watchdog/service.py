@@ -3514,6 +3514,30 @@ class DiskWatchdogService:
     def _verdict_view(self, verdict: ReclaimVerdict | None) -> dict | None:
         if verdict is None:
             return None
+        from .alerts import derive_measurement_age, measurement_age_seconds
+
+        # THE READING'S AGE IS PART OF THE FACT (house rule): this view
+        # printed ``used_ratio``/``avail_bytes`` BARE and DROPPED the
+        # verdict's own ``sampled_at`` — a reader of the view ALONE
+        # could not tell a stale reading from a current one.  The age and
+        # the staleness are derived AT RENDER TIME from the reading's
+        # ABSOLUTE stamp, with the service's OWN config (the same bound
+        # the alerter uses) and the service's OWN clock.
+        now_epoch = self._now_epoch()
+        sampled_at = getattr(verdict, "sampled_at", None)
+        sampled_at = str(sampled_at) if sampled_at else None
+        # A verdict with NO MEASUREMENT carries NO reading: its age is
+        # UNKNOWN (fail-closed), whatever stamp it may carry.
+        measured = verdict.used_ratio is not None
+        age_stamp = sampled_at if measured else None
+        fragment, stale = derive_measurement_age(
+            age_stamp, now_epoch=now_epoch, cfg=self.config
+        )
+        age_s = measurement_age_seconds(age_stamp, now_epoch=now_epoch)
+        if age_s is None:
+            # An UNKNOWN age is never read as current (fail-closed).
+            stale = True
+        raw_reason = "" if verdict.reason is None else str(verdict.reason)
         return {
             "sustained": verdict.sustained,
             "ratio_breach": verdict.ratio_breach,
@@ -3521,7 +3545,11 @@ class DiskWatchdogService:
             "relay": verdict.relay,
             "used_ratio": verdict.used_ratio,
             "avail_bytes": verdict.avail_bytes,
-            "reason": verdict.reason,
+            # The RAW verdict reason, PLUS the RENDER-TIME age fragment:
+            # the view never presents a reading as current.  The
+            # verdict's own reason is untouched — the APPEND happens
+            # here, at the view.
+            "reason": f"{raw_reason} {fragment}" if raw_reason else fragment,
             "config_valid": verdict.config_valid,
             "authorised": verdict.authorised,
             "issued_at_epoch": verdict.issued_at_epoch,
@@ -3537,6 +3565,16 @@ class DiskWatchdogService:
             # M3b: the WORK-DUE leg's own flag (a measured fact, not a
             # breach and not an operator override).
             "work_due": bool(getattr(verdict, "work_due", False)),
+            # ── THE MEASUREMENT'S AGE (ADDITIVE — nothing above was
+            # removed or renamed; ``reason`` is the ONE mandated VALUE
+            # change — it carries the age fragment) ──
+            # The reading's ABSOLUTE stamp (the source of the age).
+            "sampled_at": sampled_at,
+            # The age in SECONDS — machine-readable (None = UNKNOWN).
+            "measurement_age_s": age_s,
+            # The staleness flag — True when the age is UNKNOWN or past
+            # the bound (fail-closed: unknown never reads as current).
+            "measurement_stale": bool(stale),
         }
 
     def _watchers_view(self) -> dict:
