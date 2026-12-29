@@ -5959,27 +5959,27 @@ class InstanceMessagingService:
                 # delivered"), NEVER an authorization input — it can never
                 # arm the flag.
                 try:
-                    from .empress_love_context import (  # noqa: PLC0415
-                        empress_love_block_state_in,
+                    from .empress_lovely_care_context import (  # noqa: PLC0415
+                        empress_lovely_care_block_state_in,
                     )
 
-                    _empress_state = empress_love_block_state_in(_persistent_msgs)
+                    _empress_state = empress_lovely_care_block_state_in(_persistent_msgs)
                     if _empress_state in ("on", "off"):
                         await asyncio.to_thread(
                             self._manager._instance_repository.set_metadata,
                             instance_id,
-                            "empress_love_block_state",
+                            "empress_lovely_care_block_state",
                             _empress_state,
                         )
                         logger.info(
-                            f"[Empress_Love] block delivered for "
+                            f"[Empress_Lovely_Care] block delivered for "
                             f"{instance_id[:8]}... — delivery-state marker "
-                            f"(empress_love_block_state={_empress_state}) "
+                            f"(empress_lovely_care_block_state={_empress_state}) "
                             f"written"
                         )
                 except Exception as exc:
                     logger.warning(
-                        f"[Empress_Love] delivery-state marker write failed "
+                        f"[Empress_Lovely_Care] delivery-state marker write failed "
                         f"for {instance_id[:8]}...: {exc} — the block may "
                         f"re-deliver next turn (the stable id supersedes "
                         f"in place)"
