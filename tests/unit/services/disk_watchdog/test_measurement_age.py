@@ -7,6 +7,29 @@ old — the reader cannot tell.  So the notice says HOW OLD the reading
 is, derived AT RENDER TIME from the reading's ABSOLUTE stamp, and an
 unknown age is SAID (never read as current).
 
+THE PINS ARE STRONG-RED (this file was rewritten for exactly that)
+---------------------------------------------------------------------
+A pin that can only fail because a CONSTANT is missing does not pin the
+BEHAVIOUR.  This file used to import the vocabulary's constants
+(``AGE_FRAGMENT_*`` / ``derive_measurement_age``) at MODULE level, so on
+the pre-fix code it died at COLLECTION with an ImportError — a red that
+says nothing about the behaviour (and a green that says nothing either,
+because the whole file never ran).
+
+So, from here on:
+
+* the vocabulary constants are imported TOLERANTLY — a module-level
+  import can no longer fail, so a red here is always an ASSERTION and
+  never a collection error.  They survive as the SECONDARY "the
+  vocabulary agrees with what was rendered" check;
+* every behavioural pin asserts the RENDERED SHAPE through the PUBLIC
+  surface — the alerter's rendered body (``Alerter.emit`` /
+  ``Alerter._render_body``) — with a regex DEFINED IN THE TEST (never
+  imported), so the pin measures the OUTPUT, not the constant;
+* the production SIGNATURES are PROBED, never asserted: a helper that
+  does not take the stamp yet is called without it, and the pin then
+  fails on the ABSENT AGE (an assertion), never with a TypeError.
+
 The pins here:
   (a) a measured notice carries the age (fresh, pinned clock);
   (b) a STALE reading renders the STALE marker WITH its age;
@@ -29,24 +52,55 @@ The pins here:
 from __future__ import annotations
 
 import hashlib
+import inspect
+import re
 from datetime import datetime, timezone
 
 import pytest
 from sqlmodel import Session
 
 from daemon.models.disk_watchdog import DiskWatchdogAlert
-from daemon.services.disk_watchdog.alerts import (
-    AGE_FRAGMENT_FRESH,
-    AGE_FRAGMENT_STALE,
-    AGE_FRAGMENT_UNKNOWN,
-    NO_MEASUREMENT_LINE,
-    STALE_GAP_FACTOR,
-    Alerter,
-    derive_measurement_age,
-)
+from daemon.services.disk_watchdog.alerts import NO_MEASUREMENT_LINE, Alerter
 from daemon.services.disk_watchdog.evaluator import Evaluator
 
 from .conftest import make_sample, watchdog_config
+
+
+#: THE RENDERED SHAPES — DEFINED IN THE TEST (never imported).
+#:
+#: The pin is the SHAPE THE SURFACE RENDERS.  Importing the shape from
+#: the module that renders it would make the pin a tautology (and, on
+#: the pre-fix code, a collection error).
+RE_AGE_FRESH = re.compile(r"\(sampled \d+s ago\)")
+RE_AGE_STALE = re.compile(r"\(STALE — sampled \d+s ago\)")
+RE_AGE_UNKNOWN = re.compile(r"\(STALE — sampled age unknown\)")
+
+#: The vocabulary's own constants — imported TOLERANTLY.  They do not
+#: exist on the pre-fix code, and a module-level ImportError would make
+#: this whole file fail at COLLECTION (which pins the CONSTANT, not the
+#: BEHAVIOUR).  They are used ONLY as the secondary "the shared
+#: vocabulary agrees with the rendered body" check; the load-bearing pin
+#: is the rendered shape above.
+try:  # pragma: no cover — the except leg is the pre-fix code path
+    from daemon.services.disk_watchdog.alerts import (
+        AGE_FRAGMENT_FRESH,
+        AGE_FRAGMENT_STALE,
+        AGE_FRAGMENT_UNKNOWN,
+        STALE_GAP_FACTOR,
+        derive_measurement_age,
+    )
+except ImportError:  # pragma: no cover — the pre-fix code path
+    AGE_FRAGMENT_FRESH = None
+    AGE_FRAGMENT_STALE = None
+    AGE_FRAGMENT_UNKNOWN = None
+    derive_measurement_age = None
+    # The staleness FACTOR lived in the service module before the
+    # vocabulary moved: the VALUE is what the house pinned, so the
+    # secondary constant pin keeps working on both trees.
+    try:
+        from daemon.services.disk_watchdog.service import STALE_GAP_FACTOR
+    except ImportError:  # pragma: no cover
+        STALE_GAP_FACTOR = None
 
 
 #: The pinned "now" — a fixed epoch (the Alerter's clock is pinned to
@@ -60,6 +114,54 @@ AVAIL = 88408952832
 
 def _cfg(**overrides):
     return watchdog_config(**overrides)
+
+
+def _call(fn, **kwargs):
+    """Call ``fn`` with ``kwargs`` — dropping the ones it does NOT take.
+
+    A pin must not die with a TypeError because a production helper's
+    SIGNATURE grew a parameter: the signature is PROBED here, never
+    asserted.  On the fixed code every argument is passed; on the
+    pre-fix code the absent one is dropped and the BEHAVIOURAL
+    assertion that follows is what fails (an ASSERTION, never an error).
+    """
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):  # pragma: no cover — exotic callables
+        return fn(**kwargs)
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return fn(**kwargs)
+    return fn(**{k: v for k, v in kwargs.items() if k in params})
+
+
+def _render(
+    alerter: Alerter,
+    text: str,
+    used_ratio: float | None,
+    avail_bytes: int | None,
+    cfg,
+    sampled_at: str | None,
+) -> str:
+    """The alerter's RENDERED BODY — the PUBLIC surface of the alert path."""
+    return _call(
+        alerter._render_body,
+        text=text,
+        used_ratio=used_ratio,
+        avail_bytes=avail_bytes,
+        cfg=cfg,
+        payload={},
+        sampled_at=sampled_at,
+    )
+
+
+def _stamp_of(verdict) -> str | None:
+    """The verdict's ABSOLUTE stamp (``None`` when it carries none).
+
+    Read through ``getattr`` on purpose: a verdict that has no
+    ``sampled_at`` field at all (the pre-fix shape) must fail the
+    ASSERTION that follows, never die with an AttributeError.
+    """
+    return getattr(verdict, "sampled_at", None)
 
 
 def _stamp(age_s: float) -> str:
@@ -94,6 +196,16 @@ def _alerter(engine, *, now: float = NOW) -> Alerter:
     )
 
 
+def _no_age(rendered: str) -> str:
+    """The failure message for a rendered surface with NO age fragment.
+
+    The message SAYS THE FACT (the age is ABSENT from the rendered
+    body) — a pin that dies with a bare "assert None" leaves the
+    reader guessing which of the two shapes was missing.
+    """
+    return f"the rendered surface carries NO age fragment: {rendered!r}"
+
+
 def _observed(body: str) -> str:
     """The ONE Observed line of a body."""
     lines = [ln for ln in body.splitlines() if ln.startswith("Observed:")]
@@ -109,14 +221,14 @@ def test_a_measured_notice_carries_its_age(engine):
     is rebuilt from the formula, not copied from today's output."""
     stamp = _stamp(37.0)
     alerter = _alerter(engine)
-    body = alerter._render_body(
-        "cap breach", RATIO, AVAIL, _cfg(), {}, stamp
-    )
+    body = _render(alerter, "cap breach", RATIO, AVAIL, _cfg(), stamp)
     expected = (
         f"Observed: used_ratio={RATIO:.4f}, avail={AVAIL}B "
         "(sampled 37s ago)."
     )
     assert _observed(body) == expected
+    # The SHAPE, asserted against the test's own regex (not an import).
+    assert RE_AGE_FRESH.search(body), _no_age(body)
     assert "sampled 37s ago" in body
     # The staleness bound is the house's factor × the sample interval.
     assert STALE_GAP_FACTOR == 3.0
@@ -130,7 +242,8 @@ async def test_a2_the_emit_path_carries_the_age_and_the_stamp(engine):
     and the persisted row carries the ABSOLUTE stamp."""
     stamp = _stamp(37.0)
     alerter = _alerter(engine)
-    outcome = await alerter.emit(
+    outcome = await _call(
+        alerter.emit,
         severity="caution",
         state="firing",
         text="cap breach",
@@ -144,9 +257,11 @@ async def test_a2_the_emit_path_carries_the_age_and_the_stamp(engine):
         f"Observed: used_ratio={RATIO:.4f}, avail={AVAIL}B "
         "(sampled 37s ago)."
     )
+    assert RE_AGE_FRESH.search(outcome.text), _no_age(outcome.text)
     with Session(engine) as session:
         row = session.get(DiskWatchdogAlert, outcome.alert_row_id)
-        assert row.payload["sampled_at"] == stamp
+        # The row carries the ABSOLUTE stamp (never a snapshot age).
+        assert row.payload.get("sampled_at") == stamp
         assert row.payload["measurement"] == "ok"
 
 
@@ -158,28 +273,57 @@ def test_b_a_stale_reading_renders_the_stale_marker_with_its_age(engine):
     WITH the marker (a bare number is never enough)."""
     stamp = _stamp(4210.0)
     alerter = _alerter(engine)
-    body = alerter._render_body(
-        "cap breach", RATIO, AVAIL, _cfg(), {}, stamp
-    )
+    body = _render(alerter, "cap breach", RATIO, AVAIL, _cfg(), stamp)
     expected = (
         f"Observed: used_ratio={RATIO:.4f}, avail={AVAIL}B "
         "(STALE — sampled 4210s ago)."
     )
     assert _observed(body) == expected
+    assert RE_AGE_STALE.search(body), _no_age(body)
     assert "STALE" in _observed(body)
     assert "4210s ago" in _observed(body)
 
 
-def test_b2_the_staleness_bound_is_the_house_factor_times_the_interval():
+def test_b2_the_staleness_bound_is_the_house_factor_times_the_interval(engine):
     """The bound is ``STALE_GAP_FACTOR × sample_interval_s`` — the
-    house's EXISTING factor, never a second invented threshold."""
+    house's EXISTING factor, never a second invented threshold.
+
+    Observed through the RENDERED BODY: exactly AT the bound the
+    reading is FRESH, ONE SECOND past it the reading is STALE.  (The
+    shared vocabulary helper is the secondary cross-check below.)
+    """
     cfg = _cfg(sample_interval_s=60)
-    assert derive_measurement_age(
-        _stamp(181.0), now_epoch=NOW, cfg=cfg
-    ) == (AGE_FRAGMENT_STALE.format(age=181), True)
-    assert derive_measurement_age(
-        _stamp(180.0), now_epoch=NOW, cfg=cfg
-    ) == (AGE_FRAGMENT_FRESH.format(age=180), False)
+    bound = STALE_GAP_FACTOR * float(cfg.sample_interval_s)
+    assert bound == 180.0
+
+    alerter = _alerter(engine)
+    at_bound = _render(
+        alerter, "cap breach", RATIO, AVAIL, cfg, _stamp(bound)
+    )
+    past_bound = _render(
+        alerter, "cap breach", RATIO, AVAIL, cfg, _stamp(bound + 1.0)
+    )
+    assert RE_AGE_FRESH.search(at_bound), _no_age(at_bound)
+    assert "STALE" not in at_bound
+    assert f"sampled {int(bound)}s ago" in at_bound
+    assert RE_AGE_STALE.search(past_bound), _no_age(past_bound)
+    assert "STALE" in past_bound
+    assert f"sampled {int(bound) + 1}s ago" in past_bound
+
+    # The shared vocabulary's own answer must AGREE with the rendering
+    # (secondary: the helper does not exist on the pre-fix code, and
+    # then the RENDERED shape above is the pin).
+    if derive_measurement_age is not None:
+        fragment, stale = derive_measurement_age(
+            _stamp(bound + 1.0), now_epoch=NOW, cfg=cfg
+        )
+        assert stale is True
+        assert fragment == AGE_FRAGMENT_STALE.format(age=int(bound) + 1)
+        fragment, stale = derive_measurement_age(
+            _stamp(bound), now_epoch=NOW, cfg=cfg
+        )
+        assert stale is False
+        assert fragment == AGE_FRAGMENT_FRESH.format(age=int(bound))
 
 
 # ── PIN (c) — the age is DERIVED AT RENDER TIME ───────────────────────
@@ -192,12 +336,10 @@ def test_c_the_age_is_derived_at_render_time(engine):
     stamp = _stamp(37.0)
     early = _alerter(engine, now=NOW)
     late = _alerter(engine, now=NOW + 100.0)
-    early_body = early._render_body(
-        "cap breach", RATIO, AVAIL, _cfg(), {}, stamp
-    )
-    late_body = late._render_body(
-        "cap breach", RATIO, AVAIL, _cfg(), {}, stamp
-    )
+    early_body = _render(early, "cap breach", RATIO, AVAIL, _cfg(), stamp)
+    late_body = _render(late, "cap breach", RATIO, AVAIL, _cfg(), stamp)
+    assert RE_AGE_FRESH.search(early_body), _no_age(early_body)
+    assert RE_AGE_FRESH.search(late_body), _no_age(late_body)
     assert "(sampled 37s ago)" in early_body
     assert "(sampled 137s ago)" in late_body
     assert early_body != late_body
@@ -212,15 +354,18 @@ def test_d_a_measured_notice_without_a_stamp_never_prints_a_bare_number(
     """A measured reading with NO stamp renders the STALE/unknown-age
     fragment — the age cannot be certified, so it is SAID."""
     alerter = _alerter(engine)
-    body = alerter._render_body(
-        "cap breach", RATIO, AVAIL, _cfg(), {}, None
-    )
+    body = _render(alerter, "cap breach", RATIO, AVAIL, _cfg(), None)
     expected = (
         f"Observed: used_ratio={RATIO:.4f}, avail={AVAIL}B "
         "(STALE — sampled age unknown)."
     )
     assert _observed(body) == expected
+    assert RE_AGE_UNKNOWN.search(body), _no_age(body)
     assert "age unknown" in _observed(body)
+    # The shared vocabulary must AGREE with what was rendered
+    # (secondary — the constant does not exist on the pre-fix code).
+    if AGE_FRAGMENT_UNKNOWN is not None:
+        assert AGE_FRAGMENT_UNKNOWN in _observed(body)
     # The bare historical line (no age) is GONE.
     assert (
         f"Observed: used_ratio={RATIO:.4f}, avail={AVAIL}B."
@@ -232,20 +377,34 @@ def test_d2_an_unparseable_or_future_stamp_is_an_unknown_age(engine):
     age UNKNOWN — fail-closed, never read as current."""
     alerter = _alerter(engine)
     for stamp in ("not-a-stamp", "", _stamp(-30.0)):
-        body = alerter._render_body(
-            "cap breach", RATIO, AVAIL, _cfg(), {}, stamp
+        body = _render(alerter, "cap breach", RATIO, AVAIL, _cfg(), stamp)
+        assert RE_AGE_UNKNOWN.search(_observed(body)), _no_age(
+            _observed(body)
         )
         assert "age unknown" in _observed(body), stamp
 
 
-def test_d3_without_a_config_the_bound_is_unknown_and_the_reading_is_stale():
+def test_d3_without_a_config_the_bound_is_unknown_and_the_reading_is_stale(
+    engine,
+):
     """NO config ⇒ NO bound ⇒ the freshness cannot be certified ⇒ the
     reading is STALE (fail-closed) — and the age still rides along."""
-    fragment, stale = derive_measurement_age(
-        _stamp(37.0), now_epoch=NOW, cfg=None
+    alerter = _alerter(engine)
+    body = _render(alerter, "cap breach", RATIO, AVAIL, None, _stamp(37.0))
+    assert RE_AGE_STALE.search(_observed(body)), _no_age(
+        _observed(body)
     )
-    assert stale is True
-    assert fragment == AGE_FRAGMENT_STALE.format(age=37)
+    assert "STALE" in _observed(body)
+    assert "sampled 37s ago" in _observed(body)
+
+    # The shared vocabulary's own answer must AGREE (secondary — the
+    # helper does not exist on the pre-fix code).
+    if derive_measurement_age is not None:
+        fragment, stale = derive_measurement_age(
+            _stamp(37.0), now_epoch=NOW, cfg=None
+        )
+        assert stale is True
+        assert fragment == AGE_FRAGMENT_STALE.format(age=37)
 
 
 # ── PIN (e) — the no-measurement body is UNCHANGED ────────────────────
@@ -255,22 +414,21 @@ def test_e_the_no_measurement_body_is_unchanged(engine):
     """The no-measurement line is byte-identical (no number at all) and
     the row still stores the EXPLICIT sentinel."""
     alerter = _alerter(engine)
-    body = alerter._render_body(
-        "sampler blind", None, None, _cfg(), {}, None
-    )
+    body = _render(alerter, "sampler blind", None, None, _cfg(), None)
     assert _observed(body) == NO_MEASUREMENT_LINE
     assert "used_ratio=" not in body
     assert not any(ch.isdigit() for ch in _observed(body))
 
-    row_id = alerter._persist_row(
-        "caution",
-        "firing",
-        None,
-        None,
-        body,
-        _cfg(),
-        {"reason": "statvfs failed"},
-        None,
+    row_id = _call(
+        alerter._persist_row,
+        severity="caution",
+        state="firing",
+        used_ratio=None,
+        avail_bytes=None,
+        body=body,
+        cfg=_cfg(),
+        payload={"reason": "statvfs failed"},
+        sampled_at=None,
     )
     assert row_id is not None
     with Session(engine) as session:
@@ -278,8 +436,9 @@ def test_e_the_no_measurement_body_is_unchanged(engine):
         assert row.ratio == pytest.approx(-1.0)
         assert row.avail == -1
         assert row.payload["measurement"] == "none"
-        # A row with NO reading carries NO stamp.
-        assert row.payload["sampled_at"] is None
+        # A row with NO reading carries NO stamp (an absent key and an
+        # explicit ``None`` both say "no stamp").
+        assert row.payload.get("sampled_at") is None
 
 
 # ── PIN (f) — the row carries the ABSOLUTE stamp ─────────────────────
@@ -291,16 +450,22 @@ def test_f_the_row_payload_carries_the_absolute_stamp(engine):
     definition: it describes the moment it was taken)."""
     stamp = _stamp(37.0)
     alerter = _alerter(engine)
-    body = alerter._render_body(
-        "cap breach", RATIO, AVAIL, _cfg(), {}, stamp
-    )
-    row_id = alerter._persist_row(
-        "caution", "firing", RATIO, AVAIL, body, _cfg(), {}, stamp
+    body = _render(alerter, "cap breach", RATIO, AVAIL, _cfg(), stamp)
+    row_id = _call(
+        alerter._persist_row,
+        severity="caution",
+        state="firing",
+        used_ratio=RATIO,
+        avail_bytes=AVAIL,
+        body=body,
+        cfg=_cfg(),
+        payload={},
+        sampled_at=stamp,
     )
     assert row_id is not None
     with Session(engine) as session:
         row = session.get(DiskWatchdogAlert, row_id)
-        assert row.payload["sampled_at"] == stamp
+        assert row.payload.get("sampled_at") == stamp
         assert row.payload["measurement"] == "ok"
         # The stamp is the STAMP — not a number of seconds.
         assert isinstance(row.payload["sampled_at"], str)
@@ -319,11 +484,11 @@ def test_g_the_verdict_carries_the_samples_stamp():
     ev = Evaluator(_cfg())
     sample = make_sample(used_ratio=0.93, avail_bytes=1, offset_s=0.0)
     verdict = ev.evaluate([sample])
-    assert verdict.sampled_at == sample.ts
+    assert _stamp_of(verdict) == sample.ts
 
     # No samples ⇒ no stamp.
     blind = ev.evaluate([])
-    assert blind.sampled_at is None
+    assert _stamp_of(blind) is None
     assert blind.used_ratio is None
 
 
@@ -333,9 +498,9 @@ def test_g2_the_config_degraded_verdict_carries_the_stamp_too():
     sample = make_sample(used_ratio=0.99, avail_bytes=1, offset_s=0.0)
     ev = Evaluator(_cfg(valid=False, invalid_reason="relay <= cap"))
     degraded = ev.evaluate([sample])
-    assert degraded.sampled_at == sample.ts
+    assert _stamp_of(degraded) == sample.ts
     blind = ev.evaluate([])
-    assert blind.sampled_at is None
+    assert _stamp_of(blind) is None
 
 
 # ── PIN (h) — the mints carry the stamp ──────────────────────────────
@@ -345,24 +510,32 @@ def test_h_the_mints_carry_the_stamp_onto_the_minted_verdict():
     """Both mints carry the stamp onto the verdict they mint."""
     stamp = "2026-12-13T12:00:00"
     ev = Evaluator(_cfg())
-    override = ev.mint_operator_override(
-        used_ratio=0.5, avail_bytes=1 << 40, sampled_at=stamp
+    override = _call(
+        ev.mint_operator_override,
+        used_ratio=0.5,
+        avail_bytes=1 << 40,
+        sampled_at=stamp,
     )
-    assert override.sampled_at == stamp
+    assert _stamp_of(override) == stamp
     assert override.authorised is True
 
-    work = ev.mint_work_due(
-        kind="stage-tree", aged_trees=2, sampled_at=stamp
+    work = _call(
+        ev.mint_work_due,
+        kind="stage-tree",
+        aged_trees=2,
+        sampled_at=stamp,
     )
     assert work is not None
-    assert work.sampled_at == stamp
+    assert _stamp_of(work) == stamp
     assert work.authorised is True
 
     # A mint WITHOUT a stamp carries None (the absence stays absent).
-    plain = ev.mint_operator_override(
-        used_ratio=0.5, avail_bytes=1 << 40
+    plain = _call(
+        ev.mint_operator_override,
+        used_ratio=0.5,
+        avail_bytes=1 << 40,
     )
-    assert plain.sampled_at is None
+    assert _stamp_of(plain) is None
 
 
 # ── PIN (i) — a MEASURED mint's token is byte-identical ───────────────
@@ -374,7 +547,8 @@ def test_i_a_measured_mints_token_is_byte_identical_to_the_historical_digest():
     ev = Evaluator(_cfg())
     stamp = "2026-12-13T12:00:00"
     issued_at = 1234.5
-    verdict = ev.mint_operator_override(
+    verdict = _call(
+        ev.mint_operator_override,
         used_ratio=0.5,
         avail_bytes=1 << 40,
         issued_at=issued_at,
@@ -386,7 +560,7 @@ def test_i_a_measured_mints_token_is_byte_identical_to_the_historical_digest():
         )
     ).hexdigest()
     assert verdict.token == expected
-    assert verdict.sampled_at == stamp
+    assert _stamp_of(verdict) == stamp
     # The stamp never enters the digest.
     assert stamp not in expected
 
@@ -397,7 +571,8 @@ def test_i2_the_work_due_mints_token_is_byte_identical_too():
     ev = Evaluator(_cfg())
     stamp = "2026-12-13T12:00:00"
     issued_at = 99.0
-    verdict = ev.mint_work_due(
+    verdict = _call(
+        ev.mint_work_due,
         kind="stage-tree",
         aged_trees=2,
         issued_at=issued_at,
@@ -412,7 +587,7 @@ def test_i2_the_work_due_mints_token_is_byte_identical_too():
         )
     ).hexdigest()
     assert verdict.token == expected
-    assert verdict.sampled_at == stamp
+    assert _stamp_of(verdict) == stamp
 
 
 def test_i3_the_sustained_breach_mints_token_is_byte_identical():
@@ -430,4 +605,4 @@ def test_i3_the_sustained_breach_mints_token_is_byte_identical():
         )
     ).hexdigest()
     assert verdict.token == expected
-    assert verdict.sampled_at is not None
+    assert _stamp_of(verdict) is not None
