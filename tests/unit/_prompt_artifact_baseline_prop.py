@@ -36,12 +36,44 @@ FENCES / LOADING DISCIPLINE
   raises ``AttributeError``.  :func:`load_prompt_artifacts_module` performs
   that registration for the caller.
 * THIS module's own annotations are evaluated at runtime (no
-  ``from __future__ import annotations``), so a consumer that loads it by
-  file path WITHOUT registering it in ``sys.modules`` still gets a working
-  module — the dataclasses never need the string-annotation lookup.
+  ``from __future__ import annotations``).  What that fact does and does
+  NOT imply for the ``sys.modules`` registration is stated ONCE, in the
+  canonical registration-rationale block at the end of this docstring —
+  consumers POINT there rather than restating it.
 * Nothing here reads the baseline to DERIVE anything: the derived side comes
   from the tree, the baseline side from the baseline file, and the two are
   compared.  The derived set is never a hand-written list.
+
+REGISTRATION-RATIONALE-CANONICAL
+--------------------------------
+The ONE canonical statement of the TRUE reason a consumer loads THIS helper
+by file path and registers it in ``sys.modules``.  This file is the
+canonical home of that statement; every other module POINTS here — restate
+this rationale nowhere else.
+
+(1) THIS module declares NO ``from __future__ import annotations``, so its
+    dataclass field annotations (``BaselineDiff``, ``MutationCase``) are
+    evaluated at RUNTIME into objects — measured: a ``tuple[str, ...]``
+    field's ``.type`` is a ``types.GenericAlias``, not a PEP-563 string.
+    The dataclass string-annotation resolution that looks up
+    ``sys.modules[cls.__module__]`` therefore NEVER applies to this
+    module: there are no string annotations here for that lookup to
+    resolve.
+
+(2) MEASURED (2026-12-29, at origin/latest 511a6e770): this helper LOADS,
+    and every public function BEHAVES IDENTICALLY, when loaded by file
+    path WITHOUT the ``sys.modules`` registration.  The registration a
+    consumer performs for THIS helper is a DEFENSIVE / CONVENTIONAL
+    MIRROR of the load-bearing one in (3) — NOT a demonstrated
+    requirement.
+
+(3) The LOAD-BEARING registration is the one INSIDE this module, in
+    :func:`load_prompt_artifacts_module`, for
+    ``daemon/tools/prompt_artifacts.py``: that module DOES use
+    ``from __future__ import annotations``, its dataclass field
+    annotations ARE PEP-563 strings, and loading it WITHOUT the
+    registration raises ``AttributeError`` ("'NoneType' object has no
+    attribute '__dict__'").
 """
 
 import importlib.util
