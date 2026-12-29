@@ -51,14 +51,21 @@ The held-out half (`docs/skill-bodies-s3/**`) remains excluded from the tree AND
   unit's pinned row `2f735f66-efa5-48bb-8205-dab404a4ecfd`. **A reader landing this unit should not
   read one as the other.** The one place they meet is the test suite
   `tests/unit/services/disk_watchdog/test_skill_head_guard.py`, which exercises the PEER's module and
-  contributes two of this unit's nine PRE-EXISTING reds (see Known risks 12 and the firm-bar table).
+  contributes two of this unit's TEN PRE-EXISTING reds (see Known risks 12 and the firm-bar table).
 - **Complexity verdict: MEDIUM** — restated in the last section, NOT softened. Module-level flags
   (one `high`, four `medium`, two `low`) are recorded there, not absorbed.
 - **STATUS: PREPARED, NOT PUSHED.** The release cycle is FENCED OFF by the front door for this
   commission: no tag, no stage, no promote, no daemon restart, no `releases/**`, no CHANGELOG edit, no
   floor re-pin, no force-push. The push happens only after a FRESH reviewer and a FRESH tester pass on
-  the new tip, with an explicit refspec (`git push origin feature/skill-load-head-guard-rescue:latest`)
-  and the tip re-verified immediately before it.
+  the new tip, with an EXPLICIT BRANCH REFSPEC
+  (`git push origin feature/skill-load-head-guard-rescue:refs/heads/feature/skill-load-head-guard-rescue`)
+  and the tip re-verified immediately before it. **The destination is the BRANCH ref, NOT `:latest`** —
+  `:latest` is the TRUNK's destination ref, and pushing into it would fast-forward the trunk from this
+  branch instead of handing the branch to the merge lane. **The branch's upstream currently tracks
+  `origin/latest`**, so a bare `git push` would be REFUSED BY ACCIDENT rather than by design — this
+  handoff therefore relies on the EXPLICIT refspec above, never on that accident. **After the push, the
+  upstream is re-pointed** (`git branch --set-upstream-to=origin/feature/skill-load-head-guard-rescue`)
+  so the branch stops tracking the trunk.
 
 ## WHAT THIS UNIT IS — stated honestly
 
@@ -696,6 +703,16 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
 
 ### FIGURE PROVENANCE — every figure in this handoff, with the tree it was measured on
 
+**THE THREE TREE-HASH ROWS ABOVE ARE DERIVED, NOT HAND-COPIED, AND EACH ONE IS VERIFIED TO RESOLVE.**
+They are produced by `git rev-parse <tree>:daemon` / `git rev-parse <tree>:scripts` and then checked
+with `git cat-file -e <hash>` (each is a `tree` object that RESOLVES ✓). **A hand-copied hash is how
+the earlier defect entered this table** — an earlier revision carried `26c5e5a4…` for the base, and
+that string **is not an object in this repository at all** (`git cat-file -e 26c5e5a4` -> "Not a valid
+object name"; `git cat-file --batch-all-objects` finds **0** objects with that prefix), so it named a
+tree that does not exist. The base's true daemon tree id is
+**`3a178aa7c1e99e0e8aef8bf6380ce4a206440bbe`** (`git rev-parse b62368120:daemon`) ✓. **Every figure in
+this table is derived by command, and a figure that does not resolve is a defect on its face.**
+
 **LIVE** = measured on the code tip `b1f0288d9` and re-derived there. **HISTORICAL** = measured on the
 tree(s) named, with BOTH trees stated. **No figure in this handoff is stated without one of these.**
 
@@ -713,9 +730,9 @@ tree(s) named, with BOTH trees stated. **No figure in this handoff is stated wit
 | `skill_load_head_guard.__all__` | **58 entries, 0 duplicates, 0 ABSENT** | `b1f0288d9` | LIVE |
 | the same module's `__all__` BEFORE the fix | 60 entries, 0 duplicates, **2 ABSENT** | `acb9e8f3b` | HISTORICAL |
 | the `daemon` / `scripts` tree ids on the FIVE PRE-ABSORB TREES | `43cfe884...` / `3c0dd19d...` | identical on `b8f46b448`, `c125de972`, `23d2953b1`, `7bf62d6c4`, `0b66c7095` | HISTORICAL |
-| the `daemon` / `scripts` tree ids at the LIVE code tip | `8a06b530...` / `3c0dd19d...` | `b1f0288d9` | LIVE |
-| the `daemon` tree id at the base | `26c5e5a4...` | `b62368120` | LIVE |
-| the `daemon` tree id at the BRANCH tip after the seventh absorb | `65bd19c7...` | `d25541e67` | LIVE |
+| the `daemon` / `scripts` tree ids at the LIVE code tip | `8a06b530ef0ba3e875076425276d5527afc860ac` / `3c0dd19dbe2ba72b2c9413ffae5daabdae996daa` | `b1f0288d9` | LIVE |
+| the `daemon` / `scripts` tree ids at the BASE | `3a178aa7c1e99e0e8aef8bf6380ce4a206440bbe` / `ec3f05ddad68eb69dd091de5c9c4011f16787f38` | `b62368120` | LIVE |
+| the `daemon` / `scripts` tree ids at the BRANCH tip | `65bd19c76aa1a6669bef101aad6dbb5dac849ff0` / `3c0dd19dbe2ba72b2c9413ffae5daabdae996daa` | `d25541e67` | LIVE |
 | the test paths | 13, all `A` | `b62368120` -> `d25541e67` | LIVE |
 | the held-out half | 0 in tree, 0 blobs in history, 12 on the held ref | `b1f0288d9` + `refs/heads/fix/skill-load-active-head-guard` @ `6351ce9b6` | LIVE |
 | the 31 pre-existing suites' rows | 812 passed / 7 failed / 1 skipped (27 of 31 rows shown) | `b497e1586` | HISTORICAL |
@@ -831,10 +848,10 @@ that module.
     suites — never force. The trunk is landing commits roughly every half hour, so this is a live
     re-verification, not a formality. **The fifth advance was absorbed and every base-bound figure
     re-derived against it (this document's FIGURE PROVENANCE table is the instrument).**
-13a. **HOUSE-LEVEL OBSERVATION — `QUARANTINE.md` does not carry those nine failing node ids.**
-    Verified directly: `.agents/tester/QUARANTINE.md` (203 lines) contains **none** of the nine node
+13a. **HOUSE-LEVEL OBSERVATION — `QUARANTINE.md` does not carry those ten failing node ids.**
+    Verified directly: `.agents/tester/QUARANTINE.md` (203 lines) contains **none** of the ten node
     ids and **none** of the five red suite names (each grep count 0). **This is NOT this unit's debt —
-    the unit introduced no failure of its own** — but it means the attribution of those nine reds rests
+    the unit introduced no failure of its own** — but it means the attribution of those ten reds rests
     **solely on the executed base↔tip comparison** recorded in "How to verify", not on any registry
     entry. Recorded here as an observation only; **`QUARANTINE.md` was deliberately NOT edited** (it is
     the tester's registry, not this lane's file, and adding entries for reds this unit did not cause
@@ -1051,8 +1068,9 @@ on **BOTH** trees:
 **The comparison set is the 51-suite set PLUS the two advances' own touched test files — 60 suites in
 all** — so the tip side runs 11 more suites than the base side (the unit's own 11 are absent on the
 base). **RE-MEASURED by the developer** on the new base and the tip after the seventh absorb (the
-earlier tester leg's runs were on `b860158b1` vs `c125de972` and on `328524e1` vs `b1f0288d9`; both
-gave the SAME nine-red membership ✓ — the tenth red is explained below).
+earlier tester leg's run on `b860158b1` vs `c125de972` gave the NINE-red membership ✓, and the
+developer's own 51-suite re-measurement on `328524e1` vs `b1f0288d9` gave the TEN-red membership ✓ —
+the tenth red is explained below).
 
 **The failing NODE-ID sets are IDENTICAL across both trees — TIP-only = EMPTY and BASE-only = EMPTY.**
 The unit therefore **introduces ZERO failures and fixes NONE**: every red below is pre-existing.
@@ -1095,14 +1113,14 @@ fixed.**
 9. `tests/unit/test_skill_evolution_lane_gate.py::TestJobProcessorExecutionGate::test_refused_row_is_terminally_written_and_head_advances`
 10. `tests/unit/test_anomaly_report_duty_prompts.py::TestTheSealRePin::test_every_sealed_row_matches_the_real_bytes`
 
-**EVERY NODE ID IN THAT LIST IS EXECUTABLE — verified, not asserted.** Each of the nine was resolved
+**EVERY NODE ID IN THAT LIST IS EXECUTABLE — verified, not asserted.** Each of the ten was resolved
 as a PATH at the live code tip `b1f0288d9`: the file EXISTS there, the file CONTAINS that node, and
 the node id is the one pytest ACTUALLY REPORTED in the developer's own base↔tip run. **Four of the
-nine were mis-pathed under `tests/unit/services/` in an earlier revision** (the three
+of them were mis-pathed under `tests/unit/services/` in an earlier revision** (the three
 `test_disk_class_budget` nodes and the `test_skill_evolution_lane_gate` node): those
 `tests/unit/services/` variants **NEVER EXISTED at any tree** (`git log --all` shows no such path),
 so a verifier running the list verbatim would have hit pytest "file or directory not found" on four of
-the nine — and on two of the five red suites. They now name their real paths,
+the ten — and on two of the five red suites. They now name their real paths,
 `tests/unit/test_disk_class_budget.py` and `tests/unit/test_skill_evolution_lane_gate.py`. **The
 other five were already correct** (`tests/unit/services/disk_watchdog/test_skill_head_guard.py` ×2,
 `tests/unit/test_blueprint_scope.py` ×2, `tests/unit/services/test_context_module_split.py` ×1) and
@@ -1149,7 +1167,7 @@ from an export list and touches no guard logic.
 **THE TIP-vs-BASE FAILURE-SET IDENTITY (HISTORICAL — this table is the tester's measurement, on the
 base `b860158b1` against the tip `c125de972`; the DECISIVE comparison is now the developer's
 60-suite RE-MEASUREMENT on the base `b62368120` against the tip `d25541e67`, which is a SUPERSET of
-this 37-suite set and reproduces the same nine node ids with TIP-only ∅ and BASE-only ∅ — see the
+this 37-suite set and reproduces the same ten node ids with TIP-only ∅ and BASE-only ∅ — see the
 firm-bar table above).** The 37-suite relevant set was run on BOTH trees and the failing node IDs
 compared:
 
@@ -1228,7 +1246,7 @@ as a working-tree delta and is preserved **ONLY** by the archive `/home/nea/agen
 **The push (held; for the front door, after a FRESH reviewer + FRESH tester pass):**
 ```
 git ls-remote origin refs/heads/latest          # re-verify the tip immediately before
-git push origin feature/skill-load-head-guard-rescue:latest
+git push origin feature/skill-load-head-guard-rescue:refs/heads/feature/skill-load-head-guard-rescue
 ```
 Explicit refspec. **Never** `--tags`, **never** `--force`, **never** `--force-with-lease`. If
 `origin/latest` moved again, merge it in, re-run the suite set, and fast-forward.
