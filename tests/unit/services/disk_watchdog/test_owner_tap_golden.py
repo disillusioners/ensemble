@@ -53,6 +53,26 @@ printed and checked before deriving):
   PYTHONPATH=$PWD /home/nea/ensemble-src/.venv/bin/python \
     -m tests.unit.services.disk_watchdog.test_owner_tap_golden --derive
 
+FINAL FIX WAVE (2026-12-29, golden-shape A) — THE NORMALISER IS
+SHAPE-ANCHORED, NEVER KEYWORD-ANCHORED.  The R3 normaliser matched ANY
+parenthesised fragment that merely CONTAINED the word "sampled"
+(``\\([^()]*sampled[^()]*\\)``), so a MALFORMED age — ``(sampled later)`` /
+``(sampled 37 ago)`` / ``(sampled age unknown)`` — normalised away and the
+golden STILL PASSED: the pin was on the PRESENCE of the age, never on its
+SHAPE.  Now:
+
+* ONE strict shape (``_STRICT_AGE_RE``) — the fresh form
+  ``(sampled 37s ago)`` and the stale form ``(STALE — sampled 4210s ago)``,
+  N an integer >= 0 (``(sampled 0s ago)`` is the N=0 instance of the
+  FRESH shape — the STALE MARKER, not the number, distinguishes stale);
+* the normaliser ONLY ever normalises a WELL-FORMED age — a malformed
+  fragment is LEFT IN PLACE, so the golden's comparison FAILS;
+* a FUTURE parenthetical that merely contains the word "sampled" (e.g.
+  ``(sampled from the pool)``) is NOT swallowed;
+* the strict shape is asserted on the RAW (pre-normalised) body;
+* the MUTATION PROOF: a SCRATCH COPY of the renderer with the age
+  DELETED and one with the age MALFORMED both make the golden RED.
+
 The test asserts ``json.dumps(collect(), sort_keys=True) ==
 json.dumps(GOLDEN, sort_keys=True)`` and PASSES on base. The collect()
 function freezes ``owner_tap._now_epoch`` and ``owner_tap.storage.now_iso``,
@@ -71,14 +91,17 @@ golden, so the golden stays stable across the offload change.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import inspect
 import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -238,18 +261,38 @@ READING_STAMP = datetime.fromtimestamp(
 #: age itself is pinned where it belongs:
 #: ``test_verdict_reading_age.py``.  NOTHING else is normalised: the
 #: golden's value is the drift detection of every other byte.
-_AGE_FRAGMENT_RE = re.compile(r"\([^()]*sampled[^()]*\)")
+#:
+#: THE MATCHER IS SHAPE-ANCHORED, NEVER KEYWORD-ANCHORED.  The R3
+#: matcher (``\([^()]*sampled[^()]*\)``) swallowed ANY parenthesised
+#: fragment that merely CONTAINED the word "sampled" — so a MALFORMED
+#: age (``(sampled later)`` / ``(sampled 37 ago)`` / ``(sampled age
+#: unknown)``) normalised away and the golden STILL PASSED: the pin was
+#: on the PRESENCE of the age, never on its SHAPE.  The strict shape is
+#: ONE regex, anchored on the SHAPE:
+#:
+#: * ``(sampled 37s ago)`` — fresh (inside the staleness bound);
+#: * ``(STALE — sampled 4210s ago)`` — past the bound.
+#:
+#: N is an INTEGER >= 0 — ``(sampled 0s ago)`` is simply the N=0
+#: instance of the FRESH shape (the STALE MARKER, not the number, is
+#: what distinguishes stale).
+_STRICT_AGE_RE = re.compile(r"\((?:STALE — )?sampled \d+s ago\)")
 
 
 def _norm_age(text: str) -> str:
     """The reading's age fragment → one canonical token.
 
-    The vocabulary's three shapes — ``(sampled 37s ago)`` /
-    ``(STALE — sampled 4210s ago)`` / ``(STALE — sampled age unknown)``
-    — all normalise to ``<AGE>``: the golden pins WHERE the age rides
-    (beside the reading), never its value.
+    ONLY a WELL-FORMED age is normalised: a malformed fragment is LEFT
+    IN PLACE, so the golden's comparison against the expected literal
+    FAILS — a malformed age can never hide behind the token.  The
+    matcher is SHAPE-anchored, so a future parenthetical that merely
+    contains the word "sampled" (e.g. ``(sampled from the pool)``) is
+    NOT swallowed either.
+
+    The golden pins WHERE the age rides (beside the reading), never its
+    value.
     """
-    return _AGE_FRAGMENT_RE.sub("<AGE>", text)
+    return _STRICT_AGE_RE.sub("<AGE>", text)
 
 
 def _verdict():
@@ -420,8 +463,14 @@ def _lazy_attributes(ctx):
     return out
 
 
-def collect():
-    """Deterministic snapshot used by the golden comparison."""
+def collect_raw():
+    """The deterministic snapshot — WITHOUT the age normalisation.
+
+    The bodies carry the reading's AGE VERBATIM here: the strict shape
+    of the age fragment is asserted on this RAW text (a normaliser that
+    swallows a malformed fragment would hide the malformation behind
+    the token).
+    """
     import os
 
     # Frozen clock.
@@ -532,11 +581,13 @@ def collect():
         payload = {
             "result": _norm(run_result, tmp_root),
             # The bodies carry the reading's AGE — the ONE volatile
-            # field — normalised to a canonical token (the golden pins
-            # every OTHER byte, exactly as before).
-            "card_body_md": _norm_age(_norm(card_body, tmp_root)),
-            "board_body_md": _norm_age(_norm(board_body, tmp_root)),
-            "deleted_open_body_md": _norm_age(_norm(deleted_body, tmp_root)),
+            # field.  Here the age rides VERBATIM (the strict shape is
+            # asserted on this RAW text); ``collect()`` normalises it to
+            # the canonical token (the golden pins every OTHER byte,
+            # exactly as before).
+            "card_body_md": _norm(card_body, tmp_root),
+            "board_body_md": _norm(board_body, tmp_root),
+            "deleted_open_body_md": _norm(deleted_body, tmp_root),
             "attributes": _norm(attrs, tmp_root),
         }
         return payload
@@ -547,6 +598,21 @@ def collect():
         owner_tap._LAST_SCAN_AT.clear()
         shutil.rmtree(tmp_root, ignore_errors=True)
         engine.dispose()
+
+
+def collect():
+    """The deterministic snapshot used by the golden comparison.
+
+    THE AGE IS TIME-DEPENDENT — the ONE volatile field is normalised to
+    the canonical token ``<AGE>`` so the golden keeps pinning every
+    OTHER byte byte-for-byte.  ONLY a WELL-FORMED age is normalised (see
+    ``_norm_age``): a malformed fragment is left in place, so the
+    golden's comparison FAILS rather than hiding it behind the token.
+    """
+    payload = collect_raw()
+    for key in ("card_body_md", "board_body_md", "deleted_open_body_md"):
+        payload[key] = _norm_age(payload[key])
+    return payload
 
 
 # Placeholder; replaced by the derived output.
@@ -738,11 +804,154 @@ GOLDEN_JSON = r"""{
 """
 GOLDEN = json.loads(GOLDEN_JSON)
 
+#: The renderer's fragment assignment — the MUTATION POINT.  Matched by
+#: shape (never by exact indentation) so a re-indent cannot silently
+#: turn the mutation into a NO-OP; the count assertion in
+#: ``_mutated_renderer`` makes such a drift LOUD.
+_FRAGMENT_ASSIGN_RE = re.compile(
+    r"(?P<indent>[ \t]*)age_fragment = _reading_age_fragment\(verdict, cfg=cfg\)"
+)
 
-def test_owner_tap_golden_byte_identical():
-    got = json.dumps(collect(), sort_keys=True)
+
+def _assert_golden_matches(payload=None):
+    """THE GOLDEN COMPARISON — one assertion, shared by the golden and
+    the mutation proof (so the proof can never drift from the golden)."""
+    if payload is None:
+        payload = collect()
+    got = json.dumps(payload, sort_keys=True)
     want = json.dumps(GOLDEN, sort_keys=True)
     assert got == want
+
+
+def _mutated_renderer(tmp_path, monkeypatch, replacement: str):
+    """A SCRATCH COPY of the renderer module with the age fragment mutated.
+
+    THE TREE UNDER TEST IS NEVER TOUCHED: the renderer's source is
+    COPIED into the scratch dir, mutated THERE and loaded as a module.
+    The mutation replaces the ONE line that produces the age fragment,
+    so the mutated copy renders either NO age or a MALFORMED age.
+    """
+    src = Path(owner_tap.__file__)
+    text = src.read_text(encoding="utf-8")
+    mutated, count = _FRAGMENT_ASSIGN_RE.subn(
+        lambda m: f"{m.group('indent')}age_fragment = {replacement}", text
+    )
+    assert count == 1, (
+        "the renderer no longer has the fragment assignment the mutation "
+        f"targets (matched {count} times) — the mutation proof would be "
+        "a NO-OP"
+    )
+    scratch = Path(tmp_path) / "owner_tap_mutated.py"
+    scratch.write_text(mutated, encoding="utf-8")
+    name = "daemon.services.disk_watchdog._owner_tap_mutated"
+    spec = importlib.util.spec_from_file_location(name, scratch)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _collect_under_mutation(tmp_path, monkeypatch, replacement: str):
+    """The golden payload, collected with a MUTATED renderer."""
+    mutated = _mutated_renderer(tmp_path, monkeypatch, replacement)
+    monkeypatch.setattr(sys.modules[__name__], "owner_tap", mutated)
+    return collect()
+
+
+def test_owner_tap_golden_byte_identical():
+    _assert_golden_matches()
+
+
+def test_golden_raw_body_age_fragment_is_strictly_shaped():
+    """The RAW (pre-normalised) body carries a STRICTLY SHAPED age.
+
+    The shape is asserted on the RAW text, not only on the normalised
+    text: a normaliser that swallowed a malformed fragment would hide
+    the malformation behind the token.
+    """
+    raw = collect_raw()
+    for key in ("card_body_md", "board_body_md", "deleted_open_body_md"):
+        body = raw[key]
+        fragments = _STRICT_AGE_RE.findall(body)
+        assert len(fragments) == 1, (
+            f"{key} must carry exactly ONE strict-shaped age fragment; "
+            f"got {fragments!r} in {body!r}"
+        )
+        # EVERY occurrence of the keyword rides a strict-shaped fragment
+        # (no malformed sibling rides along).
+        assert body.count("sampled") == len(fragments), (
+            f"{key} carries a 'sampled' occurrence outside a strict-shaped "
+            f"fragment: {body!r}"
+        )
+
+
+def test_norm_age_normalises_the_two_well_formed_forms():
+    """The WELL-FORMED forms normalise to the canonical token."""
+    assert _norm_age("used (sampled 37s ago).") == "used <AGE>."
+    assert _norm_age("used (STALE — sampled 4210s ago).") == "used <AGE>."
+    # N=0 is the fresh form's zero instance — the STALE MARKER, not the
+    # number, is what distinguishes stale.
+    assert _norm_age("used (sampled 0s ago).") == "used <AGE>."
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        "(sampled later)",
+        "(sampled 37 ago)",
+        "(sampled age unknown)",
+        "(sampled 37.5s ago)",
+        "(sampled -1s ago)",
+        "(sampled 37s ago",  # unbalanced
+        "sampled 37s ago)",  # unbalanced
+    ],
+)
+def test_norm_age_leaves_a_malformed_fragment_in_place(malformed):
+    """A MALFORMED age is LEFT IN PLACE — it never hides behind <AGE>."""
+    text = f"verdict: critical — 93.0% used {malformed}."
+    assert _norm_age(text) == text
+    assert "<AGE>" not in _norm_age(text)
+
+
+def test_norm_age_does_not_swallow_a_future_parenthetical():
+    """A future parenthetical that merely CONTAINS the keyword is NOT
+    normalised — the matcher is SHAPE-anchored, never keyword-anchored."""
+    text = "verdict: critical — 93.0% used (sampled from the pool)."
+    assert _norm_age(text) == text
+    assert "<AGE>" not in _norm_age(text)
+
+
+def test_golden_is_red_when_the_age_fragment_is_deleted(tmp_path, monkeypatch):
+    """MUTATION PROOF (i) — the age DELETED from the renderer → RED.
+
+    The mutation runs on a SCRATCH COPY of the renderer module (the tree
+    under test is NEVER touched).  A golden that still passed with the
+    age gone would pin nothing about the age.
+    """
+    payload = _collect_under_mutation(tmp_path, monkeypatch, '""')
+    # The age is GONE from every rendered body ...
+    for key in ("card_body_md", "board_body_md", "deleted_open_body_md"):
+        assert "<AGE>" not in payload[key]
+    # ... so the golden MUST be RED.
+    with pytest.raises(AssertionError):
+        _assert_golden_matches(payload)
+
+
+def test_golden_is_red_when_the_age_fragment_is_malformed(
+    tmp_path, monkeypatch
+):
+    """MUTATION PROOF (ii) — the age MALFORMED → RED.
+
+    The malformed fragment rides the body IN PLACE (the normaliser only
+    ever normalises a WELL-FORMED age), so the golden MUST be RED.
+    """
+    payload = _collect_under_mutation(tmp_path, monkeypatch, '"(sampled later)"')
+    for key in ("card_body_md", "board_body_md", "deleted_open_body_md"):
+        assert "(sampled later)" in payload[key]
+        assert "<AGE>" not in payload[key]
+    with pytest.raises(AssertionError):
+        _assert_golden_matches(payload)
 
 
 def test_attribute_preloaded_form_matches_lazy_form():
