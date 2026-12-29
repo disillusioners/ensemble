@@ -226,13 +226,23 @@ SEAL_REPINNED_BASE_VALUES: dict[str, str] = {
     # charter-mermaid-posix-probe 2026-12-09: POSIX probe fix + Step 5.0 warm branch.
     "agents/charter/workflow.md": "2a5078f93bd2dcfe427900e85c075ee9671b8aedae17d07c7ef6abb6df4603ab",
     "agents/charter/skills-template/install-mermaid-cli.lib.sh": "fcd6f4612d6077a81fe521341e6e2332d1f5da31880d3fc710decbc0579fedbf",
+    # agents/charter/meta.json — the C8-era BASE value. This is the
+    # 2026-10-04 content ("feat(charter): render PNG + persist + emit
+    # image-ref marker", commit 91bb33ed015db9fee10ce38186529055c734e066).
+    # The row moved under the duty lane: the 2026-11-05 nest-report grant
+    # (commit e9d79d62510afbe34a670a0aaee802d2f8252f49) produced
+    # b71c45c4…, then the 2026-11-07 pok B4 sweep (commit
+    # 16b4e70b21c4522babb01d5dc3ebe5ff4cbf0fc8) produced the current
+    # f624efb9…. Classified as a DELIBERATE RE-PIN (its bytes moved), so
+    # it lives in this set, not in SEAL_UNTOUCHED_BASE_VALUES.
+    "agents/charter/meta.json": "e1034e1d92e7bb30f2d39ab0a625a661287251cf5ca961cbeba3e1893dcfd492",
 }
 
 #: The rows the C8 re-pin did NOT touch — they must keep their base value
 #: VERBATIM (a blanket re-stamp that silently legalised a change to a
 #: sealed segment fails here).  ``agents/charter/meta.json`` is NOT here:
-#: the C9 grant ceremony re-pins it (the grant touches that file), and
-#: the grant pack owns that row.  ``daemon/sources/adapters/discord/
+#: because its bytes MOVED, so it is a DELIBERATE RE-PIN and now lives in
+#: ``SEAL_REPINNED_BASE_VALUES`` above.  ``daemon/sources/adapters/discord/
 #: adapter.py`` is NOT here either: its bytes MOVED by the prompt-assent
 #: P1 K-3 re-pin, so it is a DELIBERATE RE-PIN and lives in
 #: ``SEAL_REPINNED_BASE_VALUES`` above (a row must appear in EXACTLY ONE
@@ -620,12 +630,9 @@ class TestTheDutyAddsNoCardinalEntry:
 class TestTheSealRePin:
     """0 stale, and the re-pin touched EXACTLY the rows that moved."""
 
-    def test_the_seal_map_has_35_rows(self) -> None:
-        seal = _seal_map()
-        assert len(seal) == 35, (
-            f"the sealed set has {len(seal)} rows, expected 35 — the "
-            "membership must not change"
-        )
+    # The seal set IS cross-checked against an INDEPENDENT partition (the
+    # two base-value dicts plus the C9 row), so no row-count literal is
+    # needed here; the partition test below IS the membership check.
 
     def test_every_sealed_row_matches_the_real_bytes(self) -> None:
         """0 stale — the tripwire's own invariant, re-asserted here."""
@@ -671,10 +678,8 @@ class TestTheSealRePin:
         covered = set(SEAL_REPINNED_BASE_VALUES) | set(
             SEAL_UNTOUCHED_BASE_VALUES
         )
-        # ``agents/charter/meta.json`` is the C9 row (the grant touches it).
-        assert covered | {"agents/charter/meta.json"} == set(seal), (
-            "the re-pinned + untouched sets must cover the whole seal map "
-            "(plus the C9 row)"
+        assert covered == set(seal), (
+            "the re-pinned + untouched sets must cover the whole seal map"
         )
 
 
