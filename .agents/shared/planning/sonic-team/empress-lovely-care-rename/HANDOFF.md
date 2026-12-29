@@ -10,7 +10,8 @@ Repo: /home/nea/ensemble-src (NOT worked in — dirty)
 Task worktree: /home/nea/ensemble-src-wt-empress-lovely-care-rename
 Branch: feature/empress-lovely-care-rename
 Base: 1c43437ef595267db6518e6ebeef3eea31b93c86 (= origin/latest at every fetch during the commission)
-Tip: 97aa283785df55fbe609c98b22e67c658ec73f6a
+Tip (code): 97aa283785df55fbe609c98b22e67c658ec73f6a  <- the five slot merges + the two fix re-merges
+Tip (delivered branch): this handoff commit, on top of the code tip above.
 Diff range: 1c43437ef595267db6518e6ebeef3eea31b93c86..97aa283785df55fbe609c98b22e67c658ec73f6a
   41 files changed, 999 insertions(+), 935 deletions(-)   (8 renames + 33 modifications)
 
