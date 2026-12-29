@@ -1,17 +1,18 @@
-"""Empress_Love — the daemon-injected ``[SYSTEM CONTEXT: Empress_Love]`` block.
+"""Empress_Lovely_Care — the daemon-injected ``[SYSTEM CONTEXT: Empress_Lovely_Care]`` block.
 
-Part 2 of the Empress_Love wave. The block is built on demand from
-Part 1's renderers (``empress_love.render_on_text`` / ``render_off_text``)
+Part 2 of the Empress_Love wave (the wave's own name — kept VERBATIM:
+a dated historical act is not renamed). The block is built on demand from
+Part 1's renderers (``empress_lovely_care.render_on_text`` / ``render_off_text``)
 and delivered to ari only, with a stable id that supersedes in place and
 an AM-22 consumer-written delivery-state marker.
 
 Measured byte counts (recorded here, NOT the plan's stale 1204/1236
 figures which were measured on a different copy of the text):
-* ON body (``render_on_text()``) = 1135 bytes.
-* Wrapped ON block (``[SYSTEM CONTEXT: Empress_Love]\\n\\n<body>``) = 1167 bytes.
-* OFF body (``render_off_text()``) = 83 bytes.
+* ON body (``render_on_text()``) = 1163 bytes.
+* Wrapped ON block (``[SYSTEM CONTEXT: Empress_Lovely_Care]\\n\\n<body>``) = 1202 bytes.
+* OFF body (``render_off_text()``) = 90 bytes.
 
-The wrapped ON block is <= 2048 bytes (``EMPRESS_LOVE_BLOCK_MAX_BYTES``).
+The wrapped ON block is <= 2048 bytes (``EMPRESS_LOVELY_CARE_BLOCK_MAX_BYTES``).
 """
 
 from __future__ import annotations
@@ -21,20 +22,20 @@ from types import SimpleNamespace
 import pytest
 from langchain_core.messages import HumanMessage
 
-from daemon.services import empress_love
-from daemon.services.empress_love import FlagState
+from daemon.services import empress_lovely_care
+from daemon.services.empress_lovely_care import FlagState
 from daemon.services.context_block import _stable_id_for
-from daemon.services.empress_love_context import (
-    CONTEXT_KIND_EMPRESS_LOVE,
-    EMPRESS_LOVE_TITLE,
-    EMPRESS_LOVE_BLOCK_MAX_BYTES,
-    _maybe_empress_love_context_message,
-    build_empress_love_context_message,
-    empress_love_block_state_in,
+from daemon.services.empress_lovely_care_context import (
+    CONTEXT_KIND_EMPRESS_LOVELY_CARE,
+    EMPRESS_LOVELY_CARE_TITLE,
+    EMPRESS_LOVELY_CARE_BLOCK_MAX_BYTES,
+    _maybe_empress_lovely_care_context_message,
+    build_empress_lovely_care_context_message,
+    empress_lovely_care_block_state_in,
 )
 
 
-LOGGER_NAME = "daemon.services.empress_love_context"
+LOGGER_NAME = "daemon.services.empress_lovely_care_context"
 
 
 class FakeRepo:
@@ -50,11 +51,11 @@ class FakeRepo:
 
 @pytest.fixture(autouse=True)
 def _hermetic(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.delenv("Empress_Love", raising=False)
-    monkeypatch.delenv("EMPRESS_LOVE", raising=False)
-    empress_love.reset_for_tests()
+    monkeypatch.delenv("Empress_Lovely_Care", raising=False)
+    monkeypatch.delenv("EMPRESS_LOVELY_CARE", raising=False)
+    empress_lovely_care.reset_for_tests()
     yield
-    empress_love.reset_for_tests()
+    empress_lovely_care.reset_for_tests()
 
 
 def _agent(agent_id):
@@ -74,23 +75,23 @@ def _unreadable_state():
 
 
 async def test_byte_cap_on_block():
-    msg = build_empress_love_context_message(_on_state(), "inst-1")
+    msg = build_empress_lovely_care_context_message(_on_state(), "inst-1")
     assert isinstance(msg, HumanMessage)
-    assert len(msg.content.encode()) <= EMPRESS_LOVE_BLOCK_MAX_BYTES
-    assert len(msg.content.encode()) == 1167
+    assert len(msg.content.encode()) <= EMPRESS_LOVELY_CARE_BLOCK_MAX_BYTES
+    assert len(msg.content.encode()) == 1202
 
 
 async def test_flag_off_no_block():
-    empress_love._cache = _off_state()
-    msg = await _maybe_empress_love_context_message(
+    empress_lovely_care._cache = _off_state()
+    msg = await _maybe_empress_lovely_care_context_message(
         "inst-1", _agent("ari"), None, None, ""
     )
     assert msg is None
 
 
 async def test_unreadable_no_block():
-    empress_love._cache = _unreadable_state()
-    msg = await _maybe_empress_love_context_message(
+    empress_lovely_care._cache = _unreadable_state()
+    msg = await _maybe_empress_lovely_care_context_message(
         "inst-1", _agent("ari"), None, FakeRepo({}), ""
     )
     assert msg is None
@@ -101,34 +102,34 @@ async def test_non_ari_no_block_even_flag_on(monkeypatch):
     def _raise():
         raise RuntimeError("should not be called")
 
-    import daemon.services.empress_love as _el
+    import daemon.services.empress_lovely_care as _el
     monkeypatch.setattr(_el, "cached_flag_state", _raise)
-    msg = await _maybe_empress_love_context_message(
+    msg = await _maybe_empress_lovely_care_context_message(
         "inst-1", _agent("worker"), None, None, ""
     )
     assert msg is None
 
 
 async def test_ari_on_block_shape():
-    empress_love._cache = _on_state()
-    msg = await _maybe_empress_love_context_message(
+    empress_lovely_care._cache = _on_state()
+    msg = await _maybe_empress_lovely_care_context_message(
         "inst-42", _agent("ari"), None, None, ""
     )
     assert msg is not None
-    assert msg.additional_kwargs.get("context_kind") == CONTEXT_KIND_EMPRESS_LOVE
+    assert msg.additional_kwargs.get("context_kind") == CONTEXT_KIND_EMPRESS_LOVELY_CARE
     assert msg.additional_kwargs.get("injected_message") is True
-    assert "Empress_Love" in msg.content  # title present in wrapper
-    assert msg.id == _stable_id_for("empress_love", instance_id="inst-42")
+    assert "Empress_Lovely_Care" in msg.content  # title present in wrapper
+    assert msg.id == _stable_id_for("empress_lovely_care", instance_id="inst-42")
     # title check via wrapper prefix
-    assert msg.content.startswith(f"[SYSTEM CONTEXT: {EMPRESS_LOVE_TITLE}]")
+    assert msg.content.startswith(f"[SYSTEM CONTEXT: {EMPRESS_LOVELY_CARE_TITLE}]")
 
 
 async def test_on_block_byte_identical_across_assemblies():
-    empress_love._cache = _on_state()
-    m1 = await _maybe_empress_love_context_message(
+    empress_lovely_care._cache = _on_state()
+    m1 = await _maybe_empress_lovely_care_context_message(
         "inst-1", _agent("ari"), None, None, ""
     )
-    m2 = await _maybe_empress_love_context_message(
+    m2 = await _maybe_empress_lovely_care_context_message(
         "inst-1", _agent("ari"), None, None, ""
     )
     assert m1 is not None and m2 is not None
@@ -138,32 +139,32 @@ async def test_on_block_byte_identical_across_assemblies():
 
 async def test_on_then_off_exactly_one_supersede():
     # Prior delivery: marker "on".
-    repo = FakeRepo({"empress_love_block_state": "on"})
+    repo = FakeRepo({"empress_lovely_care_block_state": "on"})
     # Flag OFF now.
-    empress_love._cache = _off_state()
-    m1 = await _maybe_empress_love_context_message(
+    empress_lovely_care._cache = _off_state()
+    m1 = await _maybe_empress_lovely_care_context_message(
         "inst-1", _agent("ari"), None, repo, ""
     )
     assert m1 is not None
     # content is the OFF supersede text
-    assert empress_love.render_off_text() in m1.content
+    assert empress_lovely_care.render_off_text() in m1.content
     # Simulate consumer write.
-    repo.set_metadata("inst-1", "empress_love_block_state", "off")
-    m2 = await _maybe_empress_love_context_message(
+    repo.set_metadata("inst-1", "empress_lovely_care_block_state", "off")
+    m2 = await _maybe_empress_lovely_care_context_message(
         "inst-1", _agent("ari"), None, repo, ""
     )
     assert m2 is None
 
 
 async def test_never_raise_on_flag_read(monkeypatch, caplog):
-    import daemon.services.empress_love as _el
+    import daemon.services.empress_lovely_care as _el
 
     def _raise():
         raise RuntimeError("boom")
 
     monkeypatch.setattr(_el, "cached_flag_state", _raise)
     with caplog.at_level("WARNING", logger=LOGGER_NAME):
-        msg = await _maybe_empress_love_context_message(
+        msg = await _maybe_empress_lovely_care_context_message(
             "inst-1", _agent("ari"), None, None, ""
         )
     assert msg is None
@@ -171,13 +172,13 @@ async def test_never_raise_on_flag_read(monkeypatch, caplog):
                for r in caplog.records)
 
 
-async def test_empress_love_block_state_in_detection():
-    on_msg = build_empress_love_context_message(_on_state(), "inst-1")
-    off_msg = build_empress_love_context_message(_off_state(), "inst-1")
-    assert empress_love_block_state_in([on_msg]) == "on"
-    assert empress_love_block_state_in([off_msg]) == "off"
-    assert empress_love_block_state_in([]) is None
-    assert empress_love_block_state_in([HumanMessage(content="hi")]) is None
+async def test_empress_lovely_care_block_state_in_detection():
+    on_msg = build_empress_lovely_care_context_message(_on_state(), "inst-1")
+    off_msg = build_empress_lovely_care_context_message(_off_state(), "inst-1")
+    assert empress_lovely_care_block_state_in([on_msg]) == "on"
+    assert empress_lovely_care_block_state_in([off_msg]) == "off"
+    assert empress_lovely_care_block_state_in([]) is None
+    assert empress_lovely_care_block_state_in([HumanMessage(content="hi")]) is None
 
 
 # ── the byte cap is ENFORCED (item 3) ──────────────────────────────────────
@@ -189,40 +190,40 @@ async def test_empress_love_block_state_in_detection():
 # are never touched, a line is never cut in half) until it fits.
 #
 # The NORMAL text is byte-identical to the pre-enforcement shape: the
-# measured values at this tip are the ON body = 1135 bytes and the
-# WRAPPED ON block = 1167 bytes (decisions.md D16) — the existing
-# ``test_byte_cap_on_block`` pins the 1167 and stays green.
+# measured values at this tip are the ON body = 1163 bytes and the
+# WRAPPED ON block = 1202 bytes (decisions.md D16) — the existing
+# ``test_byte_cap_on_block`` pins the 1202 and stays green.
 
 
 def test_the_normal_block_is_byte_identical():
-    """The measured values: ON body 1135 bytes, wrapped block 1167."""
-    assert len(empress_love.render_on_text().encode("utf-8")) == 1135
-    msg = build_empress_love_context_message(_on_state(), "inst-1")
-    assert len(msg.content.encode("utf-8")) == 1167
+    """The measured values: ON body 1163 bytes, wrapped block 1202."""
+    assert len(empress_lovely_care.render_on_text().encode("utf-8")) == 1163
+    msg = build_empress_lovely_care_context_message(_on_state(), "inst-1")
+    assert len(msg.content.encode("utf-8")) == 1202
     assert msg.content == (
-        "[SYSTEM CONTEXT: " + EMPRESS_LOVE_TITLE + "]\n\n"
-        + empress_love.render_on_text()
+        "[SYSTEM CONTEXT: " + EMPRESS_LOVELY_CARE_TITLE + "]\n\n"
+        + empress_lovely_care.render_on_text()
     )
 
 
 def test_an_oversized_block_is_trimmed_to_the_cap(monkeypatch, caplog):
     """An oversized policy text ⇒ the block is trimmed to the cap."""
     oversized = (
-        "## Empress_Love",
-        "Empress_Love is ON — my Emperor armed it.",
+        "## Empress_Lovely_Care",
+        "Empress_Lovely_Care is ON — my Emperor armed it.",
         "This authorizes me to:",
         "- Promote a STAGED release — " + ("x" * 1100),
         "- Change one allow-listed operational environment key — " + ("y" * 1100),
         "- Read the hourly futurer sweep's advice — " + ("z" * 1100),
         "This never authorizes me. For these I stop and ask the Emperor:",
         "- destructive data operations, or deleting data or releases;",
-        "I never arm Empress_Love myself; arming is the Emperor's act.",
+        "I never arm Empress_Lovely_Care myself; arming is the Emperor's act.",
     )
-    monkeypatch.setattr(empress_love, "POLICY_BLOCKS", oversized)
+    monkeypatch.setattr(empress_lovely_care, "POLICY_BLOCKS", oversized)
     with caplog.at_level("WARNING", logger=LOGGER_NAME):
-        msg = build_empress_love_context_message(_on_state(), "inst-1")
+        msg = build_empress_lovely_care_context_message(_on_state(), "inst-1")
     size = len(msg.content.encode("utf-8"))
-    assert size <= EMPRESS_LOVE_BLOCK_MAX_BYTES, size
+    assert size <= EMPRESS_LOVELY_CARE_BLOCK_MAX_BYTES, size
     # EXACTLY ONE warning.
     trimmed = [
         r.getMessage()
@@ -231,8 +232,8 @@ def test_an_oversized_block_is_trimmed_to_the_cap(monkeypatch, caplog):
     ]
     assert len(trimmed) == 1, trimmed
     assert trimmed[0] == (
-        f"[Empress_Love] block trimmed to {size} bytes "
-        f"(cap {EMPRESS_LOVE_BLOCK_MAX_BYTES})"
+        f"[Empress_Lovely_Care] block trimmed to {size} bytes "
+        f"(cap {EMPRESS_LOVELY_CARE_BLOCK_MAX_BYTES})"
     )
     # The fences are NEVER trimmed, and the dropped bullets are GONE
     # (whole bullets — never a mid-line cut).
@@ -253,16 +254,16 @@ def test_an_oversized_block_with_nothing_droppable_is_reported_once(
     MEASURED (over the cap) with ONE warning — never a silent cut,
     never an exception."""
     oversized = (
-        "## Empress_Love",
-        "Empress_Love is ON — " + ("q" * 4000),
+        "## Empress_Lovely_Care",
+        "Empress_Lovely_Care is ON — " + ("q" * 4000),
         "This authorizes me to:",
-        "I never arm Empress_Love myself; arming is the Emperor's act.",
+        "I never arm Empress_Lovely_Care myself; arming is the Emperor's act.",
     )
-    monkeypatch.setattr(empress_love, "POLICY_BLOCKS", oversized)
+    monkeypatch.setattr(empress_lovely_care, "POLICY_BLOCKS", oversized)
     with caplog.at_level("WARNING", logger=LOGGER_NAME):
-        msg = build_empress_love_context_message(_on_state(), "inst-1")
+        msg = build_empress_lovely_care_context_message(_on_state(), "inst-1")
     size = len(msg.content.encode("utf-8"))
-    assert size > EMPRESS_LOVE_BLOCK_MAX_BYTES, size
+    assert size > EMPRESS_LOVELY_CARE_BLOCK_MAX_BYTES, size
     trimmed = [
         r.getMessage()
         for r in caplog.records
@@ -284,35 +285,35 @@ def test_an_oversized_block_with_nothing_droppable_is_reported_once(
 async def test_a_prior_on_block_is_superseded_by_the_unreadable_body():
     """Prior ON + an unreadable state ⇒ the UNREADABLE line (not the
     disarm line)."""
-    on_msg = build_empress_love_context_message(_on_state(), "inst-1")
-    assert empress_love_block_state_in([on_msg]) == "on"
-    unreadable_msg = build_empress_love_context_message(
+    on_msg = build_empress_lovely_care_context_message(_on_state(), "inst-1")
+    assert empress_lovely_care_block_state_in([on_msg]) == "on"
+    unreadable_msg = build_empress_lovely_care_context_message(
         _unreadable_state(), "inst-1"
     )
     # The same stable id ⇒ the supersede lands IN PLACE.
     assert unreadable_msg.id == on_msg.id
-    assert empress_love.render_unreadable_text() in unreadable_msg.content
-    assert empress_love.render_off_text() not in unreadable_msg.content
-    assert empress_love.render_on_text() not in unreadable_msg.content
+    assert empress_lovely_care.render_unreadable_text() in unreadable_msg.content
+    assert empress_lovely_care.render_off_text() not in unreadable_msg.content
+    assert empress_lovely_care.render_on_text() not in unreadable_msg.content
     # A delivered supersede ⇒ "off" (never "on").
-    assert empress_love_block_state_in([unreadable_msg]) == "off"
+    assert empress_lovely_care_block_state_in([unreadable_msg]) == "off"
 
 
 async def test_a_confident_off_block_carries_the_disarm_line():
     """Prior ON + a confident OFF ⇒ the disarm line (not the unreadable
     line)."""
-    on_msg = build_empress_love_context_message(_on_state(), "inst-1")
-    assert empress_love_block_state_in([on_msg]) == "on"
-    off_msg = build_empress_love_context_message(_off_state(), "inst-1")
+    on_msg = build_empress_lovely_care_context_message(_on_state(), "inst-1")
+    assert empress_lovely_care_block_state_in([on_msg]) == "on"
+    off_msg = build_empress_lovely_care_context_message(_off_state(), "inst-1")
     assert off_msg.id == on_msg.id
-    assert empress_love.render_off_text() in off_msg.content
-    assert empress_love.render_unreadable_text() not in off_msg.content
-    assert empress_love_block_state_in([off_msg]) == "off"
+    assert empress_lovely_care.render_off_text() in off_msg.content
+    assert empress_lovely_care.render_unreadable_text() not in off_msg.content
+    assert empress_lovely_care_block_state_in([off_msg]) == "off"
 
 
 # ── the data-driven-text pin (plan R3) ─────────────────────────────────────
 #
-# The policy text is DATA-DRIVEN from ``empress_love.POLICY_BLOCKS``: no
+# The policy text is DATA-DRIVEN from ``empress_lovely_care.POLICY_BLOCKS``: no
 # AUTHORIZED bullet may name a verb whose tool gate REFUSES under the flag.
 # For every authorized bullet the named tool must
 #   (1) EXIST,
@@ -321,7 +322,7 @@ async def test_a_confident_off_block_carries_the_disarm_line():
 #   (3) be REACHABLE by ari (the category token or the literal name is in
 #       ari's ``tools.allow``), and
 #   (4) have a gate that ACCEPTS the flag's basis (``authorize_by=
-#       "empress_love"`` — asserted by the tool's schema/param presence).
+#       "empress_lovely_care"`` — asserted by the tool's schema/param presence).
 #
 # The "This never authorizes me" list is EXEMPT: those entries name
 # REFUSALS, not verbs.
@@ -359,9 +360,9 @@ _AUTHORIZED_BULLETS = [
 
 def _authorized_bullets() -> list[str]:
     """The AUTHORIZED bullets of the policy text (the exempt list excluded)."""
-    from daemon.services import empress_love
+    from daemon.services import empress_lovely_care
 
-    blocks = list(empress_love.POLICY_BLOCKS)
+    blocks = list(empress_lovely_care.POLICY_BLOCKS)
     start = blocks.index("This authorizes me to:") + 1
     # The exempt list's header is matched by its PREFIX (the exact wording
     # is the policy text's business — the pin only needs the boundary).
@@ -458,8 +459,8 @@ def test_no_authorized_bullet_names_a_refused_verb(bullet_marker, tool_names):
                     for entry in props["authorize_by"].get("anyOf", [])
                     if "const" in entry
                 ]
-            assert "empress_love" in values, (
-                f"{name!r} does not accept authorize_by='empress_love' "
+            assert "empress_lovely_care" in values, (
+                f"{name!r} does not accept authorize_by='empress_lovely_care' "
                 f"(the schema offers {values!r})"
             )
         elif name == "settings_env_set":
@@ -472,8 +473,8 @@ def test_no_authorized_bullet_names_a_refused_verb(bullet_marker, tool_names):
             import inspect
 
             source = inspect.getsource(tool.coroutine or tool.func)
-            assert "empress_love" in source, (
-                f"{name!r} does not read the Empress_Love flag — its gate "
+            assert "empress_lovely_care" in source, (
+                f"{name!r} does not read the Empress_Lovely_Care flag — its gate "
                 "must be flag-driven"
             )
         elif name == "futurer_sweep_tick":
@@ -491,7 +492,7 @@ def test_no_authorized_bullet_names_a_refused_verb(bullet_marker, tool_names):
             # (this is the COUNTER-MUTATION: drop ``authorize_by`` from
             # the restart gate and this line REDS).
             raise AssertionError(
-                f"{name!r} does not accept authorize_by='empress_love' — the "
+                f"{name!r} does not accept authorize_by='empress_lovely_care' — the "
                 "basis param is missing, so the tool's gate can never be "
                 "opened by the flag"
             )
@@ -542,7 +543,7 @@ def _make_ari_manager():
 
 @pytest.mark.asyncio
 async def test_ari_receives_block_on_default_project_turn1(monkeypatch):
-    import daemon.services.empress_love as _el
+    import daemon.services.empress_lovely_care as _el
     monkeypatch.setattr(_el, "cached_flag_state", lambda: FlagState(True, "db", "resolved"))
 
     from daemon import constants as consts
@@ -587,14 +588,14 @@ async def test_ari_receives_block_on_default_project_turn1(monkeypatch):
             instance_repository=instance_repository,
         )
         kinds = [m.additional_kwargs.get("context_kind") for m in persistent]
-        assert "empress_love" in kinds, kinds
+        assert "empress_lovely_care" in kinds, kinds
     finally:
         consts.SYSTEM_DEFAULT_PROJECT_ID = original
 
 
 @pytest.mark.asyncio
 async def test_nondefault_turn1_emits_exactly_one_empress_block(monkeypatch):
-    import daemon.services.empress_love as _el
+    import daemon.services.empress_lovely_care as _el
     monkeypatch.setattr(_el, "cached_flag_state", lambda: FlagState(True, "db", "resolved"))
 
     manager, instance_repository, agent_meta, project = _make_ari_manager()
@@ -606,14 +607,14 @@ async def test_nondefault_turn1_emits_exactly_one_empress_block(monkeypatch):
     )
     empress_msgs = [
         m for m in persistent
-        if m.additional_kwargs.get("context_kind") == "empress_love"
+        if m.additional_kwargs.get("context_kind") == "empress_lovely_care"
     ]
     assert len(empress_msgs) == 1
 
 
 @pytest.mark.asyncio
 async def test_non_ari_no_empress_block_on_turn1(monkeypatch):
-    import daemon.services.empress_love as _el
+    import daemon.services.empress_lovely_care as _el
     monkeypatch.setattr(_el, "cached_flag_state", lambda: FlagState(True, "db", "resolved"))
 
     manager, instance_repository, agent_meta, project = _make_ari_manager()
@@ -626,7 +627,7 @@ async def test_non_ari_no_empress_block_on_turn1(monkeypatch):
     )
     empress_msgs = [
         m for m in persistent
-        if m.additional_kwargs.get("context_kind") == "empress_love"
+        if m.additional_kwargs.get("context_kind") == "empress_lovely_care"
     ]
     assert len(empress_msgs) == 0
 
@@ -634,15 +635,15 @@ async def test_non_ari_no_empress_block_on_turn1(monkeypatch):
 # ── Consumer contract (revision item 5) ─────────────────────────────────
 
 def test_consumer_contract_on_block():
-    msg = build_empress_love_context_message(FlagState(True, "db", "resolved"), "inst-1")
-    assert empress_love_block_state_in([msg]) == "on"
+    msg = build_empress_lovely_care_context_message(FlagState(True, "db", "resolved"), "inst-1")
+    assert empress_lovely_care_block_state_in([msg]) == "on"
 
 
 def test_consumer_contract_off_supersede():
-    msg = build_empress_love_context_message(FlagState(False, "db", "resolved"), "inst-1")
-    assert empress_love_block_state_in([msg]) == "off"
+    msg = build_empress_lovely_care_context_message(FlagState(False, "db", "resolved"), "inst-1")
+    assert empress_lovely_care_block_state_in([msg]) == "off"
 
 
 def test_consumer_contract_empty_and_foreign():
-    assert empress_love_block_state_in([]) is None
-    assert empress_love_block_state_in([HumanMessage(content="hi")]) is None
+    assert empress_lovely_care_block_state_in([]) is None
+    assert empress_lovely_care_block_state_in([HumanMessage(content="hi")]) is None

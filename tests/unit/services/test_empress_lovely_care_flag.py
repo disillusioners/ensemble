@@ -1,16 +1,18 @@
-"""Empress_Love — the FLAG SERVICE (L5 cache, fail-closed, operator-only).
+"""Empress_Lovely_Care — the FLAG SERVICE (L5 cache, fail-closed, operator-only).
 
-``daemon/services/empress_love.py`` owns the resolved flag state: the
-managed key ``empress_love.enabled`` (DB tier + the EXACT mixed-case env
-tier ``Empress_Love``), the in-process L5 cache, the fail-closed
+``daemon/services/empress_lovely_care.py`` owns the resolved flag state: the
+managed key ``empress_lovely_care.enabled`` (DB tier + the EXACT mixed-case env
+tier ``Empress_Lovely_Care``), the in-process L5 cache, the fail-closed
 unreadable posture, the WARN transition lines and the policy text.
 
 Contract pinned here:
 
 * the ladder — a DB override wins over the env tier; the env tier wins
   over the default tier; absent ⇒ OFF / ``default``;
-* the env name is EXACT — ``Empress_Love`` only. There is NO
-  ``EMPRESS_LOVE`` alias, and the strict bool parser rejects the string
+* the env name is EXACT — ``Empress_Lovely_Care`` only. There is NO
+  ``EMPRESS_LOVELY_CARE`` alias, NO legacy alias for the name the flag
+  carried before the rename (the PRE-RENAME variable arms NOTHING — no
+  twin, no fallback), and the strict bool parser rejects the string
   ``"1"`` / ``"yes"`` (⇒ the lower tier wins ⇒ OFF);
 * FAIL-CLOSED — an unreadable state resolves OFF with ONE content-free
   ``switch_unreadable`` row per failure episode;
@@ -36,8 +38,8 @@ from sqlalchemy import create_engine
 from sqlmodel import SQLModel
 
 from daemon.models.app_settings import AppSetting
-from daemon.services import empress_love, settings_service
-from daemon.services.empress_love import (
+from daemon.services import empress_lovely_care, settings_service
+from daemon.services.empress_lovely_care import (
     ENV_ALLOWLIST,
     ENV_VAR,
     MANAGED_KEY,
@@ -45,19 +47,19 @@ from daemon.services.empress_love import (
 )
 from daemon.services.settings_service import MANAGED_KEYS, SettingsService
 
-LOGGER_NAME = "daemon.services.empress_love"
+LOGGER_NAME = "daemon.services.empress_lovely_care"
 
 #: The EXACT ON-state text (the bytes the renderer must produce).
 ON_TEXT = (
-    "## Empress_Love\n"
-    "Empress_Love is ON — my Emperor armed it. While it is on I am the "
+    "## Empress_Lovely_Care\n"
+    "Empress_Lovely_Care is ON — my Emperor armed it. While it is on I am the "
     "Empress: I keep caring for Empyrea's development while the Emperor "
     "wanders or sleeps.\n"
     "This authorizes me to:\n"
     "- Promote a STAGED release without the Emperor's nonce echo — the "
     "ceremony gates run unchanged, and a failed gate auto-rolls back. At "
     "most once in 6 hours and twice in 24 hours. The receipt says: "
-    "authorized by Empress_Love=true (operator-set).\n"
+    "authorized by Empress_Lovely_Care=true (operator-set).\n"
     "- Change one allow-listed operational environment key (today only "
     "ENSEMBLE_STAGE_TREE_REPO) and restart the daemon once. The write is "
     "audited: who, which key, before, after.\n"
@@ -70,19 +72,19 @@ ON_TEXT = (
     "secret field;\n"
     "- demolishing schemas or running destructive migrations;\n"
     "- any high-cost or high-blast-radius action.\n"
-    "I never arm Empress_Love myself; arming is the Emperor's act.\n"
+    "I never arm Empress_Lovely_Care myself; arming is the Emperor's act.\n"
 )
 
 #: The EXACT OFF-state text.
 OFF_TEXT = (
-    "Empress_Love is OFF — the operator disarmed it; none of its "
+    "Empress_Lovely_Care is OFF — the operator disarmed it; none of its "
     "authorizations apply."
 )
 
 #: The EXACT UNREADABLE-state text (DISTINCT from the OFF text: a
 #: fault, not an operator act).
 UNREADABLE_TEXT = (
-    "Empress_Love could not be read — treated as OFF until it resolves; "
+    "Empress_Lovely_Care could not be read — treated as OFF until it resolves; "
     "none of its authorizations apply."
 )
 
@@ -98,14 +100,18 @@ def _hermetic_flag(monkeypatch: pytest.MonkeyPatch):
     mandatory, not hygiene.
     """
     monkeypatch.delenv(ENV_VAR, raising=False)
-    monkeypatch.delenv("EMPRESS_LOVE", raising=False)
+    monkeypatch.delenv("EMPRESS_LOVELY_CARE", raising=False)
+    # The PRE-RENAME names are deleted as well: nothing ambient may arm
+    # the flag, and the regression test below sets them EXPLICITLY.
+    monkeypatch.delenv("Empress_Love", raising=False)
+    monkeypatch.delenv("empress_love", raising=False)
     # The settings-service globals the resolver reads are module-level
     # too — pin them so no neighbour test can leak a tier into this one.
     monkeypatch.setattr(settings_service, "_resolution_snapshot", None)
     monkeypatch.setattr(settings_service, "_last_applied_resolution", None)
-    empress_love.reset_for_tests()
+    empress_lovely_care.reset_for_tests()
     yield
-    empress_love.reset_for_tests()
+    empress_lovely_care.reset_for_tests()
 
 
 @pytest.fixture(autouse=True)
@@ -146,7 +152,7 @@ class TestManagedKeySpec:
     def test_spec_shape_is_pinned(self) -> None:
         spec = MANAGED_KEYS[MANAGED_KEY]
         assert spec.key == MANAGED_KEY
-        assert spec.env_var == "Empress_Love"
+        assert spec.env_var == "Empress_Lovely_Care"
         assert spec.value_type == "bool"
         assert spec.default is False
         assert spec.requires_restart is False
@@ -157,9 +163,9 @@ class TestManagedKeySpec:
         assert spec.config_path is None
 
     def test_module_constants_match_the_registry(self) -> None:
-        assert empress_love.MANAGED_KEY == MANAGED_KEY
-        assert empress_love.ENV_VAR == "Empress_Love"
-        assert empress_love.ENV_VAR == MANAGED_KEYS[MANAGED_KEY].env_var
+        assert empress_lovely_care.MANAGED_KEY == MANAGED_KEY
+        assert empress_lovely_care.ENV_VAR == "Empress_Lovely_Care"
+        assert empress_lovely_care.ENV_VAR == MANAGED_KEYS[MANAGED_KEY].env_var
 
 
 # ── the ladder ───────────────────────────────────────────────────────────
@@ -171,8 +177,8 @@ class TestLadder:
         self, svc: SettingsService, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv(ENV_VAR, "true")
-        empress_love.bind_settings_service(svc)
-        state = await empress_love.is_empress_love_enabled()
+        empress_lovely_care.bind_settings_service(svc)
+        state = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert state.enabled is True
         assert state.source == "env"
 
@@ -180,11 +186,11 @@ class TestLadder:
     async def test_upper_snake_alias_does_not_exist(
         self, svc: SettingsService, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """``EMPRESS_LOVE`` is NOT an alias — the env name is EXACT and the
+        """``EMPRESS_LOVELY_CARE`` is NOT an alias — the env name is EXACT and the
         resolver reads os.environ VERBATIM."""
-        monkeypatch.setenv("EMPRESS_LOVE", "true")
-        empress_love.bind_settings_service(svc)
-        state = await empress_love.is_empress_love_enabled()
+        monkeypatch.setenv("EMPRESS_LOVELY_CARE", "true")
+        empress_lovely_care.bind_settings_service(svc)
+        state = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert state.enabled is False
         assert state.source == "default"
 
@@ -200,8 +206,8 @@ class TestLadder:
         0/1); a garbage value SKIPS the env tier ⇒ the default tier wins
         ⇒ OFF."""
         monkeypatch.setenv(ENV_VAR, value)
-        empress_love.bind_settings_service(svc)
-        state = await empress_love.is_empress_love_enabled()
+        empress_lovely_care.bind_settings_service(svc)
+        state = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert state.enabled is False
         assert state.source == "default"
 
@@ -209,8 +215,8 @@ class TestLadder:
     async def test_absent_everything_is_off_default(
         self, svc: SettingsService
     ) -> None:
-        empress_love.bind_settings_service(svc)
-        state = await empress_love.is_empress_love_enabled()
+        empress_lovely_care.bind_settings_service(svc)
+        state = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert state.enabled is False
         assert state.source == "default"
 
@@ -219,8 +225,8 @@ class TestLadder:
         self, svc: SettingsService
     ) -> None:
         svc.set_override(MANAGED_KEY, True, updated_by="operator")
-        empress_love.bind_settings_service(svc)
-        state = await empress_love.is_empress_love_enabled()
+        empress_lovely_care.bind_settings_service(svc)
+        state = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert state.enabled is True
         assert state.source == "db"
 
@@ -232,10 +238,46 @@ class TestLadder:
         even with the env tier on."""
         monkeypatch.setenv(ENV_VAR, "true")
         svc.set_override(MANAGED_KEY, False, updated_by="operator")
-        empress_love.bind_settings_service(svc)
-        state = await empress_love.is_empress_love_enabled()
+        empress_lovely_care.bind_settings_service(svc)
+        state = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert state.enabled is False
         assert state.source == "db"
+
+
+# ── the rename regression (the OLD env names arm NOTHING) ─────────────────
+
+
+@pytest.mark.asyncio
+async def test_the_old_env_var_names_arm_nothing(
+    svc: SettingsService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The PRE-RENAME env names arm NOTHING — no alias, no twin.
+
+    The OLD names (``Empress_Love`` and ``empress_love``) are set in the
+    environment and the NEW variable is ABSENT: the flag must NOT arm and
+    the resolved source must NOT be the env tier. The CONTROL leg runs in
+    the SAME test and sets the NEW name — so a resolver that ignored the
+    env tier entirely cannot pass this test vacuously.
+
+    COUNTER-MUTATION (documented, never committed): re-adding an
+    ``Empress_Love`` alias to the resolver's env tier turns this test
+    RED — the resolved source becomes ``"env"`` and the flag arms.
+    """
+    # LEG 1 — the OLD names only.
+    monkeypatch.setenv("Empress_Love", "true")
+    monkeypatch.setenv("empress_love", "true")
+    empress_lovely_care.bind_settings_service(svc)
+    state = await empress_lovely_care.is_empress_lovely_care_enabled()
+    assert state.source != "env", state
+    assert state.enabled is not True, state
+    assert state.enabled is False, state
+
+    # CONTROL — the NEW name arms the flag (the env tier wins).
+    monkeypatch.setenv("Empress_Lovely_Care", "true")
+    empress_lovely_care.invalidate_cache()
+    armed = await empress_lovely_care.is_empress_lovely_care_enabled()
+    assert armed.source == "env", armed
+    assert armed.enabled is True, armed
 
 
 # ── the fail-closed posture ──────────────────────────────────────────────
@@ -253,16 +295,16 @@ class TestFailClosed:
             raise RuntimeError("secret-canary-must-not-be-logged")
 
         monkeypatch.setattr(settings_service, "resolve", _boom)
-        empress_love.bind_settings_service(svc)
+        empress_lovely_care.bind_settings_service(svc)
         with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
-            state = await empress_love.is_empress_love_enabled()
+            state = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert state.enabled is False
         assert state.source == "unreadable"
         assert state.detail == "RuntimeError"
         rows = _records(caplog, "switch_unreadable")
         assert len(rows) == 1, rows
         # The row is CONTENT-FREE: the type name only — never the message.
-        assert rows[0] == "[Empress_Love] switch_unreadable RuntimeError"
+        assert rows[0] == "[Empress_Lovely_Care] switch_unreadable RuntimeError"
         assert "canary" not in rows[0]
 
     @pytest.mark.asyncio
@@ -276,17 +318,17 @@ class TestFailClosed:
             raise RuntimeError("boom")
 
         monkeypatch.setattr(settings_service, "resolve", _boom)
-        empress_love.bind_settings_service(svc)
+        empress_lovely_care.bind_settings_service(svc)
         with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
-            await empress_love.is_empress_love_enabled()
-            second = await empress_love.is_empress_love_enabled()
+            await empress_lovely_care.is_empress_lovely_care_enabled()
+            second = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert second.source == "unreadable"
         assert len(_records(caplog, "switch_unreadable")) == 1
 
     @pytest.mark.asyncio
     async def test_unbound_service_is_unreadable(self) -> None:
         """No bound service ⇒ the state is not readable ⇒ fail closed."""
-        state = await empress_love.is_empress_love_enabled()
+        state = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert state.enabled is False
         assert state.source == "unreadable"
         assert state.detail == "unbound"
@@ -307,7 +349,7 @@ class TestCache:
             return real_resolve(*args, **kwargs)
 
         monkeypatch.setattr(settings_service, "resolve", _spy)
-        state = empress_love.cached_flag_state()
+        state = empress_lovely_care.cached_flag_state()
         assert state.enabled is False
         assert state.source == "unreadable"
         assert state.detail == "cold"
@@ -316,17 +358,17 @@ class TestCache:
 
     @pytest.mark.asyncio
     async def test_a_consult_populates_the_cache(self, svc: SettingsService) -> None:
-        empress_love.bind_settings_service(svc)
-        state = await empress_love.is_empress_love_enabled()
-        cached = empress_love.cached_flag_state()
+        empress_lovely_care.bind_settings_service(svc)
+        state = await empress_lovely_care.is_empress_lovely_care_enabled()
+        cached = empress_lovely_care.cached_flag_state()
         assert cached == state
 
     @pytest.mark.asyncio
     async def test_a_warm_cache_serves_without_resolving(
         self, svc: SettingsService, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        empress_love.bind_settings_service(svc)
-        await empress_love.is_empress_love_enabled()
+        empress_lovely_care.bind_settings_service(svc)
+        await empress_lovely_care.is_empress_lovely_care_enabled()
         calls: list[str] = []
         real_resolve = settings_service.resolve
 
@@ -335,7 +377,7 @@ class TestCache:
             return real_resolve(*args, **kwargs)
 
         monkeypatch.setattr(settings_service, "resolve", _spy)
-        again = await empress_love.is_empress_love_enabled()
+        again = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert calls == []
         assert again.source == "default"
 
@@ -343,15 +385,15 @@ class TestCache:
     async def test_an_override_write_invalidates_the_cache(
         self, svc: SettingsService
     ) -> None:
-        empress_love.bind_settings_service(svc)
-        first = await empress_love.is_empress_love_enabled()
+        empress_lovely_care.bind_settings_service(svc)
+        first = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert first.enabled is False
         svc.set_override(MANAGED_KEY, True, updated_by="tester")
         # The write path invalidated the cache (the callback fires on the
         # writer's thread, right after the commit).
-        cold = empress_love.cached_flag_state()
+        cold = empress_lovely_care.cached_flag_state()
         assert cold.detail == "cold"
-        second = await empress_love.is_empress_love_enabled()
+        second = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert second.enabled is True
         assert second.source == "db"
 
@@ -363,18 +405,18 @@ class TestCache:
     ) -> None:
         """The WARN transition line is emitted when the flip is OBSERVED
         (the next consult) — never on a no-op re-read."""
-        empress_love.bind_settings_service(svc)
-        await empress_love.is_empress_love_enabled()  # the baseline
+        empress_lovely_care.bind_settings_service(svc)
+        await empress_lovely_care.is_empress_lovely_care_enabled()  # the baseline
         with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
             svc.set_override(MANAGED_KEY, True, updated_by="tester")
-            await empress_love.is_empress_love_enabled()
-            armed = _records(caplog, "[Empress_Love] ARMED")
+            await empress_lovely_care.is_empress_lovely_care_enabled()
+            armed = _records(caplog, "[Empress_Lovely_Care] ARMED")
             assert len(armed) == 1, armed
-            assert armed[0] == "[Empress_Love] ARMED source=db subject=tester"
+            assert armed[0] == "[Empress_Lovely_Care] ARMED source=db subject=tester"
             # A no-op re-read does NOT add a second line.
-            await empress_love.is_empress_love_enabled()
-            assert len(_records(caplog, "[Empress_Love] ARMED")) == 1
-            assert len(_records(caplog, "[Empress_Love] DISARMED")) == 0
+            await empress_lovely_care.is_empress_lovely_care_enabled()
+            assert len(_records(caplog, "[Empress_Lovely_Care] ARMED")) == 1
+            assert len(_records(caplog, "[Empress_Lovely_Care] DISARMED")) == 0
 
     @pytest.mark.asyncio
     async def test_the_disarm_transition_line(
@@ -382,16 +424,16 @@ class TestCache:
         svc: SettingsService,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        empress_love.bind_settings_service(svc)
+        empress_lovely_care.bind_settings_service(svc)
         svc.set_override(MANAGED_KEY, True, updated_by="tester")
-        await empress_love.is_empress_love_enabled()  # the baseline (ON)
+        await empress_lovely_care.is_empress_lovely_care_enabled()  # the baseline (ON)
         with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
             svc.clear_override(MANAGED_KEY)
-            state = await empress_love.is_empress_love_enabled()
+            state = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert state.enabled is False
-        disarmed = _records(caplog, "[Empress_Love] DISARMED")
+        disarmed = _records(caplog, "[Empress_Lovely_Care] DISARMED")
         assert len(disarmed) == 1, disarmed
-        assert disarmed[0].startswith("[Empress_Love] DISARMED source=")
+        assert disarmed[0].startswith("[Empress_Lovely_Care] DISARMED source=")
         # A CLEAR deletes the row, so there is NO ``updated_by`` left to
         # read — the documented fallback subject is "override-write".
         assert "subject=override-write" in disarmed[0]
@@ -406,14 +448,14 @@ class TestBootReverify:
         self, svc: SettingsService, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A stale cached state must NOT survive the boot re-verify."""
-        empress_love.bind_settings_service(svc)
-        stale = await empress_love.is_empress_love_enabled()
+        empress_lovely_care.bind_settings_service(svc)
+        stale = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert stale.enabled is False
         monkeypatch.setenv(ENV_VAR, "true")
-        state = await empress_love.reverify_at_boot()
+        state = await empress_lovely_care.reverify_at_boot()
         assert state.enabled is True
         assert state.source == "env"
-        assert empress_love.cached_flag_state().enabled is True
+        assert empress_lovely_care.cached_flag_state().enabled is True
 
     @pytest.mark.asyncio
     async def test_the_boot_record_is_the_boot_source(
@@ -430,12 +472,12 @@ class TestBootReverify:
             {MANAGED_KEY: {"value": True, "source": "db"}},
         )
         with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
-            state = await empress_love.reverify_at_boot()
+            state = await empress_lovely_care.reverify_at_boot()
         assert state.enabled is True
         assert state.source == "db"
-        armed = _records(caplog, "[Empress_Love] ARMED")
+        armed = _records(caplog, "[Empress_Lovely_Care] ARMED")
         assert len(armed) == 1, armed
-        assert armed[0] == "[Empress_Love] ARMED source=db subject=boot"
+        assert armed[0] == "[Empress_Lovely_Care] ARMED source=db subject=boot"
 
     @pytest.mark.asyncio
     async def test_the_boot_fallback_uses_the_env_tier(
@@ -443,7 +485,7 @@ class TestBootReverify:
     ) -> None:
         """No boot record ⇒ the env/default tiers (no DB tier)."""
         monkeypatch.setenv(ENV_VAR, "true")
-        state = await empress_love.reverify_at_boot()
+        state = await empress_lovely_care.reverify_at_boot()
         assert state.enabled is True
         assert state.source == "env"
 
@@ -460,7 +502,7 @@ class TestBootReverify:
             "get_last_applied_resolution",
             _boom,
         )
-        state = await empress_love.reverify_at_boot()
+        state = await empress_lovely_care.reverify_at_boot()
         assert state.enabled is False
         assert state.source == "unreadable"
 
@@ -476,12 +518,12 @@ class TestStateCallbacks:
         """The FIRST consult is the silent baseline (0 notifies); the flip
         notifies exactly once, carrying the new (enabled, source) state."""
         seen: list[FlagState] = []
-        empress_love.register_state_callback(seen.append)
-        empress_love.bind_settings_service(svc)
-        await empress_love.is_empress_love_enabled()  # the silent baseline
+        empress_lovely_care.register_state_callback(seen.append)
+        empress_lovely_care.bind_settings_service(svc)
+        await empress_lovely_care.is_empress_lovely_care_enabled()  # the silent baseline
         assert seen == [], "the baseline does not notify"
         svc.set_override(MANAGED_KEY, True, updated_by="operator")
-        state = await empress_love.is_empress_love_enabled()
+        state = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert len(seen) == 1
         assert seen[0] == state
         assert seen[0].enabled is True
@@ -496,11 +538,11 @@ class TestStateCallbacks:
         def _boom(state: FlagState) -> None:
             raise RuntimeError("subscriber exploded")
 
-        empress_love.register_state_callback(_boom)
-        empress_love.bind_settings_service(svc)
-        await empress_love.is_empress_love_enabled()  # the silent baseline
+        empress_lovely_care.register_state_callback(_boom)
+        empress_lovely_care.bind_settings_service(svc)
+        await empress_lovely_care.is_empress_lovely_care_enabled()  # the silent baseline
         svc.set_override(MANAGED_KEY, True, updated_by="operator")
-        state = await empress_love.is_empress_love_enabled()  # fires _boom (caught)
+        state = await empress_lovely_care.is_empress_lovely_care_enabled()  # fires _boom (caught)
         assert state.enabled is True
         assert state.source == "db"
 
@@ -559,18 +601,18 @@ class TestTransitionNotify:
     ) -> None:
         """Cold start: 50 unreadable consults ⇒ ZERO notifies (silent baseline)."""
         seen: list[FlagState] = []
-        empress_love.register_state_callback(seen.append)
+        empress_lovely_care.register_state_callback(seen.append)
         with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
             for _ in range(50):
-                state = await empress_love.is_empress_love_enabled()
+                state = await empress_lovely_care.is_empress_lovely_care_enabled()
                 assert state.source == "unreadable"
                 assert state.enabled is False
         assert len(seen) == 0, [s.source for s in seen]
         # The episode's line: ONE content-free row (the log latch holds).
         assert len(_records(caplog, "switch_unreadable")) == 1
         # An UNREADABLE observation is NOT an arm/disarm.
-        assert _records(caplog, "[Empress_Love] ARMED") == []
-        assert _records(caplog, "[Empress_Love] DISARMED") == []
+        assert _records(caplog, "[Empress_Lovely_Care] ARMED") == []
+        assert _records(caplog, "[Empress_Lovely_Care] DISARMED") == []
 
     @pytest.mark.asyncio
     async def test_fifty_unreadable_consults_with_a_raising_reader_notify_once(
@@ -581,19 +623,19 @@ class TestTransitionNotify:
     ) -> None:
         """Baseline consult resolving OFF (silent) → break reader → 50 unreadable ⇒ ONE notify."""
         seen: list[FlagState] = []
-        empress_love.register_state_callback(seen.append)
-        empress_love.bind_settings_service(svc)
-        await empress_love.is_empress_love_enabled()  # silent baseline resolving OFF
+        empress_lovely_care.register_state_callback(seen.append)
+        empress_lovely_care.bind_settings_service(svc)
+        await empress_lovely_care.is_empress_lovely_care_enabled()  # silent baseline resolving OFF
         assert len(seen) == 0, "the baseline is silent"
 
         def _boom(*args: Any, **kwargs: Any) -> Any:
             raise RuntimeError("boom")
 
         monkeypatch.setattr(svc, "get_overrides", _boom)
-        empress_love.invalidate_cache()
+        empress_lovely_care.invalidate_cache()
         with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
             for _ in range(50):
-                state = await empress_love.is_empress_love_enabled()
+                state = await empress_lovely_care.is_empress_lovely_care_enabled()
                 assert state.source == "unreadable"
         assert len(seen) == 1, [s.source for s in seen]
         assert len(_records(caplog, "switch_unreadable")) == 1
@@ -604,17 +646,17 @@ class TestTransitionNotify:
     ) -> None:
         """Unreadable baseline (silent) → resolve OFF ⇒ exactly ONE notify."""
         seen: list[FlagState] = []
-        empress_love.register_state_callback(seen.append)
+        empress_lovely_care.register_state_callback(seen.append)
         toggle = self._install_toggle(monkeypatch)  # starts BROKEN
-        empress_love.bind_settings_service(svc)
+        empress_lovely_care.bind_settings_service(svc)
 
-        first = await empress_love.is_empress_love_enabled()  # silent unreadable baseline
+        first = await empress_lovely_care.is_empress_lovely_care_enabled()  # silent unreadable baseline
         assert first.source == "unreadable"
         assert len(seen) == 0, "the baseline is silent"
 
         toggle["broken"] = False
-        empress_love.invalidate_cache()
-        second = await empress_love.is_empress_love_enabled()
+        empress_lovely_care.invalidate_cache()
+        second = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert second.source == "default"
         assert len(seen) == 1, [s.source for s in seen]
 
@@ -624,18 +666,18 @@ class TestTransitionNotify:
     ) -> None:
         """OFF baseline (silent) → unreadable ⇒ exactly ONE notify."""
         seen: list[FlagState] = []
-        empress_love.register_state_callback(seen.append)
+        empress_lovely_care.register_state_callback(seen.append)
         toggle = self._install_toggle(monkeypatch)
         toggle["broken"] = False  # baseline resolves OFF
-        empress_love.bind_settings_service(svc)
+        empress_lovely_care.bind_settings_service(svc)
 
-        first = await empress_love.is_empress_love_enabled()  # silent OFF baseline
+        first = await empress_lovely_care.is_empress_lovely_care_enabled()  # silent OFF baseline
         assert first.source == "default"
         assert len(seen) == 0, "the baseline is silent"
 
         toggle["broken"] = True
-        empress_love.invalidate_cache()
-        second = await empress_love.is_empress_love_enabled()
+        empress_lovely_care.invalidate_cache()
+        second = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert second.source == "unreadable"
         assert len(seen) == 1, [s.source for s in seen]
 
@@ -645,23 +687,23 @@ class TestTransitionNotify:
     ) -> None:
         """OFF baseline (silent) → unreadable → OFF → unreadable ⇒ THREE notifies."""
         seen: list[FlagState] = []
-        empress_love.register_state_callback(seen.append)
+        empress_lovely_care.register_state_callback(seen.append)
         toggle = self._install_toggle(monkeypatch)
         toggle["broken"] = False  # baseline resolves OFF
-        empress_love.bind_settings_service(svc)
+        empress_lovely_care.bind_settings_service(svc)
 
-        await empress_love.is_empress_love_enabled()  # silent OFF baseline
+        await empress_lovely_care.is_empress_lovely_care_enabled()  # silent OFF baseline
         assert len(seen) == 0, "the baseline is silent"
 
         toggle["broken"] = True
-        empress_love.invalidate_cache()
-        await empress_love.is_empress_love_enabled()  # unreadable (notify 1)
+        empress_lovely_care.invalidate_cache()
+        await empress_lovely_care.is_empress_lovely_care_enabled()  # unreadable (notify 1)
         toggle["broken"] = False
-        empress_love.invalidate_cache()
-        await empress_love.is_empress_love_enabled()  # OFF (notify 2)
+        empress_lovely_care.invalidate_cache()
+        await empress_lovely_care.is_empress_lovely_care_enabled()  # OFF (notify 2)
         toggle["broken"] = True
-        empress_love.invalidate_cache()
-        await empress_love.is_empress_love_enabled()  # unreadable (notify 3)
+        empress_lovely_care.invalidate_cache()
+        await empress_lovely_care.is_empress_lovely_care_enabled()  # unreadable (notify 3)
         assert len(seen) == 3, [s.source for s in seen]
 
     @pytest.mark.asyncio
@@ -670,7 +712,7 @@ class TestTransitionNotify:
     ) -> None:
         """The boot's unreadable branch RECORDS the observation AND notifies explicitly."""
         seen: list[FlagState] = []
-        empress_love.register_state_callback(seen.append)
+        empress_lovely_care.register_state_callback(seen.append)
 
         def _boom(*args: Any, **kwargs: Any) -> Any:
             raise RuntimeError("boom")
@@ -678,11 +720,11 @@ class TestTransitionNotify:
         monkeypatch.setattr(
             settings_service, "get_last_applied_resolution", _boom
         )
-        boot = await empress_love.reverify_at_boot()
+        boot = await empress_lovely_care.reverify_at_boot()
         assert boot.source == "unreadable"
         assert len(seen) == 1, "the boot notifies explicitly"
 
-        again = await empress_love.is_empress_love_enabled()
+        again = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert again.source == "unreadable"
         # The first consult is the silent baseline ⇒ no second notify.
         assert len(seen) == 1, [s.source for s in seen]
@@ -690,35 +732,35 @@ class TestTransitionNotify:
 
 class TestPolicy:
     def test_the_policy_constants_are_pinned(self) -> None:
-        assert empress_love.PROMOTE_MAX_PER_6H == 1
-        assert empress_love.PROMOTE_MAX_PER_24H == 2
-        assert empress_love.RESTART_MAX_PER_6H == 1
-        assert empress_love.RESTART_MAX_PER_24H == 2
-        assert empress_love.ENV_ALLOWLIST == ("ENSEMBLE_STAGE_TREE_REPO",)
+        assert empress_lovely_care.PROMOTE_MAX_PER_6H == 1
+        assert empress_lovely_care.PROMOTE_MAX_PER_24H == 2
+        assert empress_lovely_care.RESTART_MAX_PER_6H == 1
+        assert empress_lovely_care.RESTART_MAX_PER_24H == 2
+        assert empress_lovely_care.ENV_ALLOWLIST == ("ENSEMBLE_STAGE_TREE_REPO",)
 
     def test_render_on_text_is_byte_exact(self) -> None:
-        assert empress_love.render_on_text() == ON_TEXT
-        assert empress_love.render_on_text().endswith("Emperor's act.\n")
+        assert empress_lovely_care.render_on_text() == ON_TEXT
+        assert empress_lovely_care.render_on_text().endswith("Emperor's act.\n")
 
     def test_render_off_text_is_byte_exact(self) -> None:
-        assert empress_love.render_off_text() == OFF_TEXT
+        assert empress_lovely_care.render_off_text() == OFF_TEXT
 
     def test_render_unreadable_text_is_byte_exact(self) -> None:
         """The UNREADABLE body is DISTINCT from the OFF body."""
-        assert empress_love.render_unreadable_text() == UNREADABLE_TEXT
+        assert empress_lovely_care.render_unreadable_text() == UNREADABLE_TEXT
         # One line, no trailing newline.
-        assert not empress_love.render_unreadable_text().endswith("\n")
-        assert "\n" not in empress_love.render_unreadable_text()
+        assert not empress_lovely_care.render_unreadable_text().endswith("\n")
+        assert "\n" not in empress_lovely_care.render_unreadable_text()
         # The two supersede bodies never overlap.
-        assert empress_love.render_off_text() not in UNREADABLE_TEXT
-        assert UNREADABLE_TEXT not in empress_love.render_off_text()
-        assert "render_unreadable_text" in empress_love.__all__
+        assert empress_lovely_care.render_off_text() not in UNREADABLE_TEXT
+        assert UNREADABLE_TEXT not in empress_lovely_care.render_off_text()
+        assert "render_unreadable_text" in empress_lovely_care.__all__
 
     def test_the_rendered_numbers_come_from_the_constants(self) -> None:
         """The prose is rendered FROM the constants — a constant change
         moves the text with it."""
-        text = empress_love.render_on_text()
+        text = empress_lovely_care.render_on_text()
         assert "At most once in 6 hours and twice in 24 hours." in text
         assert "restart the daemon once" in text
         assert "ENSEMBLE_STAGE_TREE_REPO" in text
-        assert empress_love.POLICY_BLOCKS[0] == "## Empress_Love"
+        assert empress_lovely_care.POLICY_BLOCKS[0] == "## Empress_Lovely_Care"
