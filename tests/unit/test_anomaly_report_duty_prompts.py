@@ -279,10 +279,11 @@ def _baseline_prop():
 
     Never imported as a package: the helper is loaded the same way the
     committed generator loads ``daemon/tools/prompt_artifacts.py`` — by file
-    path, and REGISTERED in ``sys.modules`` BEFORE ``exec_module`` (it
-    declares @dataclass classes, and dataclass string-annotation resolution
-    looks up ``sys.modules[cls.__module__]``; without the registration
-    ``exec_module`` raises AttributeError).
+    path, and REGISTERED in ``sys.modules`` BEFORE ``exec_module``.
+    REGISTRATION-RATIONALE-POINTER: the true reason for registering THIS helper
+    in sys.modules is stated ONCE, in tests/unit/_prompt_artifact_baseline_prop.py
+    (the REGISTRATION-RATIONALE-CANONICAL block in that file's module docstring).
+    Do not restate it here: a copy is how the false version spread.
     """
     global _BASELINE_PROP_MODULE
     if _BASELINE_PROP_MODULE is not None:
