@@ -2689,11 +2689,11 @@ def _prompt_artifacts_module():
 # ONE comparison, shared by this file and the sibling baseline legs. Loaded BY
 # FILE PATH (never a package import: the helper must stay stdlib-only and
 # importable without touching the package tree) and REGISTERED in sys.modules
-# BEFORE exec_module — the helper declares @dataclass classes
-# (``BaselineDiff``, ``MutationCase``) under ``from __future__ import
-# annotations``, so the SAME string-annotation resolution discipline as
-# ``_prompt_artifacts_module()`` applies: without the registration exec_module
-# raises AttributeError. The registration is load-bearing here too.
+# BEFORE exec_module.
+# REGISTRATION-RATIONALE-POINTER: the true reason for registering THIS helper
+# in sys.modules is stated ONCE, in tests/unit/_prompt_artifact_baseline_prop.py
+# (the REGISTRATION-RATIONALE-CANONICAL block in that file's module docstring).
+# Do not restate it here: a copy is how the false version spread.
 # ---------------------------------------------------------------------------
 
 _BASELINE_PROP_MODULE = None
@@ -2703,9 +2703,11 @@ _BASELINE_PROP_ERROR = None
 def _baseline_prop_module():
     """Load tests/unit/_prompt_artifact_baseline_prop.py BY FILE PATH.
 
-    REGISTER in sys.modules BEFORE exec_module — load-bearing for the
-    helper's @dataclass classes under ``from __future__ import annotations``
-    (same discipline, same reason, as ``_prompt_artifacts_module()`` above).
+    REGISTER in sys.modules BEFORE exec_module.
+    REGISTRATION-RATIONALE-POINTER: the true reason for registering THIS helper
+    in sys.modules is stated ONCE, in tests/unit/_prompt_artifact_baseline_prop.py
+    (the REGISTRATION-RATIONALE-CANONICAL block in that file's module docstring).
+    Do not restate it here: a copy is how the false version spread.
     """
     global _BASELINE_PROP_MODULE
     if _BASELINE_PROP_MODULE is not None:
