@@ -750,7 +750,7 @@ tree(s) named, with BOTH trees stated. **No figure in this handoff is stated wit
 | the 60-suite set (the 51-suite set + the two advances' own touched test files), RE-MEASURED | base 43 green / 6 red / 11 absent vs tip 54 green / 6 red; **failing node-id sets IDENTICAL, TIP-only ∅, BASE-only ∅** | `b62368120` vs `d25541e67` | LIVE |
 | the 42-suite extended set (the tester's first run) | the same 26/5/11 and 37/5/0 | `b860158b1` vs `c125de972` | HISTORICAL |
 | the pre-existing reds | **7 suites / 11 node ids** (the tenth and eleventh are PRE-EXISTING reds that sat OUTSIDE the earlier comparison sets — see below) | `1c43437e` vs `3dd5efe5b` | LIVE |
-| the sensitivity mutants | 3 / 5 / 33 newly-red nodes | mutants applied to production code identical at `c125de972` and `7bf62d6c4` | HISTORICAL |
+| the sensitivity mutants | **(a) 3** · **(b) 5** · **(c) 33** newly-red nodes for the IN-PLACE mutants (the predicate flipped, the source strings left intact); **(c) 34** for the tester's REWRITE shape (the rule rewritten, which also removes the source strings the source-inspection guard reads) — the count belongs to the SHAPE, so the shape is stated | mutants applied to production code identical at `c125de972` and `7bf62d6c4` | HISTORICAL |
 | the `__all__` fix's production diff | exactly 2 deleted lines; AST identical outside `__all__` | `acb9e8f3b` -> `b1f0288d9` | LIVE |
 | the round-1 / round-2 tester legs | 929/7/2 and 39-suite set | `35394b773` and `a40e015a1` | HISTORICAL |
 | the self-referential totals | `+13357` stale by 6; `+13401` stale by 89 | `c125de972`->`b8f46b448`; `b8f46b448`->`23d2953b1` | HISTORICAL |
@@ -1133,23 +1133,27 @@ the set is written down. The **61-suite comparison set** is exactly these 61 pat
   - `tests/unit/test_skill_write_pair_unchecked_single_caller.py`
   - `tests/unit/test_stage_tree_lifecycle_docs.py`
 
-**Its composition, spelled out:** this unit's **37-suite** relevant set (the 31 pre-existing suites
-listed in the table below plus this unit's own suites, of which the 11 NEW ones are in the 11-suite
-table) **PLUS FIVE** — the three pre-existing coverage suites the lane's own set had omitted
-(`test_skill_evolution_lane_gate.py`, `test_skill_metrics_capture_lane_off_seam.py`,
-`test_skill_evolution_non_servable_guard.py`) plus the two of this unit's own eleven suites that were
-not in the 37-suite set — **PLUS the nine disk-watchdog files the sixth advance touched** — **PLUS the
-ninth advance's own touched e2e file** (`tests/test_chart_image_delivery_e2e.py`). **The 11 unit suites
-are ABSENT on the base** (they are new in this unit), which is why the base runs 50 of the 61 and the
-tip runs all 61 ✓.
+**Its composition, spelled out, and IT ADDS UP:**
+- **11** — this unit's own ELEVEN new suites (the 11-suite table above);
+- **3** — the pre-existing coverage suites the lane's own set had omitted
+  (`test_skill_evolution_lane_gate.py`, `test_skill_metrics_capture_lane_off_seam.py`,
+  `test_skill_evolution_non_servable_guard.py`);
+- **19** — the DISTINCT test files the four later trunk advances touched (the sixth advance's nine
+  disk-watchdog files, the seventh advance's nine, the eighth advance's six — two of them new — and the
+  ninth advance's own e2e file `tests/test_chart_image_delivery_e2e.py`; several advances touched the
+  same file, so the DISTINCT count is 19, not their sum);
+- **28** — the PRE-EXISTING suites of the 37-suite C4 scope (that scope's other nine suites are this
+  unit's own, and are counted in the 11 above, not here).
 
-**THE 61-SUITE COMPARISON SET** (the tables below are its result; its literal membership is published
-in "How to verify"). It is this unit's 37-suite set **PLUS FIVE**: the three
-pre-existing coverage suites the lane's own set had omitted (`test_skill_evolution_lane_gate.py`,
-`test_skill_metrics_capture_lane_off_seam.py`, `test_skill_evolution_non_servable_guard.py`) **plus
-the two of this unit's own eleven suites that were not in the 37-suite set**. The composition is
-**31 pre-existing suites + 11 unit suites = 42** (the 37-suite set was 28 pre-existing + 9 unit) —
-on **BOTH** trees:
+**11 + 3 + 19 + 28 = 61** ✓. **The 11 unit suites are ABSENT on the base** (they are new in this
+unit), so the base runs **61 − 11 = 50** and the tip runs all **61** ✓.
+
+**THE 61-SUITE COMPARISON SET** — the tables below are ITS result; its literal membership (all 61
+paths) and its composition are published just above, and they add up. It is this unit's **37-suite C4
+scope** **PLUS FIVE** (the three pre-existing coverage suites the lane's own set had omitted, plus the
+two of this unit's own eleven suites that were not in the 37-suite set) **PLUS the 19 distinct test
+files the later trunk advances touched** — **37 + 5 + 19 = 61 suites**, of which **11 are this unit's
+own** and the other **50 are pre-existing** — measured on **BOTH** trees:
 
 | tree | green | red | absent |
 |---|---|---|---|
@@ -1274,9 +1278,15 @@ changed `daemon/services/skill_load_head_guard.py` by two deleted lines, so the 
 `b1f0288d9` is `8a06b530…` where it was `43cfe884…` at `7bf62d6c4`. **The carry-forward therefore
 rests on a RE-DERIVATION, not on a byte-identity claim** — the developer's own re-run of all eleven
 unit suites ON `b1f0288d9` (228 passed, 1 skipped, 0 failed) confirms the suites these mutants turn
-red are green at the live tip. The mutation RESULT (3 / 5 / 33 newly-red nodes) is a property of the
-PRODUCTION code's shape, which the two-line `__all__` removal does not change: it deletes two names
-from an export list and touches no guard logic.
+red are green at the live tip. The mutation RESULT is a property of the PRODUCTION code's shape, which
+the two-line `__all__` removal does not change: it deletes two names from an export list and touches no
+guard logic. **The counts belong to the mutant SHAPE, so the shapes are stated here: (a) unwrapping ONE
+`asyncio.to_thread` -> **3** newly-red nodes (the AST guard's three reads); (b) reintroducing the
+`__all__` typo -> **5**; (c) disabling the shared head election -> **33** with the predicate flipped
+IN PLACE, and **34** with the tester's REWRITE shape, which also removes the source strings the
+source-inspection guard reads (the extra node is
+`TestF6TheBeltRunsOffTheEventLoop::test_the_belt_rules_survive_the_async_wrap`) — a real
+source-inspection guard, not a "nothing asserts it" finding ✓.
 
 **THE TIP-vs-BASE FAILURE-SET IDENTITY (HISTORICAL — this table is the tester's measurement, on the
 base `b860158b1` against the tip `c125de972`; the DECISIVE comparison is now the developer's
