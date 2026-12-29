@@ -53,10 +53,12 @@ import pytest
 
 from daemon.services import context_messages
 from daemon.services import skill_injection_metrics
+from daemon.services import skill_load_head_guard
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 CONTEXT_MESSAGES = REPO_ROOT / "daemon" / "services" / "context_messages.py"
+SKILL_LOAD_HEAD_GUARD = REPO_ROOT / "daemon" / "services" / "skill_load_head_guard.py"
 
 #: The ORIGINAL typo (PLURAL) — the name the module never had.
 TYPO_NAME = "reset_auto_load_dropped_totals"
@@ -224,6 +226,52 @@ def test_the_production_source_does_not_carry_the_typo() -> None:
         "the source-level __all__ and the runtime __all__ disagree"
     )
 
+
+
+# ── skill_load_head_guard coverage ──────────────────────────────────────
+
+
+def test_every_all_entry_exists_as_a_module_attribute_skill_load_head_guard() -> None:
+    """GUARD — every exported name of skill_load_head_guard resolves.
+
+    Mirrors the context_messages guard: one direction only, every name
+    in ``__all__`` must exist as an attribute of the module.
+    """
+    missing = _missing_all_names(
+        list(skill_load_head_guard.__all__), skill_load_head_guard
+    )
+    assert not missing, (
+        "skill_load_head_guard.__all__ names attributes the module does not "
+        f"have: {missing!r} — `from daemon.services.skill_load_head_guard "
+        "import *` raises AttributeError on the first of them"
+    )
+    assert len(skill_load_head_guard.__all__) >= 10
+
+
+def test_star_import_binds_every_exported_name_skill_load_head_guard() -> None:
+    """STAR-IMPORT BINDING — ``import *`` binds every exported name."""
+    namespace: dict[str, object] = {}
+    exec(  # noqa: S102
+        "from daemon.services.skill_load_head_guard import *", namespace
+    )
+    for name in skill_load_head_guard.__all__:
+        assert name in namespace, f"{name} was not bound by the star-import"
+
+
+def test_the_two_typo_names_are_not_exported() -> None:
+    """The two typo names must NOT be in skill_load_head_guard.__all__."""
+    assert "DESTRUCTIVE_CAPABILITY_DELEGATING" not in skill_load_head_guard.__all__
+    assert "DESTRUCTIVE_CAPABILITY_EXECUTES" not in skill_load_head_guard.__all__
+
+
+def test_the_production_source_does_not_carry_the_typo_skill_load_head_guard() -> None:
+    """The two typo names must not be in the production source __all__."""
+    names = _all_names_from_source(SKILL_LOAD_HEAD_GUARD.read_text(encoding="utf-8"))
+    assert "DESTRUCTIVE_CAPABILITY_DELEGATING" not in names
+    assert "DESTRUCTIVE_CAPABILITY_EXECUTES" not in names
+    assert names == list(skill_load_head_guard.__all__), (
+        "the source-level __all__ and the runtime __all__ disagree"
+    )
 
 if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(pytest.main([__file__, "-q"]))
