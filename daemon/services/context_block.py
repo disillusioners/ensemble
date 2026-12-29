@@ -114,7 +114,7 @@ def _stable_id_for(
     ``joined_room``                        ``joined_room:{instance_id}``                        ``instance_id``
     ``pok``                                ``pok:{project_id}``                                 ``project_id``
     ``supersession_note``                  ``supersession_note:{instance_id}``                  ``instance_id``
-    ``empress_love``                       ``empress_love:{instance_id}``                       ``instance_id``
+    ``empress_lovely_care``                 ``empress_lovely_care:{instance_id}``                 ``instance_id``
     =====================================  ===================================================  =============
 
     ``context_key`` is the FULL resolved tree-root partition key — the
@@ -271,21 +271,21 @@ def _stable_id_for(
                 "_stable_id_for('supersession_note') requires instance_id"
             )
         return f"supersession_note:{instance_id}"
-    if kind == "empress_love":
+    if kind == "empress_lovely_care":
         # Empress_Love Part 2: the daemon-injected prompt block for ari
         # is keyed per INSTANCE — one block per instance, superseded in
         # place by ``add_messages`` on a re-delivery (the delivery-state
         # marker is written by the CONSUMER). The suffix IS the instance.
         if not instance_id:
             raise ValueError(
-                "_stable_id_for('empress_love') requires instance_id"
+                "_stable_id_for('empress_lovely_care') requires instance_id"
             )
-        return f"empress_love:{instance_id}"
+        return f"empress_lovely_care:{instance_id}"
     raise ValueError(
         f"_stable_id_for: unknown kind {kind!r} — C0 mints ids only "
         "for 'project', 'shared_meta_kv', 'attestation_nudge', "
         "'attestation_final_report_reminder', 'memoir', 'memoir_refresh', "
-        "'pok', 'supersession_note', and 'empress_love' blocks"
+        "'pok', 'supersession_note', and 'empress_lovely_care' blocks"
     )
 
 

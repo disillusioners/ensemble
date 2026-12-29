@@ -1142,7 +1142,7 @@ async def lifespan(app: FastAPI):
         raw_yaml_limits=raw_yaml_limits(),
     )
 
-    # ── Empress_Love — the boot re-verify ───────────────────────────
+    # ── Empress_Lovely_Care — the boot re-verify ────────────────────
     # The flag is a MANAGED KEY with a DB tier: the boot-apply above
     # already resolved it and published the per-key resolution record,
     # so the boot re-verify reads THAT record — at this point in the
@@ -1151,9 +1151,9 @@ async def lifespan(app: FastAPI):
     # must not reach for the router's service (it would be a 503) nor
     # for manager.engine (it does not exist yet). It NEVER raises: a
     # failure resolves unreadable (⇒ OFF) and the boot continues.
-    from daemon.services import empress_love
+    from daemon.services import empress_lovely_care
 
-    await empress_love.reverify_at_boot()
+    await empress_lovely_care.reverify_at_boot()
 
     # ─────────────────────────────────────────────────────────────
     # Phase 1 / clipboard-image-chat / Task 3 + Task 8 — wire the
@@ -5446,11 +5446,11 @@ async def lifespan(app: FastAPI):
 
     _boot_settings_service = SettingsService(engine=manager.engine)
     set_settings_service(_boot_settings_service)
-    # Empress_Love — bind the runtime settings service (the SAME
+    # Empress_Lovely_Care — bind the runtime settings service (the SAME
     # instance the router writes through) so the flag's L5 cache is
-    # invalidated by the DB-override write path. ``empress_love`` was
+    # invalidated by the DB-override write path. ``empress_lovely_care`` was
     # imported by the boot re-verify above (same function scope).
-    empress_love.bind_settings_service(_boot_settings_service)
+    empress_lovely_care.bind_settings_service(_boot_settings_service)
     set_settings_resolution_snapshot(settings_snapshot)
     # agent-restart §5.2 (access seam): the SAME service instance is wired
     # onto the manager (via the setter seam — hygiene fold) so the

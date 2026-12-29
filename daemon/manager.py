@@ -3484,7 +3484,7 @@ class InstanceManager:
         # Initialize MCP warm-up pool (non-blocking background warmup)
         self._init_warmup_pool()
 
-        # ── Empress_Love — the write-path callback ───────────────────────
+        # ── Empress_Lovely_Care — the write-path callback ───────────────────────
         # The flag flips WITHOUT a daemon restart (the settings write path
         # invalidates the L5 cache), so the Empress system-schedule row's
         # enablement must follow the flip. The subscription happens HERE,
@@ -3493,11 +3493,11 @@ class InstanceManager:
         #
         # The import is LAZY (import-safety: the registry/flag modules stay
         # importable on their own).
-        from daemon.services import empress_love as _empress_love_module
+        from daemon.services import empress_lovely_care as _empress_lovely_care_module
 
-        self._empress_love_reconcile_tasks: set[asyncio.Task] = set()
-        _empress_love_module.register_state_callback(
-            self._on_empress_love_state_change
+        self._empress_lovely_care_reconcile_tasks: set[asyncio.Task] = set()
+        _empress_lovely_care_module.register_state_callback(
+            self._on_empress_lovely_care_state_change
         )
 
     def _has_non_terminal_injection_for(self, report_message_id: str) -> bool:
@@ -4919,10 +4919,10 @@ class InstanceManager:
         """
         self._write_guard.resume_writes()
 
-    async def _ensure_empress_love_adapter_started(
+    async def _ensure_empress_lovely_care_adapter_started(
         self, source_id: str | None, row: Any
     ) -> None:
-        """Ensure the Empress_Love row's adapter is STARTED (the ON path).
+        """Ensure the Empress_Lovely_Care row's adapter is STARTED (the ON path).
 
         ``start_all()`` runs ONCE at boot, so a post-boot arm must start
         the adapter itself. The registry already holding the adapter ⇒
@@ -4936,7 +4936,7 @@ class InstanceManager:
         registry = getattr(self, "source_registry", None)
         if registry is None:
             logger.warning(
-                "[empress-love-schedule] the source registry is absent — the "
+                "[empress-lovely-care-schedule] the source registry is absent — the "
                 "adapter is left to the boot filter"
             )
             return
@@ -4949,7 +4949,7 @@ class InstanceManager:
                 await registry.start_adapter(source_id)
             except Exception as exc:  # noqa: BLE001 — reported, never fatal
                 logger.warning(
-                    "[empress-love-schedule] start_adapter FAILED for %s (%s)",
+                    "[empress-lovely-care-schedule] start_adapter FAILED for %s (%s)",
                     source_id,
                     type(exc).__name__,
                 )
@@ -4959,14 +4959,14 @@ class InstanceManager:
             await module._rebuild_register_start(source_id, row)
         except Exception as exc:  # noqa: BLE001 — reported, never fatal
             logger.warning(
-                "[empress-love-schedule] rebuild+start FAILED for %s (%s) — "
+                "[empress-lovely-care-schedule] rebuild+start FAILED for %s (%s) — "
                 "the row persists and starts on the next boot",
                 source_id,
                 type(exc).__name__,
             )
 
-    async def _ensure_empress_love_adapter_stopped(self, source_id: str | None) -> None:
-        """Ensure the Empress_Love row's adapter is STOPPED (the OFF path).
+    async def _ensure_empress_lovely_care_adapter_stopped(self, source_id: str | None) -> None:
+        """Ensure the Empress_Lovely_Care row's adapter is STOPPED (the OFF path).
 
         The stop seam evicts the registry entry FIRST and then drains
         the captured adapter — a no-op when the adapter was never
@@ -4979,16 +4979,16 @@ class InstanceManager:
             await module._evict_and_stop_adapter(source_id)
         except Exception as exc:  # noqa: BLE001 — reported, never fatal
             logger.warning(
-                "[empress-love-schedule] stop FAILED for %s (%s)",
+                "[empress-lovely-care-schedule] stop FAILED for %s (%s)",
                 source_id,
                 type(exc).__name__,
             )
 
-    async def _reconcile_empress_love_schedule(self) -> None:
-        """CONCILE the Empress_Love system schedule row with the FLAG.
+    async def _reconcile_empress_lovely_care_schedule(self) -> None:
+        """CONCILE the Empress_Lovely_Care system schedule row with the FLAG.
 
         The row's enablement is owned by the operator's flag
-        (``Empress_Love``), NOT by the static ``enabled_default``: while
+        (``Empress_Lovely_Care``), NOT by the static ``enabled_default``: while
         the flag is OFF (or unreadable) the row is DISABLED — the boot
         filter never starts it. While the flag is ON the row is ENABLED
         AND its adapter is STARTED (``start_all()`` runs only at boot,
@@ -5000,19 +5000,19 @@ class InstanceManager:
         acted: tuple[bool, str] | None = None
         failed = False
         try:
-            from daemon.services import empress_love
+            from daemon.services import empress_lovely_care
             from daemon.services.system_schedules import registry as _sysreg
             from daemon.services.system_schedules import seeder as _sysseeder
 
             definition = _sysreg.EMPRESS_LOVE_SWEEP
-            state = await empress_love.is_empress_love_enabled()
+            state = await empress_lovely_care.is_empress_lovely_care_enabled()
             want = bool(state.enabled)
             acted = (want, state.source)
 
             repo = getattr(self, "_source_repository", None)
             if repo is None:
                 logger.warning(
-                    "[empress-love-schedule] reconcile skipped: no source "
+                    "[empress-lovely-care-schedule] reconcile skipped: no source "
                     "repository (the row is left untouched)"
                 )
                 return
@@ -5022,7 +5022,7 @@ class InstanceManager:
             )
             if row is _sysseeder.SCAN_UNREADABLE or row is None:
                 logger.warning(
-                    "[empress-love-schedule] reconcile skipped: no readable "
+                    "[empress-lovely-care-schedule] reconcile skipped: no readable "
                     "row for %s (the row is left untouched)",
                     definition.key,
                 )
@@ -5035,7 +5035,7 @@ class InstanceManager:
                 updater = getattr(repo, "update_source_config", None)
                 if not callable(updater):
                     logger.warning(
-                        "[empress-love-schedule] reconcile skipped: the source "
+                        "[empress-lovely-care-schedule] reconcile skipped: the source "
                         "repository has no update path (the row keeps "
                         "enabled=%s)",
                         current,
@@ -5051,7 +5051,7 @@ class InstanceManager:
                     )
                 except Exception as exc:  # noqa: BLE001 — reported, not fatal
                     logger.warning(
-                        "[empress-love-schedule] reconcile WRITE FAILED for "
+                        "[empress-lovely-care-schedule] reconcile WRITE FAILED for "
                         "%s (%s) — the row keeps enabled=%s",
                         source_id,
                         type(exc).__name__,
@@ -5061,7 +5061,7 @@ class InstanceManager:
                 action = "enabled" if want else "disabled"
 
             logger.info(
-                "[empress-love-schedule] reconcile source=%s enabled=%s "
+                "[empress-lovely-care-schedule] reconcile source=%s enabled=%s "
                 "source_id=%s action=%s",
                 state.source,
                 want,
@@ -5070,13 +5070,13 @@ class InstanceManager:
             )
 
             if want:
-                await self._ensure_empress_love_adapter_started(source_id, row)
+                await self._ensure_empress_lovely_care_adapter_started(source_id, row)
             else:
-                await self._ensure_empress_love_adapter_stopped(source_id)
+                await self._ensure_empress_lovely_care_adapter_stopped(source_id)
         except Exception as exc:  # noqa: BLE001 — never raises out of here
             failed = True
             logger.warning(
-                "[empress-love-schedule] reconcile FAILED (%s) — the boot "
+                "[empress-lovely-care-schedule] reconcile FAILED (%s) — the boot "
                 "continues",
                 type(exc).__name__,
             )
@@ -5084,7 +5084,7 @@ class InstanceManager:
         finally:
             if acted is not None and not failed:
                 try:
-                    from daemon.services import empress_love as _el
+                    from daemon.services import empress_lovely_care as _el
 
                     observed_state = _el.cached_flag_state()
                     observed = (
@@ -5093,18 +5093,18 @@ class InstanceManager:
                     )
                     if observed != acted:
                         hook = getattr(
-                            self, "_schedule_empress_love_reconcile_followup", None
+                            self, "_schedule_empress_lovely_care_reconcile_followup", None
                         )
                         if callable(hook):
                             hook()
                         else:
-                            InstanceManager._schedule_empress_love_reconcile_followup(
+                            InstanceManager._schedule_empress_lovely_care_reconcile_followup(
                                 self
                             )
                 except Exception:  # noqa: BLE001 — never raises out of here
                     pass
 
-    def _schedule_empress_love_reconcile_followup(self) -> None:
+    def _schedule_empress_lovely_care_reconcile_followup(self) -> None:
         """Schedule ONE follow-up reconcile, single-flight aware.
 
         Used by the bounded re-check at the end of a reconcile: when the
@@ -5116,14 +5116,14 @@ class InstanceManager:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             logger.warning(
-                "[empress-love-schedule] follow-up skipped: no running loop"
+                "[empress-lovely-care-schedule] follow-up skipped: no running loop"
             )
             return
         try:
-            tasks = getattr(self, "_empress_love_reconcile_tasks", None)
+            tasks = getattr(self, "_empress_lovely_care_reconcile_tasks", None)
             if tasks is None:
                 tasks = set()
-                self._empress_love_reconcile_tasks = tasks
+                self._empress_lovely_care_reconcile_tasks = tasks
             for finished in [task for task in list(tasks) if task.done()]:
                 tasks.discard(finished)
             current = asyncio.current_task()
@@ -5131,22 +5131,22 @@ class InstanceManager:
                 tasks.discard(current)
             if any(not task.done() for task in tasks):
                 logger.info(
-                    "[empress-love-schedule] reconcile already in flight — "
+                    "[empress-lovely-care-schedule] reconcile already in flight — "
                     "state change coalesced (source=%s)",
                     "followup",
                 )
                 return
-            task = loop.create_task(self._reconcile_empress_love_schedule())
+            task = loop.create_task(self._reconcile_empress_lovely_care_schedule())
             tasks.add(task)
             task.add_done_callback(tasks.discard)
         except Exception as exc:  # noqa: BLE001 — never raises out of here
             logger.warning(
-                "[empress-love-schedule] follow-up scheduling FAILED (%s) — "
+                "[empress-lovely-care-schedule] follow-up scheduling FAILED (%s) — "
                 "skipped",
                 type(exc).__name__,
             )
 
-    def _on_empress_love_state_change(self, state: Any) -> None:
+    def _on_empress_lovely_care_state_change(self, state: Any) -> None:
         """The flag's write-path callback — reconcile the row.
 
         The flag flips WITHOUT a daemon restart (the settings write path
@@ -5161,7 +5161,7 @@ class InstanceManager:
         again — an UN-COALESCED notify would make the reconcile feed
         itself: reconcile -> consult -> unreadable -> notify -> reconcile
         -> ... (a DB connection attempt and a
-        ``[empress-love-schedule] reconcile ...`` log row per iteration,
+        ``[empress-lovely-care-schedule] reconcile ...`` log row per iteration,
         for as long as the flag stays unreadable). So a state change
         that arrives while a reconcile is IN FLIGHT is COALESCED: one
         info line, no new task.
@@ -5173,17 +5173,17 @@ class InstanceManager:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             logger.warning(
-                "[empress-love-schedule] state callback outside a running "
+                "[empress-lovely-care-schedule] state callback outside a running "
                 "loop — reconcile skipped"
             )
             return
         try:
-            tasks = getattr(self, "_empress_love_reconcile_tasks", None)
+            tasks = getattr(self, "_empress_lovely_care_reconcile_tasks", None)
             if tasks is None:
                 # Defensive: a manager whose ``__init__`` never ran (a
                 # partial fake) still gets a working set.
                 tasks = set()
-                self._empress_love_reconcile_tasks = tasks
+                self._empress_lovely_care_reconcile_tasks = tasks
             # Prune the FINISHED tasks FIRST: a task that is done but
             # not yet discarded (its done-callback runs on a later loop
             # tick) must NOT coalesce a NEW state.
@@ -5191,17 +5191,17 @@ class InstanceManager:
                 tasks.discard(finished)
             if any(not task.done() for task in tasks):
                 logger.info(
-                    "[empress-love-schedule] reconcile already in flight — "
+                    "[empress-lovely-care-schedule] reconcile already in flight — "
                     "state change coalesced (source=%s)",
                     getattr(state, "source", "unknown"),
                 )
                 return
-            task = loop.create_task(self._reconcile_empress_love_schedule())
+            task = loop.create_task(self._reconcile_empress_lovely_care_schedule())
             tasks.add(task)
             task.add_done_callback(tasks.discard)
         except Exception as exc:  # noqa: BLE001 — never raises out of here
             logger.warning(
-                "[empress-love-schedule] state callback FAILED (%s) — the "
+                "[empress-lovely-care-schedule] state callback FAILED (%s) — the "
                 "reconcile is skipped",
                 type(exc).__name__,
             )
@@ -5341,9 +5341,9 @@ class InstanceManager:
                 _system_schedule_exc,
             )
 
-        # ── Empress_Love — the system-schedule RECONCILE ─────────────────
+        # ── Empress_Lovely_Care — the system-schedule RECONCILE ─────────────────
         # The Empress row's enablement is owned by the operator's FLAG
-        # (``Empress_Love``), not by the static ``enabled_default``: while
+        # (``Empress_Lovely_Care``), not by the static ``enabled_default``: while
         # the flag is OFF (or unreadable) the row must be DISABLED — and
         # this pass runs BEFORE the central boot filter
         # (``source_registry.start_all()``, in ``start_sources()``), so the
@@ -5354,13 +5354,13 @@ class InstanceManager:
         # FAIL-SOFT (boot continues): the reconcile never raises; a failure
         # is LOGGED (loudly) and the row is retried on the next boot.
         try:
-            await self._reconcile_empress_love_schedule()
-        except Exception as _empress_love_schedule_exc:  # noqa: BLE001 — fail-soft
+            await self._reconcile_empress_lovely_care_schedule()
+        except Exception as _empress_lovely_care_schedule_exc:  # noqa: BLE001 — fail-soft
             logger.error(
-                "[empress-love-schedule] boot reconcile FAILED (boot "
+                "[empress-lovely-care-schedule] boot reconcile FAILED (boot "
                 "continues): %s: %s",
-                type(_empress_love_schedule_exc).__name__,
-                _empress_love_schedule_exc,
+                type(_empress_lovely_care_schedule_exc).__name__,
+                _empress_lovely_care_schedule_exc,
             )
 
         # Mid-flight QA channel (§5.4 durability, 2026-09-21): the

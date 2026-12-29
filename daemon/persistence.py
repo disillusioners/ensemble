@@ -1182,7 +1182,7 @@ def _messages_have_context_block(messages: list[Any]) -> bool:
         "project", "shared_context", "auto_load_skills", "skills",
         "task_context", "blueprint",  # C10: blueprint context MUST persist in checkpoints
         "project_scope_guide",  # C10: scope guide MUST persist in checkpoints to avoid rebuild duplication
-        "empress_love",  # NOT load-bearing: rebuilt on demand like pok/memoir kinds (set omits pok + memoir kinds)
+        "empress_lovely_care",  # NOT load-bearing: rebuilt on demand like pok/memoir kinds (set omits pok + memoir kinds)
     })
 
     for msg in messages:

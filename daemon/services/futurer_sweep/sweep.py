@@ -8,9 +8,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from daemon.services.empress_love import cached_flag_state, is_empress_love_enabled
+from daemon.services.empress_lovely_care import cached_flag_state, is_empress_lovely_care_enabled
 from daemon.services.schedule_condition import evaluate, parse_condition
-from daemon.services.system_schedules.registry import EMPRESS_LOVE_SWEEP
+from daemon.services.system_schedules.registry import EMPRESS_LOVELY_CARE_SWEEP
 
 from .consult import ConsultDispatcher, CONSULT_TRIGGER, read_batch_consults
 from .delivery import deliver_to_room
@@ -84,14 +84,14 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
     flag = cached_flag_state()
     if getattr(flag, "source", None) == "unreadable":
         try:
-            flag = await is_empress_love_enabled()
+            flag = await is_empress_lovely_care_enabled()
         except Exception:  # noqa: BLE001
             flag = cached_flag_state()
     if not getattr(flag, "enabled", False):
         return SweepStatus(status="UNARMED", detail="flag not armed", batch_id=batch_id)
 
     # 2. Busy re-check through the SAME evaluator.
-    condition = parse_condition(EMPRESS_LOVE_SWEEP.condition)
+    condition = parse_condition(EMPRESS_LOVELY_CARE_SWEEP.condition)
     decision = await asyncio.to_thread(evaluate, condition)
     if getattr(decision, "decision", "error") != "fire":
         reason = getattr(decision, "reason", "") or "not-fire"

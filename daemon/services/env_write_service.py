@@ -5,15 +5,15 @@ tool may change an operational environment key. The fence lives HERE, in
 the write path — not in the prompt, not in the tool's gate alone.
 
 THE ALLOW-LIST IS CLOSED. ``ALLOWLIST`` is
-:data:`daemon.services.empress_love.ENV_ALLOWLIST` (the policy
+:data:`daemon.services.empress_lovely_care.ENV_ALLOWLIST` (the policy
 constant — the single source for the policy text AND for this fence).
 Every other key is refused with ``env-key-not-allowlisted``. The
-Empress_Love arm variable itself is OUTSIDE the allow-list (council
+Empress_Lovely_Care arm variable itself is OUTSIDE the allow-list (council
 C2): a flag that can arm itself is not a flag.
 
 DEFENSE IN DEPTH. Even an allow-listed key is refused when its NAME
 looks secret-shaped (``SECRET|TOKEN|KEY|PASSWORD|DSN|DATABASE_URL|
-Empress_Love``). The allow-list is closed by construction, so this
+Empress_Lovely_Care``). The allow-list is closed by construction, so this
 never fires today — it exists so that a FUTURE widening of the
 allow-list cannot silently open a credential.
 
@@ -61,7 +61,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from daemon.services import empress_love
+from daemon.services import empress_lovely_care
 
 logger = logging.getLogger(__name__)
 
@@ -69,13 +69,13 @@ logger = logging.getLogger(__name__)
 #: The closed set of operational env keys the Empress may change. Sourced
 #: from the policy constants (the single source for the policy text AND
 #: this fence) — never a second, drifting copy.
-ALLOWLIST: tuple[str, ...] = tuple(empress_love.ENV_ALLOWLIST)
+ALLOWLIST: tuple[str, ...] = tuple(empress_lovely_care.ENV_ALLOWLIST)
 
 #: Defense in depth: a key whose NAME looks secret-shaped is refused even
 #: if it were allow-listed. Matched against the KEY NAME (never the
 #: value). ``(?i)`` — case-insensitive, so ``empress_love`` is caught too.
 SECRET_NAME_RE = re.compile(
-    r"(?i)(SECRET|TOKEN|KEY|PASSWORD|DSN|DATABASE_URL|Empress_Love)"
+    r"(?i)(SECRET|TOKEN|KEY|PASSWORD|DSN|DATABASE_URL|Empress_Lovely_Care)"
 )
 
 # ── the outcome vocabulary (closed set) ─────────────────────────────────────
@@ -286,7 +286,7 @@ def _journal_audit(
     try:
         from daemon.tools import upgrade_journal as uj
 
-        uj.journal_history_append(install_root, "empress_love_env_write", detail)
+        uj.journal_history_append(install_root, "empress_lovely_care_env_write", detail)
     except Exception as exc:  # noqa: BLE001 — the audit never breaks the write
         logger.warning(
             "[EnvWrite] journal audit FAILED (%s) — the write itself stands; "
