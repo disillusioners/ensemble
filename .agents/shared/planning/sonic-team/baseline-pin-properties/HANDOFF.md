@@ -32,7 +32,7 @@ restart, no `.env` write, no `releases/**` write; the v0.33.3 CHANGELOG entry wa
 Six hand-written baseline row/position pins were replaced by **runtime-derived properties**. The
 single source is `scripts/protection/generate_prompt_artifact_baseline.py`'s own source,
 `daemon/tools/prompt_artifacts.py`, loaded BY FILE PATH (`importlib.util.spec_from_file_location`,
-**registered in `sys.modules` BEFORE `exec_module`** — load-bearing: that module declares
+**registered in `sys.modules` BEFORE `exec_module`** — load-bearing: `daemon/tools/prompt_artifacts.py` declares
 `@dataclass` classes under `from __future__ import annotations`, and without the registration
 `exec_module` raises `AttributeError`).
 
