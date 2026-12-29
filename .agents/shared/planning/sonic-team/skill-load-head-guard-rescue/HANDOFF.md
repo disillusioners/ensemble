@@ -8,6 +8,13 @@ ABSENT, F3/F4/F5/F7 ABSENT** (fresh reviewer `7fe75fa8`) with `TEST: PASS` (fres
 documentation items — all applied in the bounded round-3 correction below.
 The held-out half (`docs/skill-bodies-s3/**`) remains excluded from the tree AND from the history.
 
+**FIX ROUND 1 ON THE LANDING (2026-12-29) — a fresh reviewer (`9d75a10a`) returned
+`REVIEW: NEEDS-REVISION` on the merge tip `8ff46fc58`, and a fresh tester (`955aef36`) returned
+`TEST: PASS`.** The single BLOCKING finding — the merge-introduced operator log that named a typed
+token which could never be true — is closed below, with a mutation-proven pin. The non-blocking
+findings are closed or explicitly recorded as gaps. **The 61 original commits are untouched; the fix
+lands as ONE commit ON TOP of `8ff46fc58`.**
+
 - **Commission:** front door 2293e729, 2026-12-28 — "RESCUE AND LAND AN UNLANDED FEATURE: the
   skill-load head guard", project 83da04de. Lane: sonic-developer (STANDARD path). 10 modules across
   5 phases, 10 `merge --no-ff` merges, 3 bounces, 1 defect the unit introduced (found at integration,
@@ -185,6 +192,61 @@ modules + 2 fixtures), **NO** modified, renamed or deleted pre-existing test. Th
 pre-existing-file edits are production files.
 
 ## What changed
+
+### FIX ROUND 1 (2026-12-29) — the merge-introduced refusal log named a token that could never be true
+
+**THE DEFECT.** In the merge-introduced explicit-load path (`daemon/services/skill_injection_service.py`),
+the "found but REFUSED" branch logged a WARNING that HARD-CODED `SKILL_STALE_DESTRUCTIVE_HEAD` and
+said "head-preferred selection refused delivery of the stale body". That token is the **GUARD
+half's** (`skill_load_head_guard.py:825`), and the guard returns an ENVELOPE — never `None` — so it
+can never reach that branch. The S1 resolver mints only `destructive_head_scope_isolation_break` and
+`destructive_head_unavailable`; the clone path also returns `None` for a NON-SERVABLE row with no
+servable sibling (`clone_on_miss_non_servable`). On every one of those paths the body is NOT stale,
+and the operator log, the refusal counter and the P6 site disagreed.
+
+**THE FIX — REPORTING ONLY; THE ENFORCEMENT IS UNCHANGED.** `SkillCloneService` now carries the typed
+refusal OUT: a frozen `SkillCloneRefusal(reason, detail)` value object, a NEW
+`clone_on_miss_sync_with_refusal(...)` returning `(row, refusal)`, and `clone_on_miss_sync` — whose
+signature and return type are UNCHANGED — delegating to it. The injection service asks for the refusal
+as well as the row and logs the TRUE typed token with a cause consistent with it:
+`typed token=destructive_head_unavailable` / `destructive_head_scope_isolation_break` /
+`clone_on_miss_non_servable`, NEVER `SKILL_STALE_DESTRUCTIVE_HEAD`, and never the word "stale" on
+this path. **The log now AGREES with the counter that recorded it** (`record_refused` for the
+resolver's token, `record_deactivated_refused` for the non-servable token). **NO new DB read** was
+added (the async-only read floor of 3 still holds) and no production file other than the two named
+above was touched.
+
+**THE PIN.** `tests/unit/services/test_skill_injection_refusal_token.py` — **9 nodes**, driving the
+REAL `SkillCloneService` and the REAL `resolve_for_serving` (the reviewer's repro: a
+`lane-disk-sweep` `ab_testing` arm, servable, with NO ACTIVE head, whose body lacks the protection
+markers). It asserts the WARNING carries `destructive_head_unavailable`, never
+`SKILL_STALE_DESTRUCTIVE_HEAD`, never "stale"; that the log's token EQUALS the counter's token; and a
+SOURCE-LEVEL tripwire (tokenize + AST over `inject_explicit_skill`) so the constant cannot come back
+silently. **MUTATION-PROVEN**: restoring the old log turns 6 of the 9 nodes RED; dropping the refusal
+threading turns 3 RED.
+
+**THE TWO SIBLING SITES — MEASURED, NOT REACHED, LEFT ALONE.** The two neighbouring log sites ("no
+servable row carries this name (the resolved row is retired)" and "the row carries a declared
+disposition and no servable sibling exists") are **NOT reachable from the resolver-refused path**:
+the refusal branch returns `(None, [])` BEFORE the gate that reaches them, and the clone service
+never returns a non-servable row. They were therefore left UNCHANGED — churn without a defect behind
+it would have been churn.
+
+**THE OTHER REVIEW ITEMS IN THIS ROUND.**
+- **C2 (the stale auto-load pin):** the class `TestTheAutoLoadPathIsUnchanged` asserted an invariant
+  that was FALSE against the landed tree (the merge DID change the auto-load path — the P6 S1
+  selection). Its three assertions were kept VERBATIM and at full strength; the class docstring and
+  the section banner were restated to the truth; the class was RENAMED
+  (`TestTheAutoLoadPathKeepsItsOwnGuard` — the old NAME was the false claim); and the TRUE invariant
+  is now ENFORCED by 2 new nodes (the auto-load path reaches the shared head ELECTION via
+  `skill_head_selection`, and the election it reaches IS the guard half's own predicate). No
+  pre-existing assertion was weakened or deleted. File: **92 -> 94 passed, 0 failed**.
+- **C4 (the gate pack):** the tester's `/tmp` pack was ephemeral and is GONE; the pack was RE-AUTHORED
+  self-contained under `test/packs/skill_load_head_guard_base_tip_parity.sh` (six legs: L1 control,
+  L2 base-vs-tip parity, L3 serial disputed adjudication, L4 mutant sensitivity, L5 positive control,
+  L6 executor-family census) and REGISTERED in `.agents/tester/PACKS.md`, so it is gate-verifiable.
+  The pack measures PINNED trees (sha-gated) and REDS if the trunk later fixes one of the 11
+  pre-existing reds — drift means re-derive, not suppress.
 
 **THE FIVE-TREE BYTE-IDENTITY PROOF — no production file moved across the last three rounds. (THE
 FIVE TREES BELOW ARE HISTORICAL: they are the pre-absorb, pre-fix trees. The LIVE code tip's own
@@ -708,12 +770,27 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
   unchanged): the
   per-load `get_by_name(project_id, name, 0)` count is **2 on the happy path** (the pre-selection
   capture + the clone service's own identical `generation=0` read) and **3 on the refusal/miss path**
-  (both of the above + the existence check); total skills-table reads are 3 on both. The pre-fix-round
-  baseline was **1** on every path, so the fix round's added cost is exactly the two reads R5 wrapped —
-  the COUNT is unchanged by that patch, only the SCHEDULING moved: both are now off the event loop
-  (`await asyncio.to_thread`). Bounded, and on the explicit path only — but it is still new work on a
-  hot seam, and the reviewer's zero-DB-cost alternative (handing the row over from the clone path,
-  which already reads the identical row off-thread) was deliberately NOT taken, per the brief.
+  (both of the above + the existence check).
+
+  **CORRECTED IN THE FIX ROUND (2026-12-29) — THE FIGURE ABOVE WAS AN UNDERSTATEMENT; IT IS NOW
+  THE MEASURED TRUTH.** The earlier claim "total skills-table reads are 3 on both" counted only the
+  `get_by_name` reads and MISSED two reads the merge added: **the TOTAL skills-table reads on the
+  explicit path are FOUR at the tip, against ONE at the base `1c43437e`** (the fix-round reviewer's
+  instrumented-repo measurement; the two uncounted SITES are structurally re-derived below, by me).
+  The uncounted reads:
+  - **the S1 gather** — `daemon/services/skill_head_selection.py:936-950`: when the name is a
+    destructive-class skill it calls `list_by_name_all_scopes(name)`. This read IS gated — the F5
+    registry gate covers the gather (`is_destructive_class_skill(name)` decides it).
+  - **the guard's UNGATED cross-scope provider** — `daemon/services/skill_injection_service.py:806-812`
+    (inside `_rows_for_name_all_scopes`), handed to the guard unconditionally as `rows_provider` at
+    `:936`: it issues `list_by_name_all_scopes(name)` on **EVERY explicit load, for ANY skill** — the
+    F5 registry gate does NOT cover it.
+  **P6 (the auto-load path) additionally spends ONE MORE read per auto-load skill per message** at
+  the tip (the base already spent one via `_stale_skill_marker`).
+  **KNOWN COST + FOLLOW-UP ITEM (recorded, NOT fixed in this round):** the unguarded cross-scope
+  provider is a per-load read on a hot seam that a scope gate would remove. Closing it is a SEMANTIC
+  change (it alters WHICH rows the guard may see) and is therefore deliberately OUT OF SCOPE for this
+  fix round — the fix round changed REPORTING only, never the serving path's behaviour.
 
 ### FIGURE PROVENANCE — every figure in this handoff, with the tree it was measured on
 
@@ -898,6 +975,24 @@ that module.
     the phrase "one shared rule"** — that phrase refers to the shared head-CANDIDATE rule set
     (`is_shared_head_candidate`), not to the shared SELECTION. No code change was made for this in
     round 3; it is disclosed, not closed.
+
+17. **THE TWO MARKER SPECS ARE NOW PINNED TOGETHER BY A TEST — AND THE ASYMMETRY REMAINS AN OPEN
+    QUESTION (a KNOWN GAP, deliberately NOT closed).** `destructive_marker_spec.json` (read by the
+    RESOLVER, `skill_head_selection.py`) declares ONE skill (`lane-disk-sweep`, 12 markers);
+    `skill_load_head_guard_markers.json` (read by the GUARD half) declares THREE (`lane-disk-sweep`
+    with the SAME 12 markers, plus `worktree-reclaim` (9) and `resource-threshold-response` (4)).
+    **KNOWN GAP:** the resolver's B4 carve-out can therefore never refuse `worktree-reclaim` /
+    `resource-threshold-response`, while the guard half can. The intended DIRECTION is NOT derivable
+    from the code or from the files' own prose (both self-describe as "the SINGLE SOURCE" for their
+    own module), so the fix round pinned ONLY what is true and unambiguous — the guard's file is a
+    SUPERSET in skill coverage, and the shared skill's marker lists are BYTE-IDENTICAL — in the new
+    `tests/unit/services/test_marker_spec_agreement.py` (5 nodes, non-vacuity proven). Whether the
+    resolver MUST know every destructive skill is a SEMANTIC change and is left OPEN.
+18. **THE FIX ROUND CHANGED REPORTING ONLY; THE SERVING PATH'S COST IS UNCHANGED.** The new
+    refusal-aware clone call adds NO read (the async-only read floor of 3 still holds), but the
+    UNGUARDED cross-scope provider (the known cost in the corrected cost disclosure above) remains —
+    closing it is a semantic change, recorded as a FOLLOW-UP item, not done here.
+
 
 ## How to verify
 

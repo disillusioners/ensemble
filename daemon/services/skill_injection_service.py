@@ -155,6 +155,9 @@ from daemon.services.skill_deactivation import is_open_ab_shadowed
 from daemon.services.skill_deactivation_manifest import (
     is_excluded_from_injection,
 )
+from daemon.services.skill_clone_service import (
+    REASON_CLONE_REFUSED_UNREPORTED,
+)
 from daemon.services.skill_injection_metrics import (
     record_deactivated_refused,
     record_deactivated_served,
@@ -1106,12 +1109,30 @@ class SkillInjectionService:
         except Exception:  # noqa: BLE001 — never break the load
             pre_selection_body = None
 
+        # The clone path is asked for the REFUSAL as well as the row:
+        # ``None`` alone cannot say WHY nothing was delivered, and the
+        # reason has to be the TYPED one the resolver / the counters
+        # recorded (see the "found but REFUSED" branch below).
+        refusal: Any = None
         try:
             if self._clone_service is not None:
-                skill = await asyncio.to_thread(
-                    self._clone_service.clone_on_miss_sync,
-                    skill_name, agent_id, project_id,
+                clone_with_refusal = getattr(
+                    self._clone_service,
+                    "clone_on_miss_sync_with_refusal",
+                    None,
                 )
+                if callable(clone_with_refusal):
+                    skill, refusal = await asyncio.to_thread(
+                        clone_with_refusal, skill_name, agent_id, project_id,
+                    )
+                else:
+                    # A clone service that predates the refusal-aware
+                    # surface — the row is still delivered, only the
+                    # typed reason is unavailable.
+                    skill = await asyncio.to_thread(
+                        self._clone_service.clone_on_miss_sync,
+                        skill_name, agent_id, project_id,
+                    )
             else:
                 skill = await asyncio.to_thread(
                     self._skill_repo.get_by_name,
@@ -1133,10 +1154,9 @@ class SkillInjectionService:
         if skill is None:
             # Distinguish "not found" from "found but REFUSED" (F4).
             # clone_on_miss_sync returns None both when no row exists
-            # AND when the head-preferred selection refused delivery
-            # (e.g. a stale destructive body). The bare "not found"
-            # message is FALSE in the latter case, so check whether a
-            # row actually exists before claiming absence.
+            # AND when the clone path refused delivery. The bare "not
+            # found" message is FALSE in the latter case, so check
+            # whether a row actually exists before claiming absence.
             _found_row = None
             try:
                 _found_row = await asyncio.to_thread(
@@ -1145,14 +1165,47 @@ class SkillInjectionService:
             except Exception:  # noqa: BLE001 — never break the load
                 _found_row = None
             if _found_row is not None:
+                # THE TYPED REASON — the one the clone path refused
+                # with, which is the SAME token the matching counter
+                # recorded:
+                #
+                # * the HEAD-PREFERRED selection refused the delivery
+                #   -> the resolver's own token
+                #   (``destructive_head_unavailable`` /
+                #   ``destructive_head_scope_isolation_break``), the
+                #   token the S1 ``record_refused`` count carried;
+                # * the resolved row is NOT servable and no servable
+                #   sibling exists -> ``clone_on_miss_non_servable``,
+                #   the token the ``record_deactivated_refused`` count
+                #   carried.
+                #
+                # It is NEVER ``SKILL_STALE_DESTRUCTIVE_HEAD``: that
+                # token belongs to the GUARD half, which returns an
+                # ENVELOPE (never ``None``) and therefore can never
+                # reach this branch.  The body is not "stale" on this
+                # path either — it was refused by the head selection,
+                # or it is not servable at all.
+                if refusal is not None:
+                    _token = getattr(refusal, "reason", "") or ""
+                    _cause = getattr(refusal, "detail", "") or ""
+                else:
+                    _token = REASON_CLONE_REFUSED_UNREPORTED
+                    _cause = (
+                        "the clone path refused delivery and reported no "
+                        "typed reason"
+                    )
+                if not _token:
+                    _token = REASON_CLONE_REFUSED_UNREPORTED
+                if not _cause:
+                    _cause = _token
                 logger.warning(
                     "[SkillInjection] Skill '%s' was found in project "
                     "%s... but REFUSED (not injected): typed token=%s; "
-                    "reason=head-preferred selection refused delivery of "
-                    "the stale body",
+                    "reason=%s",
                     skill_name,
                     project_id[:8],
-                    SKILL_STALE_DESTRUCTIVE_HEAD,
+                    _token,
+                    _cause,
                 )
             else:
                 logger.warning(

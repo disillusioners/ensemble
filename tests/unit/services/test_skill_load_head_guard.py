@@ -1816,17 +1816,30 @@ class TestTheTypedRefusal:
 
 
 # ============================================================
-# The auto-load path is UNCHANGED
+# The auto-load path keeps its OWN guard — and reaches the shared
+# head ELECTION through ``skill_head_selection``
 # ================================================================
 
 
-class TestTheAutoLoadPathIsUnchanged:
-    """The auto-load path keeps its version-only guard — untouched.
+class TestTheAutoLoadPathKeepsItsOwnGuard:
+    """The auto-load path keeps its OWN guard — and REACHES the shared
+    head ELECTION.
 
-    This wave changed NOTHING in ``context_messages.py``: the
-    auto-load seam still consults ``check_injected_skill_staleness``
-    (the CROSS-SCOPE, VERSION-ONLY guard) and never the new scope-local
-    digest guard. The two seams stay independent.
+    THE TRUTH (restated 2026-12-29; the claim this class used to
+    carry was FALSE against the landed tree): the merge DID change
+    ``context_messages.py`` — the P6 S1 selection landed, so the module
+    now imports from ``.skill_head_selection`` and calls
+    ``resolve_for_serving``. The auto-load seam therefore DOES reach the
+    guard's shared head-ELECTION predicate (``is_shared_head_candidate``)
+    — VIA ``skill_head_selection``, not by importing the guard half.
+
+    WHAT REMAINS TRUE, AND IS STILL PINNED BELOW: the auto-load path
+    keeps the VERSION-ONLY CROSS-SCOPE guard
+    (``check_injected_skill_staleness``) and still does NOT call the new
+    scope-local digest guard's OWN entry point — the
+    ``skill_load_head_guard`` module is not imported by
+    ``context_messages``. The two GUARDS stay independent; the shared
+    ELECTION is now common ground.
     """
 
     def test_the_auto_load_path_still_uses_the_version_only_guard(self):
@@ -1853,6 +1866,47 @@ class TestTheAutoLoadPathIsUnchanged:
             name for name in dir(context_messages) if "head_guard" in name
         }
         assert module_names == set()
+
+    def test_the_auto_load_reaches_the_shared_election_via_skill_head_selection(self):
+        """THE RESTATED INVARIANT, ENFORCED (not merely prose): the
+        auto-load path DOES reach the shared head ELECTION — THROUGH
+        ``skill_head_selection``.
+
+        The auto-load path is NOT untouched: it keeps its own
+        version-only cross-scope guard (pinned above) AND it elects
+        the head through the ONE shared resolver.
+        """
+        from daemon.services import context_messages
+
+        source = inspect.getsource(context_messages)
+
+        # The MODULE reaches the shared resolver...
+        assert "skill_head_selection" in source
+        assert "resolve_for_serving" in source
+        # ...and so does the AUTO-LOAD SEAM ITSELF (not merely the
+        # module header): the head-preferred adapter calls it.
+        seam_source = inspect.getsource(
+            context_messages._head_preferred_auto_load_row
+        )
+        assert "resolve_for_serving" in seam_source
+
+    def test_the_shared_election_reached_is_the_guard_halves_own_predicate(self):
+        """The election the auto-load path reaches IS the guard half's
+        shared head-ELECTION predicate — the ONE rule set, reached VIA
+        ``skill_head_selection`` (the guard half itself is NOT imported
+        by ``context_messages``)."""
+        from daemon.services import context_messages
+        from daemon.services import skill_head_selection as selection
+        from daemon.services import skill_load_head_guard as guard_half
+
+        assert (
+            selection.guard_is_shared_head_candidate
+            is guard_half.is_shared_head_candidate
+        )
+        # Reached THROUGH the selection module — not by a direct import.
+        assert "skill_load_head_guard" not in inspect.getsource(
+            context_messages
+        )
 
 
 # ============================================================

@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional
 
 from sqlalchemy.exc import IntegrityError
@@ -67,6 +68,7 @@ from ..repositories.skill.repository import ActiveSkillConflictError
 from ..repositories.skill.repository import is_servable_skill
 from .skill_head_selection import (
     ACTION_REFUSE,
+    HeadResolution,
     resolve_for_serving,
     resolution_envelope,
 )
@@ -90,6 +92,73 @@ _LINEAGE_ORIGIN_BANK_CLONE: str = "bank_clone"
 # repository default but written explicitly here so the clone
 # path doesn't depend on repository-level default changes.
 _DEFAULT_CLONE_STATUS: str = "active"
+
+
+#: The refusal token for "the row carrying this name is NOT servable
+#: and no servable sibling exists".  It is the SAME token the
+#: ``record_deactivated_refused`` count carries, so the operator log
+#: and the counter can never disagree.
+REASON_CLONE_ON_MISS_NON_SERVABLE: str = "clone_on_miss_non_servable"
+
+#: The fallback token for a refusal whose TYPED reason was not
+#: reported (a clone service that predates
+#: :meth:`SkillCloneService.clone_on_miss_sync_with_refusal`).  It
+#: names the SITE, never a cause it cannot prove — and it is NEVER
+#: ``SKILL_STALE_DESTRUCTIVE_HEAD``: that token belongs to the GUARD
+#: half, which returns an ENVELOPE and therefore can never reach the
+#: clone path's refusal branch at all.
+REASON_CLONE_REFUSED_UNREPORTED: str = "clone_on_miss_refused"
+
+
+@dataclass(frozen=True)
+class SkillCloneRefusal:
+    """WHY the clone path delivered NOTHING — the typed token + the cause.
+
+    A value object, not an exception: the clone path NEVER raises on a
+    refusal (it delivers nothing and reports the reason), so the
+    reason has to be CARRIED OUT to the caller.
+
+    Attributes:
+        reason: The stable token a caller / a counter matches on.  It
+            is the SAME token the matching counter recorded:
+            ``destructive_head_unavailable`` /
+            ``destructive_head_scope_isolation_break`` for a resolver
+            refusal (the S1 ``record_refused`` count), or
+            ``clone_on_miss_non_servable`` for a non-servable row with
+            no servable sibling (the
+            ``record_deactivated_refused`` count).
+        detail: The human-readable cause — the refusal's own envelope
+            for a resolver refusal, the row's lifecycle state for a
+            non-servable row.  It NEVER calls the body "stale": on
+            these paths the body is not stale, it is either refused by
+            the head selection or not servable at all.
+    """
+
+    reason: str
+    detail: str
+
+
+def _refusal_from_resolution(resolution: HeadResolution) -> SkillCloneRefusal:
+    """The typed refusal a REFUSING resolution carries.
+
+    The resolver's own token (``resolution.refusal.reason``) is the
+    stable one — it is exactly what the S1 ``record_refused`` count
+    recorded — and the resolver's own detail is the cause.  The
+    fallbacks exist only so a malformed resolution still yields a
+    truthful (and never fabricated) token.
+    """
+    refusal = getattr(resolution, "refusal", None)
+    reason = (
+        getattr(refusal, "reason", "")
+        or getattr(resolution, "reason", "")
+        or REASON_CLONE_REFUSED_UNREPORTED
+    )
+    detail = (
+        getattr(refusal, "detail", "")
+        or (resolution_envelope(resolution) or "")
+        or reason
+    )
+    return SkillCloneRefusal(reason=reason, detail=detail)
 
 
 class SkillCloneService:
@@ -173,6 +242,12 @@ class SkillCloneService:
     ) -> Optional[Skill]:
         """Sync clone-on-miss: existing → refresh+return; miss → clone.
 
+        THE THIN HALF.  The resolution itself lives in
+        :meth:`clone_on_miss_sync_with_refusal` — this method keeps
+        its exact signature and return type (the async wrapper at
+        :meth:`clone_on_miss_async` is the other caller) and simply
+        drops the refusal half of the answer.
+
         Lookup order:
 
         1. ``skills`` table at ``(project_id, name, generation=0)``
@@ -224,6 +299,58 @@ class SkillCloneService:
             The existing (refreshed) or newly-cloned :class:`Skill`
             row, or ``None`` when no template exists in the bank or
             every row carrying the name is non-servable.
+        """
+        skill, _refusal = self.clone_on_miss_sync_with_refusal(
+            name, agent_id, project_id
+        )
+        return skill
+
+    def clone_on_miss_sync_with_refusal(
+        self,
+        name: str,
+        agent_id: str,
+        project_id: str,
+    ) -> tuple[Optional[Skill], Optional[SkillCloneRefusal]]:
+        """THE RESOLUTION AND THE REFUSAL — the reason delivered NOTHING.
+
+        THE SAME RESOLUTION AS :meth:`clone_on_miss_sync`, PLUS THE
+        TYPED REASON it refused (when it refused).  The refusal is a
+        VALUE (:class:`SkillCloneRefusal`), never an exception: the
+        clone path never raises on a refusal, it delivers nothing and
+        says why.
+
+        WHY THE REASON IS CARRIED OUT
+        -----------------------------
+        ``None`` alone cannot say WHY nothing was delivered.  There
+        are TWO distinct refusals on this path and they are NOT the
+        same event:
+
+        * the HEAD-PREFERRED selection (S1) REFUSED the delivery —
+          the resolver's own typed token
+          (``destructive_head_unavailable`` /
+          ``destructive_head_scope_isolation_break``), which is
+          exactly what the S1 ``record_refused`` count recorded;
+        * the resolved row is NOT servable and no servable sibling
+          exists — the token ``clone_on_miss_non_servable``, exactly
+          what the ``record_deactivated_refused`` count recorded.
+
+        The caller (the injection service) logs the token it is
+        handed, so the operator log and the counters can never
+        disagree — and neither of them is the GUARD half's
+        ``SKILL_STALE_DESTRUCTIVE_HEAD`` (that token belongs to a
+        DIFFERENT seam, which returns an envelope instead of
+        ``None`` and therefore can never reach this path).
+
+        Args:
+            name: Skill name (the lookup key in both tables).
+            agent_id: Agent ID (used to disambiguate the bank
+                template lookup).
+            project_id: Owning project for the cloned skill.
+
+        Returns:
+            ``(row, refusal)`` — the row to deliver (``None`` when
+            nothing was delivered) and the typed refusal (``None``
+            when nothing was refused, e.g. a plain miss).
         """
         # Step 1: check if skill already exists in project scope.
         existing = self._skill_repo.get_by_name(
@@ -319,27 +446,45 @@ class SkillCloneService:
             record_deactivated_refused(
                 skill_id=getattr(existing, "id", None),
                 skill_name=name,
-                reason="clone_on_miss_non_servable",
+                reason=REASON_CLONE_ON_MISS_NON_SERVABLE,
             )
-            return None
+            # THE TYPED REFUSAL — the SAME token the count above
+            # recorded, and a cause that matches it: the row is NOT
+            # servable and there is no servable sibling.  The body is
+            # NOT stale — it is simply not servable, and nothing was
+            # served in its place.
+            return (
+                None,
+                SkillCloneRefusal(
+                    reason=REASON_CLONE_ON_MISS_NON_SERVABLE,
+                    detail=(
+                        "the row carrying this name is not servable "
+                        f"(id={getattr(existing, 'id', None)} "
+                        f"is_active={getattr(existing, 'is_active', None)} "
+                        f"status={getattr(existing, 'status', None)}) and no "
+                        "servable sibling exists — nothing was served"
+                    ),
+                ),
+            )
 
         if template is None:
             logger.debug(
                 f"No skill template for clone: name={name}, "
                 f"agent={agent_id}"
             )
-            return None
+            # NOT a refusal — the name simply does not exist anywhere.
+            return (None, None)
 
         # Step 3: clone — auto_load comes from the template, NOT
         # from a hardcoded value (C2 fix).
-        return self._clone_template_sync(template, project_id)
+        return (self._clone_template_sync(template, project_id), None)
 
     def _head_preferred_row(
         self,
         name: str,
         project_id: str,
         served: Optional[Skill],
-    ) -> Optional[Skill]:
+    ) -> tuple[Optional[Skill], Optional[SkillCloneRefusal]]:
         """The row to DELIVER: the ACTIVE HEAD when the served row is behind it.
 
         THE S1 SELECTION (P1 of the three serving call sites).  This
@@ -350,10 +495,15 @@ class SkillCloneService:
 
         * the resolver says ``SERVE_HEAD`` -> the head is delivered;
         * the resolver REFUSES (a typed refusal) -> ``None`` is
-          delivered (the caller serves nothing) and the envelope is
-          logged;
+          delivered (the caller serves nothing), the envelope is
+          logged, and the TYPED REFUSAL is carried out to the caller;
         * anything else -> the row the caller had is delivered
           unchanged.
+
+        THE REFUSAL IS CARRIED OUT (not swallowed): the caller has to
+        be able to say WHICH token the refusal carried — the same one
+        the S1 ``record_refused`` count recorded — instead of
+        inventing one.
 
         The resolver NEVER raises out of a serving path: this adapter
         also wraps it, so a fault in the selection layer degrades to
@@ -380,19 +530,23 @@ class SkillCloneService:
                 name,
                 e,
             )
-            return served
+            return (served, None)
         if resolution is None:
-            return served
+            return (served, None)
         if resolution.action == ACTION_REFUSE:
             logger.warning(
                 "[SkillClone] REFUSING to deliver '%s': %s",
                 name,
                 resolution_envelope(resolution) or "-",
             )
-            return None
+            # THE TYPED REFUSAL, carried out to the caller: the
+            # resolver's own token and cause — never a token invented
+            # here, and NEVER the guard half's
+            # ``SKILL_STALE_DESTRUCTIVE_HEAD`` (a different seam).
+            return (None, _refusal_from_resolution(resolution))
         if resolution.row is not None:
-            return resolution.row
-        return served
+            return (resolution.row, None)
+        return (served, None)
 
     def _servable_sibling_sync(
         self,
