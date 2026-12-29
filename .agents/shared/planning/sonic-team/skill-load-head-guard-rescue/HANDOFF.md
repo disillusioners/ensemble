@@ -15,6 +15,18 @@ token which could never be true — is closed below, with a mutation-proven pin.
 findings are closed or explicitly recorded as gaps. **The 61 original commits are untouched; the fix
 lands as ONE commit ON TOP of `8ff46fc58`.**
 
+**ROUND 2 (2026-12-29) — a fresh reviewer (`32e416ed`) returned `REVIEW: NEEDS-REVISION` and a fresh
+tester (`b08a6cac`) returned `TEST: FAIL` on the fix-round tip `548e57ce2`.** The reviewer **CONFIRMED
+the round-1 blocking defect is ABSENT** — at the tip the branch logs the resolver's own token, the
+guard constant appears in NO executable statement of `inject_explicit_skill` (tokenize + AST both
+clean), the word "stale" appears nowhere on that path, and the log's token equals the counter's token in
+both refusal cases. **What they found instead was ROUND 1'S OWN OUTPUT**: the gate pack registered
+under C4 was **born stale against the commit that adds it** — it pinned the PRE-FIX tip and the
+PRE-FIX counts, so it REFUSED (rc 97) / reported FAIL on the very tree it certifies, while the
+PACKS.md row claimed "🟢 PASS (rc 0, all legs)". **A false claim on the trunk.** That is closed below,
+together with three further defects the re-run exposed. **The 61 original commits and the fix-round
+commit are untouched; round 2 lands as ONE commit ON TOP of `548e57ce2`.**
+
 - **Commission:** front door 2293e729, 2026-12-28 — "RESCUE AND LAND AN UNLANDED FEATURE: the
   skill-load head guard", project 83da04de. Lane: sonic-developer (STANDARD path). 10 modules across
   5 phases, 10 `merge --no-ff` merges, 3 bounces, 1 defect the unit introduced (found at integration,
@@ -222,8 +234,13 @@ REAL `SkillCloneService` and the REAL `resolve_for_serving` (the reviewer's repr
 markers). It asserts the WARNING carries `destructive_head_unavailable`, never
 `SKILL_STALE_DESTRUCTIVE_HEAD`, never "stale"; that the log's token EQUALS the counter's token; and a
 SOURCE-LEVEL tripwire (tokenize + AST over `inject_explicit_skill`) so the constant cannot come back
-silently. **MUTATION-PROVEN**: restoring the old log turns 6 of the 9 nodes RED; dropping the refusal
-threading turns 3 RED.
+silently. **MUTATION-PROVEN — AND THE NUMBERS RE-DERIVED IN ROUND 2 (the two verdict blocks DISAGREED
+on the second mutant; MY measurement wins):** restoring the old hard-coded
+`SKILL_STALE_DESTRUCTIVE_HEAD` log turns **6 of the 9** nodes RED (the 6: the two token assertions, the
+two counter-agreement assertions, the AST-clean assertion and the "never names the guard token"
+assertion); dropping the refusal threading turns **4 of the 9** RED (the 4: the two token assertions
+and the two counter-agreement assertions). **Round 1's "3 RED" for the threading-drop variant was
+WRONG — it is 4** (the fresh tester's number), re-measured on a `git archive` scratch copy of the tip.
 
 **THE TWO SIBLING SITES — MEASURED, NOT REACHED, LEFT ALONE.** The two neighbouring log sites ("no
 servable row carries this name (the resolved row is retired)" and "the row carries a declared
@@ -241,12 +258,47 @@ it would have been churn.
   is now ENFORCED by 2 new nodes (the auto-load path reaches the shared head ELECTION via
   `skill_head_selection`, and the election it reaches IS the guard half's own predicate). No
   pre-existing assertion was weakened or deleted. File: **92 -> 94 passed, 0 failed**.
-- **C4 (the gate pack):** the tester's `/tmp` pack was ephemeral and is GONE; the pack was RE-AUTHORED
-  self-contained under `test/packs/skill_load_head_guard_base_tip_parity.sh` (six legs: L1 control,
-  L2 base-vs-tip parity, L3 serial disputed adjudication, L4 mutant sensitivity, L5 positive control,
-  L6 executor-family census) and REGISTERED in `.agents/tester/PACKS.md`, so it is gate-verifiable.
-  The pack measures PINNED trees (sha-gated) and REDS if the trunk later fixes one of the 11
-  pre-existing reds — drift means re-derive, not suppress.
+  **ROUND 2 — THOSE 2 NEW NODES NOW ASSERT THE CALL OVER CODE, NOT OVER SOURCE TEXT.** The re-verify
+  reviewer measured that they were TEXT-SATISFIABLE: with the `resolve_for_serving` CALL removed from
+  `_head_preferred_auto_load_row` (docstring + import kept), all 5 nodes of the class stayed GREEN.
+  They now parse the AST of `daemon/services/context_messages.py` and assert the seam CONTAINS A CALL
+  to the shared resolver, so the same mutant turns **BOTH** of them RED (measured: 2 failed / 3 passed
+  in the class — the 3 ORIGINALS still GREEN, and **AST-verbatim-identical** pre/post, machine-checked
+  with `ast.dump`). The file stays at **94 nodes** and the 11-suite set at **230 passed / 1 skipped**.
+- **C4 (the gate pack) — ROUND 2: THE PACK WAS BORN STALE AGAINST THE COMMIT THAT ADDS IT, and that
+  is closed.** The re-verify reviewer (`32e416ed`) measured the round-1 pack REFUSING on the very tree
+  it certifies: it pinned the PRE-FIX tip (`TIP_SHA=8ff46fc58`) and the PRE-FIX counts, so
+  `bash test/packs/skill_load_head_guard_base_tip_parity.sh` exited **97** at the preflight
+  (`PREFLIGHT REFUSAL: TIP tree HEAD 548e57ce2... != pinned 8ff46fc58...`) while the PACKS.md row
+  claimed "🟢 PASS (rc 0, all legs)" — **a false claim on the trunk**. Closed:
+  1. **THE TIP PIN IS NOW NON-SELF-REFERENTIAL.** `TIP_SHA` pins the tip's **ANCESTOR**
+     (`548e57ce2de166b1cfa936622b7613f15d9a8619`) and the preflight accepts the tip when
+     `git merge-base --is-ancestor "$TIP_SHA" "$TIP_HEAD"` succeeds — so the pack PASSES on the commit
+     that adds it AND on any LATER commit, while a wrong or moved tree still REFUSES. Re-pinning the
+     sha to the adding commit would have shipped the SAME defect with a new number. `BASE_SHA` stays
+     an EQUALITY pin (the base never moves); `TIP_SHA=` / `BASE=` overrides still work; the tip tree is
+     now DERIVED from the pack's own location — the tree that CARRIES the pack.
+  2. **THE COUNT PINS NOW CARRY THE MEASURED VALUES:** L1 and L5 expect
+     `passed=230 failed=0 skipped=1 errors=0` (**231 collected** — the C2 restatement's two nodes) and
+     the L2 collection delta is PINNED at **231**; the doc header states the same.
+  3. **THE PACK'S L3 ANCHOR WAS A COIN FLIP** — the `work_router` family is red 6/6, 4/6 or **0/6**
+     depending on the lane's load, and WHICH family carries the reds moves too, so the gate was RED for
+     ENVIRONMENTAL reasons. It now gates on **EXECUTION**: both legs must have executed EVERY
+     disputed node, the two serial red sets must be IDENTICAL, and a leg that produced ZERO counts
+     FAILS LOUDLY instead of comparing empty sets. The `work_router` count is now REPORTED, not gated.
+  Plus two more defects the re-run exposed: the repo pins pytest `timeout = 30`, so a loaded lane pushes
+  a legitimate node past 30 s and pytest-timeout kills the whole run with NO summary line (that was the
+  runner lane's real failure mode — now `--timeout 300` per leg); and the pack's EXIT trap DELETED ITS
+  OWN EVIDENCE on a FAIL (the scratch is now PRESERVED on any non-zero exit, and its path printed).
+  **MEASURED: `RESULT: PASS (all legs)`, rc 0** — three consecutive runs with byte-identical counts;
+  the refusal half re-measured at **rc 97** naming both shas; L1 **230/1/0**; L2 tip **2074 passed /
+  11 failed / 3 skipped** (2088) vs base **1845 / 11 / 1** (1857), net-new reds **0**, base-only **0**,
+  red sets identical and EQUAL to the 11 base-proven reds node-for-node, collection delta **231**; L3
+  **12 disputed nodes EXECUTED on BOTH serial legs** with IDENTICAL red sets (4 each); L5 **230/1/0
+  GREEN**; L4 mutant **15 failed / 215 passed / 1 skipped RED**; L6 census **rc=0, stdout 0 B, stderr
+  0 B** + payload **rc=0, 140 passed / 0 failed / ALL PASS**; byte-identity unchanged across all runs.
+  The pack measures PINNED trees and REDS if the trunk later fixes one of the 11 pre-existing reds —
+  drift means re-derive, not suppress.
 
 **THE FIVE-TREE BYTE-IDENTITY PROOF — no production file moved across the last three rounds. (THE
 FIVE TREES BELOW ARE HISTORICAL: they are the pre-absorb, pre-fix trees. The LIVE code tip's own
@@ -781,9 +833,10 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
   - **the S1 gather** — `daemon/services/skill_head_selection.py:936-950`: when the name is a
     destructive-class skill it calls `list_by_name_all_scopes(name)`. This read IS gated — the F5
     registry gate covers the gather (`is_destructive_class_skill(name)` decides it).
-  - **the guard's UNGATED cross-scope provider** — `daemon/services/skill_injection_service.py:806-812`
-    (inside `_rows_for_name_all_scopes`), handed to the guard unconditionally as `rows_provider` at
-    `:936`: it issues `list_by_name_all_scopes(name)` on **EVERY explicit load, for ANY skill** — the
+  - **the guard's UNGATED cross-scope provider** — `daemon/services/skill_injection_service.py:809`
+    (the `getattr(self._skill_repo, "list_by_name_all_scopes", None)` inside
+    `_rows_for_name_all_scopes`), handed to the guard unconditionally as `rows_provider` at
+    `:939`: it issues `list_by_name_all_scopes(name)` on **EVERY explicit load, for ANY skill** — the
     F5 registry gate does NOT cover it.
   **P6 (the auto-load path) additionally spends ONE MORE read per auto-load skill per message** at
   the tip (the base already spent one via `_stale_skill_marker`).
@@ -988,7 +1041,18 @@ that module.
     SUPERSET in skill coverage, and the shared skill's marker lists are BYTE-IDENTICAL — in the new
     `tests/unit/services/test_marker_spec_agreement.py` (5 nodes, non-vacuity proven). Whether the
     resolver MUST know every destructive skill is a SEMANTIC change and is left OPEN.
-18. **THE FIX ROUND CHANGED REPORTING ONLY; THE SERVING PATH'S COST IS UNCHANGED.** The new
+18b. **THE REGISTERED GATE PACK HAS A NON-TRIVIAL FAILURE SURFACE OF ITS OWN, and it is disclosed
+    rather than hidden.** (a) Its L3 leg gates on EXECUTION and on the two serial red sets being
+    IDENTICAL — the red-set identity is, in principle, order-sensitive ACROSS the two legs (they run
+    minutes apart), so a lane that flips the red-carrying family BETWEEN the legs fails the leg
+    LOUDLY (a real asymmetry signal, never a silent pass). (b) The L2 parity leg asserts the net-new
+    red set is EMPTY; a genuinely flaky node would fail it, and every measurement so far (four
+    independent runs) has the red sets identical. (c) Raising the per-test timeout from the repo's
+    pinned 30 s to 300 s weakens per-node hang detection; each leg is still bounded by `LEG_TIMEOUT`.
+    (d) The pack's L3 anchor no longer requires the load-dependent `work_router` family to be red —
+    that family is red 6/6, 4/6 or 0/6 depending on the lane's load, and WHICH family carries the
+    reds moves with it, so gating on it made the gate RED for ENVIRONMENTAL reasons.
+19. **THE FIX ROUND CHANGED REPORTING ONLY; THE SERVING PATH'S COST IS UNCHANGED.** The new
     refusal-aware clone call adds NO read (the async-only read floor of 3 still holds), but the
     UNGUARDED cross-scope provider (the known cost in the corrected cost disclosure above) remains —
     closing it is a semantic change, recorded as a FOLLOW-UP item, not done here.
@@ -1483,9 +1547,16 @@ Explicit refspec. **Never** `--tags`, **never** `--force`, **never** `--force-wi
 
 ## Bash-raises used
 
-**none.** Every command ran under the default 600 s ceiling. The long runs (the whole
+**none in the integrator's own lane.** Every command ran under the default 600 s ceiling. The long runs (the whole
 `tests/unit/services/` directory, ~38 min each) went to `proc` with `timeout 0` rather than a blocking
 call, per the bash rule. No raise was consumed by this lane, in either phase.
+
+**ROUND 2: 3 raises, all inside the gate pack's author lane.** The three full pack runs (each ~11 min,
+over the 600 s default) ran synchronously under the 1800 s tool-layer cap at a 1500 s timeout — the
+`proc` tool's concurrent-process cap was full of exited, unfreeable entries, so a background run was
+not available. The integrator's own lane consumed **no** raise in either round: its longest command was
+a chunk-sized test invocation inside the 600 s ceiling, and the pack itself was run in a CHILD lane's
+background lane (the integrator's own `proc` lane was capped).
 
 *(Two tooling notes for the next lane: `proc_stop` refused to kill this lane's own long runs — the
 PID-ownership tracking-marker check aborts the kill — so the runs had to be terminated by a direct
@@ -1528,6 +1599,13 @@ and the module that discovered the unit's own introduced defect (R1, via M3's wh
 the same one that closed the regression the merge exposed.
 
 **The commission verdict remains MEDIUM; no handover was raised and no override was applied.**
+
+**ROUND 2 — the verdict is unchanged and NOT softened.** Round 2 was a correction round on the
+integration's own output (the registered gate), not on the feature: the fix was a reporting-only
+source change plus a test-strengthening change plus a gate pack, and it cost MORE than round 1 because
+the pack's own defects (a self-referential pin, a coin-flip anchor, a per-test timeout that killed a
+leg outright, and an EXIT trap that deleted its own evidence) had to be found and fixed before the
+gate could be trusted at all. The unit's own code surface did not change in round 2.
 
 **What this lane did NOT do, by fence:** no version bump, no tag, no stage, no promote, no daemon
 restart, no `.env` touch, no `releases/**` change, no CHANGELOG edit, no floor re-pin, no unrelated file

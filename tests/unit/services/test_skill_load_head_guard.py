@@ -57,6 +57,7 @@ double is a local ``SimpleNamespace`` / small class. No live-shaped
 
 from __future__ import annotations
 
+import ast
 import inspect
 import json
 import logging
@@ -1816,6 +1817,142 @@ class TestTheTypedRefusal:
 
 
 # ============================================================
+# AST HELPERS — the shared-resolver CALL is asserted over CODE
+# ================================================================
+#
+# WHY THIS EXISTS (round 2, C2): the two nodes in the class below
+# used to assert that the auto-load seam reaches the shared head
+# ELECTION over RAW SOURCE TEXT — ``"resolve_for_serving" in
+# inspect.getsource(context_messages._head_preferred_auto_load_row)``
+# — and that substring is SATISFIABLE BY THE DOCSTRING ALONE (and, at
+# module level, BY THE IMPORT ALONE).  The reviewer MEASURED it: with
+# the ``resolve_for_serving(...)`` CALL removed from
+# ``_head_preferred_auto_load_row`` (docstring + module import KEPT),
+# every node of that class stayed GREEN — the restated invariant was
+# NOT enforced.
+#
+# The fix asserts the CALL over CODE: the module is PARSED and the
+# auto-load function's AST is walked.  A parsed AST carries NO
+# comments, and a docstring is a string CONSTANT (never a NAME), so
+# neither can satisfy a name-shaped assertion; only a real call site
+# can.
+#
+# THE CALL SHAPE THAT IS ACTUALLY SHIPPED: the auto-load seam invokes
+# the resolver THROUGH ``asyncio.to_thread`` —
+# ``await asyncio.to_thread(resolve_for_serving, name, ...)`` — so the
+# resolver is the CALLABLE PASSED TO a call, NOT the callee itself.
+# BOTH shapes count as "the resolver is called" (see
+# ``_calls_the_shared_resolver``); a callee-only check would fail
+# against the shipped tree.
+
+#: The auto-load seam's adapter — the ONE function that must CALL the
+#: shared resolver.
+AUTO_LOAD_SEAM_FUNCTION = "_head_preferred_auto_load_row"
+
+#: The shared resolver's canonical name in ``skill_head_selection``.
+SHARED_RESOLVER_NAME = "resolve_for_serving"
+
+#: The module that owns the shared head ELECTION.
+SHARED_ELECTION_MODULE = "skill_head_selection"
+
+
+def _module_ast(module: Any) -> ast.Module:
+    """The PARSED source of an imported module.
+
+    ``inspect.getsource`` returns the module's text; parsing it drops
+    the comments and turns every docstring into a string CONSTANT —
+    so a NAME-shaped assertion over the tree can only be satisfied by
+    CODE.
+    """
+    return ast.parse(inspect.getsource(module))
+
+
+def _resolver_symbols(tree: ast.Module) -> tuple[set[str], set[str]]:
+    """The LOCAL symbols under which the shared resolver is reachable.
+
+    Returns ``(direct_names, module_names)``:
+
+    * ``direct_names`` — the local name(s) bound by
+      ``from ... import resolve_for_serving [as alias]``;
+    * ``module_names`` — the local name(s) of an imported MODULE that
+      carries the resolver as an attribute (the
+      ``selection.resolve_for_serving(...)`` shape).
+
+    Both are read off the IMPORT statements — never off prose.
+    """
+    direct: set[str] = set()
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        for alias in node.names:
+            if alias.name == SHARED_RESOLVER_NAME:
+                direct.add(alias.asname or alias.name)
+            elif alias.name == SHARED_ELECTION_MODULE:
+                modules.add(alias.asname or alias.name)
+    return direct, modules
+
+
+def _calls_the_shared_resolver(
+    func: ast.AST,
+    direct: set[str],
+    modules: set[str],
+) -> bool:
+    """True when ``func``'s subtree CALLS the shared resolver.
+
+    TWO call shapes count — both are "the resolver is called":
+
+    * the resolver IS the callee (``resolve_for_serving(...)``);
+    * the resolver is PASSED AS THE CALLABLE (``asyncio.to_thread(
+      resolve_for_serving, ...)`` — the shape the auto-load seam
+      actually ships).
+
+    A bare NAME reference that is never called (a dead assignment, an
+    unused import) does NOT count: the walk only inspects ``ast.Call``
+    nodes.
+    """
+    for node in ast.walk(func):
+        if not isinstance(node, ast.Call):
+            continue
+        callee = node.func
+        if isinstance(callee, ast.Name) and callee.id in direct:
+            return True
+        if (
+            isinstance(callee, ast.Attribute)
+            and callee.attr == SHARED_RESOLVER_NAME
+            and isinstance(callee.value, ast.Name)
+            and callee.value.id in modules
+        ):
+            return True
+        for arg in list(node.args) + [kw.value for kw in node.keywords]:
+            if isinstance(arg, ast.Name) and arg.id in direct:
+                return True
+    return False
+
+
+def _auto_load_seam_calls_the_shared_resolver(module: Any) -> bool:
+    """THE CODE-LEVEL PROOF: the auto-load seam CALLS the shared resolver.
+
+    Reads the PARSED module, resolves the symbol the shared resolver is
+    imported as, finds the auto-load seam's function and asks the
+    function's AST whether it calls that symbol.  The module-level
+    IMPORT and the seam's DOCSTRING are NOT call sites, so neither can
+    satisfy this.
+    """
+    tree = _module_ast(module)
+    direct, modules = _resolver_symbols(tree)
+    if not direct and not modules:
+        return False
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):
+            continue
+        if node.name != AUTO_LOAD_SEAM_FUNCTION:
+            continue
+        return _calls_the_shared_resolver(node, direct, modules)
+    return False
+
+
+# ============================================================
 # The auto-load path keeps its OWN guard — and reaches the shared
 # head ELECTION through ``skill_head_selection``
 # ================================================================
@@ -1840,6 +1977,15 @@ class TestTheAutoLoadPathKeepsItsOwnGuard:
     ``skill_load_head_guard`` module is not imported by
     ``context_messages``. The two GUARDS stay independent; the shared
     ELECTION is now common ground.
+
+    ENFORCED OVER CODE (round 2, C2): the two nodes below that carry
+    the restated invariant do NOT read it off raw source text — they
+    PARSE ``daemon/services/context_messages.py`` and assert that the
+    auto-load seam's function CONTAINS A CALL to the shared resolver.
+    Neither the seam's DOCSTRING nor the module-level IMPORT can
+    satisfy that: only a call site can.  (The seam ships the call as
+    ``await asyncio.to_thread(resolve_for_serving, ...)`` — the
+    resolver is the CALLABLE PASSED TO the call.)
     """
 
     def test_the_auto_load_path_still_uses_the_version_only_guard(self):
@@ -1875,6 +2021,13 @@ class TestTheAutoLoadPathKeepsItsOwnGuard:
         The auto-load path is NOT untouched: it keeps its own
         version-only cross-scope guard (pinned above) AND it elects
         the head through the ONE shared resolver.
+
+        ENFORCED OVER CODE (round 2, C2): the load-bearing assertion
+        is an AST WALK of ``daemon/services/context_messages.py`` — the
+        auto-load seam must CONTAIN A CALL to the shared resolver.  The
+        raw-source substring check above cannot carry that (the
+        DOCSTRING alone satisfies it), so it stays only as the weaker
+        "the module mentions the resolver" statement.
         """
         from daemon.services import context_messages
 
@@ -1889,12 +2042,28 @@ class TestTheAutoLoadPathKeepsItsOwnGuard:
             context_messages._head_preferred_auto_load_row
         )
         assert "resolve_for_serving" in seam_source
+        # THE LOAD-BEARING HALF (round 2, C2): the seam CALLS the
+        # shared resolver — asserted over the PARSED CODE, so neither
+        # the seam's docstring nor the module-level import can satisfy
+        # it.  Removing that call turns THIS node red.
+        assert _auto_load_seam_calls_the_shared_resolver(context_messages), (
+            "the auto-load seam (_head_preferred_auto_load_row) must CALL "
+            "the shared resolver (resolve_for_serving) — the AST of "
+            "daemon/services/context_messages.py shows no call site for "
+            "it inside that function"
+        )
 
     def test_the_shared_election_reached_is_the_guard_halves_own_predicate(self):
         """The election the auto-load path reaches IS the guard half's
         shared head-ELECTION predicate — the ONE rule set, reached VIA
         ``skill_head_selection`` (the guard half itself is NOT imported
-        by ``context_messages``)."""
+        by ``context_messages``).
+
+        ENFORCED OVER CODE (round 2, C2): the predicate identity alone
+        would still hold if the auto-load seam STOPPED calling the
+        shared election — so the seam's CALL is pinned here too, over
+        the PARSED AST (a docstring or an import cannot satisfy it).
+        """
         from daemon.services import context_messages
         from daemon.services import skill_head_selection as selection
         from daemon.services import skill_load_head_guard as guard_half
@@ -1906,6 +2075,15 @@ class TestTheAutoLoadPathKeepsItsOwnGuard:
         # Reached THROUGH the selection module — not by a direct import.
         assert "skill_load_head_guard" not in inspect.getsource(
             context_messages
+        )
+        # THE CALL IS PINNED OVER CODE (round 2, C2): the seam that
+        # reaches the shared ELECTION must actually CALL the shared
+        # resolver.  Removing that call turns THIS node red.
+        assert _auto_load_seam_calls_the_shared_resolver(context_messages), (
+            "the auto-load seam (_head_preferred_auto_load_row) must CALL "
+            "the shared resolver (resolve_for_serving) — the AST of "
+            "daemon/services/context_messages.py shows no call site for "
+            "it inside that function"
         )
 
 

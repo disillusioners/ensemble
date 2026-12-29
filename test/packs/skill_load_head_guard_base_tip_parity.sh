@@ -8,25 +8,31 @@
 #   one gate-verifiable command.
 #
 # WHAT THIS PACK PROVES (and what it refuses to claim):
-#   L1  CONTROL — the feature's own 11 suites on the TIP, serial: 228 passed,
-#       1 skipped, 0 failed (229 collected).
+#   L1  CONTROL — the feature's own 11 suites on the TIP, serial: 230 passed,
+#       1 skipped, 0 failed (231 collected).
 #   L2  PARITY — the house 61-suite comparison set on BOTH legs (-n 4): the
 #       11 feature suites are absent at BASE (checked file-by-file), so BASE
-#       runs 61-11=50; collection delta must be exactly 229; the red node-id
+#       runs 61-11=50; collection delta must be exactly 231; the red node-id
 #       sets must be IDENTICAL across the legs (net-new reds = 0, base-only
 #       reds = 0) and EQUAL to the 11 base-proven pre-existing reds.
 #   L3  DISPUTED ADJUDICATION — the disputed node list run SERIALLY (-n 0) on
 #       BOTH legs, one leg AFTER the other (never concurrent: the 30 s
 #       per-test pytest-timeout + tiktoken BPE under CPU contention produced
-#       a FALSE tip-side red on 2026-12-29); the two serial red sets must be
-#       IDENTICAL, and the work_router family base-proven red serially must
-#       show at least ONE red on BOTH legs (the anchor that keeps this leg
-#       non-vacuous). The family is ORDER-DEPENDENT, not node-pinned: the
-#       recorded measurements show 6/6 of its nodes red (developer + tester
-#       runs) and 4/6 red (this pack's own run), always the same
-#       db_offload RuntimeError family — the STABLE fact every measurement
-#       agrees on is `serial red sets identical across legs` + `the family is
-#       red on both legs`, and THAT is what this leg asserts.
+#       a FALSE tip-side red on 2026-12-29). THE GATE IS DETERMINISTIC, NOT
+#       A COIN FLIP ON A LOAD-DEPENDENT RED: (a) BOTH legs EXECUTED every
+#       disputed node (each leg's passed+failed equals the disputed node
+#       count — a leg cannot pass by running nothing), (b) the two legs'
+#       serial RED SETS are IDENTICAL (the property every measurement agrees
+#       on), (c) neither leg produced ZERO counts (a leg that ran nothing
+#       FAILS loudly; empty sets are never compared silently). The
+#       work_router family's red count is REPORTED INFORMATION, NOT a gate:
+#       that family is ORDER-DEPENDENT and ENVIRONMENT-DEPENDENT (recorded:
+#       6/6 of its nodes red in the developer + tester runs, 4/6 in an early
+#       pack run, 0/6 in the runner lane — where the reds moved to the
+#       slash_commands_router nodes instead), so an anchor on it made the
+#       gate RED for reasons that had nothing to do with the integration.
+#       The anti-vacuity guarantee is carried by (a)+(c): a leg that runs
+#       nothing cannot pass.
 #   L4  SENSITIVITY — the R8-cure mutant of daemon/services/skill_head_selection.py
 #       (the predicate `if direction in (DIRECTION_BACKWARD, DIRECTION_IDENTICAL):`
 #       weakened to `if direction in (DIRECTION_IDENTICAL,):`) is planted on a
@@ -44,7 +50,9 @@
 #     lists, suite lists) lives in a mktemp scratch OUTSIDE both trees; the
 #     mutant lives on a git-archive scratch copy; no .pytest_cache, no
 #     __pycache__ (PYTHONDONTWRITEBYTECODE=1 + -p no:cacheprovider +
-#     ENSEMBLE_PYTEST_SCRATCH_ROOT outside the trees);
+#     ENSEMBLE_PYTEST_SCRATCH_ROOT outside the trees) — EVERY leg carries
+#     that fence, the L6 legs INCLUDED (they run inside the tree under
+#     test, and the payload script imports the daemon package from it);
 #   * the TIP tree's full-tree sha256 is taken BEFORE and AFTER all legs and
 #     must be byte-identical;
 #   * per-variable env scrub (never `env -u POSTGRES_*`: bash does not glob
@@ -59,7 +67,11 @@
 #     for L2, -n 0 serial everywhere else);
 #   * no daemon, no live DB, no network, no stage/promote, no git writes in
 #     the trees under test (all git calls are --no-optional-locks reads),
-#     no `git clean`, no `--force`, no rm -rf outside the pack's own scratch.
+#     no `git clean`, no `--force`, no rm -rf outside the pack's own scratch;
+#   * the pack's scratch lives OUTSIDE both trees (mktemp under /tmp): it is
+#     REMOVED on a PASS and PRESERVED on a FAIL (or with KEEP_SCRATCH=1), so
+#     a failing run keeps its per-leg logs/.err/diffs for adjudication — the
+#     absolute path is printed in the SUMMARY either way.
 #
 # PROVENANCE / HONESTY NOTE (L3's list):
 #   The integration's disputed16.txt was EPHEMERAL (/tmp scratch, gone). 12 of
@@ -75,20 +87,68 @@
 #
 # USAGE:
 #   bash test/packs/skill_load_head_guard_base_tip_parity.sh
+#   The TIP defaults to THE TREE THAT CARRIES THIS PACK (derived from the
+#   script's own location: <tree>/test/packs/<name>.sh -> <tree>), so the
+#   pack measures the tree it travels with.  The BASE keeps its pinned
+#   default path.
 #   With env overrides (each on its own line, no backslash continuations):
 #     WT=/path/to/tip-tree BASE=/path/to/base-tree PYTHON_BIN=/path/to/python
+#     TIP_SHA=/sha BASE_SHA=/sha DELTA_PIN=231 XDIST=4 LEG_TIMEOUT=3000
+#     PERTEST_TIMEOUT=300 KEEP_SCRATCH=1
 #     bash test/packs/skill_load_head_guard_base_tip_parity.sh
+#   The TIP pin is an ANCESTOR pin: the tip is accepted when its HEAD is
+#   the pinned sha OR A DESCENDANT of it; anything else is REFUSED (rc 97).
+#   The BASE pin stays an EQUALITY pin (the base never moves).
 #   Prints a per-leg verdict + `RESULT: PASS|FAIL (N check(s) failed)`; exits
 #   0 on PASS, 1 on FAIL, 97 on a preflight refusal.
 # ============================================================================
 set -uo pipefail
 
-WT="${WT:-/home/nea/ensemble-src-wt-int-skill-load-head-guard-20261229}"
+# ---------------------------------------------------------------------------
+# THE TREES THE PACK MEASURES
+#
+# WT (the TIP) defaults to THE TREE THAT CARRIES THIS PACK: the script
+# lives at <tree>/test/packs/<name>.sh, so the tree is TWO levels up from
+# the script's own directory.  An explicit WT=... still wins.  (The pack
+# used to carry a hard-coded path to ONE worktree, so it could only ever
+# run against that tree — the tree it was WRITTEN for, not the tree it
+# travels with.)
+#
+# BASE keeps its pinned default path (the base never moves).
+# ---------------------------------------------------------------------------
+PACK_SCRIPT="${BASH_SOURCE[0]}"
+if command -v readlink >/dev/null 2>&1; then
+  PACK_SCRIPT="$(readlink -f "$PACK_SCRIPT" 2>/dev/null || printf '%s' "$PACK_SCRIPT")"
+fi
+PACK_DIR="$(cd "$(dirname "$PACK_SCRIPT")" && pwd -P)"
+DEFAULT_TIP_TREE="$(cd "$PACK_DIR/../.." && pwd -P)"
+WT="${WT:-$DEFAULT_TIP_TREE}"
 BASE="${BASE:-/home/nea/ensemble-src-wt-int-skill-load-head-guard-base-20261229}"
 PYTHON_BIN="${PYTHON_BIN:-/home/nea/ensemble-src/.venv/bin/python}"
-TIP_SHA="${TIP_SHA:-8ff46fc585a02910c620601d7e828b5d1e403bb7}"
+# TIP_SHA pins an ANCESTOR of the tip, NOT the tip itself.  An EQUALITY
+# pin on the tip would be self-referential: the commit that ADDS this pack
+# changes the tip's sha, so the pin would be stale the moment it lands
+# (shipping the same defect with a new number).  Instead the tip is
+# ACCEPTED when its HEAD is the pinned sha OR A DESCENDANT OF IT
+# (`git merge-base --is-ancestor`), and REFUSED otherwise — a wrong or
+# moved tree still cannot pass.  The env override (TIP_SHA=...) still
+# works.  BASE_SHA stays an EQUALITY pin: the base never moves.
+TIP_SHA="${TIP_SHA:-548e57ce2de166b1cfa936622b7613f15d9a8619}"
 BASE_SHA="${BASE_SHA:-1c43437ef595267db6518e6ebeef3eea31b93c86}"
 XDIST="${XDIST:-4}"
+# The PER-TEST pytest-timeout for every leg. The repo's pyproject pins
+# `timeout = 30` (pytest-timeout, thread method), and a lane under load can
+# push a legitimate unit test past 30 s — pytest-timeout then dumps stacks
+# and KILLS the whole pytest process, which emits NO summary line, so the
+# leg reads as ZERO counts. That is the recorded L3 hazard (the false
+# tip-side red of 2026-12-29) and it is what made the runner lane's L3 leg
+# red. The pack therefore runs every leg with a 300 s per-test timeout: a
+# true hang still fails the leg (300 s per node, and LEG_TIMEOUT bounds the
+# whole leg), but a loaded lane no longer kills it.
+PERTEST_TIMEOUT="${PERTEST_TIMEOUT:-300}"
+# The measured collection delta (tip minus base) at the final tree: the
+# integration's added test nodes.  PINNED, not merely reported.
+DELTA_PIN="${DELTA_PIN:-231}"
 LEG_TIMEOUT="${LEG_TIMEOUT:-3000}"
 TIMEOUT_BIN="${TIMEOUT_BIN:-timeout}"
 SCRATCH="${SCRATCH:-}"
@@ -101,16 +161,32 @@ if [ -z "$SCRATCH" ]; then
   SCRATCH="$(mktemp -d /tmp/sonic-slgh-parity-XXXXXXXX)"
   PACK_CREATED_SCRATCH=1
 fi
-mkdir -p "$SCRATCH/out" "$SCRATCH/pytest-scratch"
+mkdir -p "$SCRATCH/out" "$SCRATCH/pytest-scratch" "$SCRATCH/data"
 OUT="$SCRATCH/out"
+SCRATCH_ABS="$(realpath "$SCRATCH" 2>/dev/null || echo "$SCRATCH")"
 
 FAILS=0
 leg_fail() { echo "LEG FAIL: $1"; FAILS=$((FAILS + 1)); }
 leg_ok()   { echo "LEG OK  : $1"; }
 die()      { echo "PREFLIGHT REFUSAL: $1" >&2; exit 97; }
 
+# DEFECT-2 FIX: a FAILING run must PRESERVE its evidence. The EXIT trap
+# removes the pack-created scratch ONLY when the run ended rc 0 AND the
+# caller did not ask for KEEP_SCRATCH=1; on ANY non-zero exit (a leg FAIL,
+# or a mid-run preflight refusal AFTER legs have already run) — or with
+# KEEP_SCRATCH=1 — every per-leg log/.err/diff stays on disk for
+# adjudication, and the scratch's absolute path is printed in the SUMMARY
+# either way.
+KEEP_SCRATCH="${KEEP_SCRATCH:-0}"
 cleanup() {
-  if [ "$PACK_CREATED_SCRATCH" = "1" ]; then rm -rf "$SCRATCH"; fi
+  local rc=$?
+  if [ "$PACK_CREATED_SCRATCH" = "1" ]; then
+    if [ "$rc" -eq 0 ] && [ "$KEEP_SCRATCH" != "1" ]; then
+      rm -rf "$SCRATCH"
+    else
+      echo "scratch PRESERVED for adjudication: $SCRATCH_ABS"
+    fi
+  fi
 }
 trap cleanup EXIT
 
@@ -273,6 +349,20 @@ counts_of() {
   echo "passed=${p:-0} failed=${f:-0} skipped=${s:-0} errors=${e:-0}"
 }
 
+# executed_of <counts-string>  ->  the number of nodes the leg RAN
+# (passed + failed, the brief's definition: a node that was SKIPPED or that
+# ERRORED was not cleanly executed, so it does not count as executed — a leg
+# that skipped or errored nodes therefore FAILS the execution gate loudly).
+# NOTE: the argument is a counts_of() OUTPUT ("passed=8 failed=4 ...",
+# key=value), so the patterns are key-anchored — a "[0-9]+ passed" pattern
+# would silently read the FAILED count as the passed count and under-count.
+executed_of() {
+  local p f
+  p="$(grep -oE 'passed=[0-9]+' <<<"$1" | grep -oE '[0-9]+')"; p="${p:-0}"
+  f="$(grep -oE 'failed=[0-9]+' <<<"$1" | grep -oE '[0-9]+')"; f="${f:-0}"
+  echo "$((p + f))"
+}
+
 reds_of() {
   grep -hE '^(FAILED|ERROR) ' "$1" | sed -E 's/^(FAILED|ERROR) //; s/ - .*//' | sort -u
 }
@@ -292,9 +382,11 @@ run_pytest() {
     export ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0
     export ENSEMBLE_RAM_GUARD=0
     export ENSEMBLE_PYTEST_SCRATCH_ROOT="$SCRATCH/pytest-scratch"
+    export ENSEMBLE_DATA_DIR="$SCRATCH/data"
+    export DATA_DIR="$SCRATCH/data"
     cd "$tree" || exit 97
     echo "scrub-check: POSTGRES_* remaining = $(env | grep -c '^POSTGRES_' || true)"
-    "$TIMEOUT_BIN" "$LEG_TIMEOUT" "$PYTHON_BIN" -m pytest -p no:cacheprovider -q -rfE --tb=line -n "$n" @"$list" > "$out.log" 2> "$out.err"
+    "$TIMEOUT_BIN" "$LEG_TIMEOUT" "$PYTHON_BIN" -m pytest -p no:cacheprovider --timeout "$PERTEST_TIMEOUT" -q -rfE --tb=line -n "$n" @"$list" > "$out.log" 2> "$out.err"
   )
   local rc=$?
   echo "$rc" > "$out.rc"
@@ -312,9 +404,14 @@ echo "===================== PREFLIGHT ====================="
 
 TIP_HEAD="$(git_ro -C "$WT" rev-parse HEAD)" || die "cannot rev-parse TIP HEAD"
 BASE_HEAD="$(git_ro -C "$BASE" rev-parse HEAD)" || die "cannot rev-parse BASE HEAD"
-[ "$TIP_HEAD" = "$TIP_SHA" ] || die "TIP tree HEAD $TIP_HEAD != pinned $TIP_SHA (wrong or moved tree)"
+# THE TIP PIN IS AN ANCESTOR PIN, NOT AN EQUALITY PIN: the tip is accepted
+# when its HEAD is the pinned sha OR A DESCENDANT OF IT.  A wrong or moved
+# tree (not a descendant) is REFUSED, and the refusal names BOTH shas.
+if ! git_ro -C "$WT" merge-base --is-ancestor "$TIP_SHA" "$TIP_HEAD"; then
+  die "TIP tree HEAD $TIP_HEAD is NOT a descendant of the pinned $TIP_SHA (wrong or moved tree)"
+fi
 [ "$BASE_HEAD" = "$BASE_SHA" ] || die "BASE tree HEAD $BASE_HEAD != pinned $BASE_SHA (wrong or moved tree)"
-echo "tip  HEAD $TIP_HEAD  ($WT)"
+echo "tip  HEAD $TIP_HEAD  ($WT)  [descendant of pinned $TIP_SHA]"
 echo "base HEAD $BASE_HEAD ($BASE)"
 
 while read -r p; do
@@ -347,10 +444,10 @@ echo "===================== L1  CONTROL (feature 11 suites, TIP, serial) =======
 run_pytest "$WT" "$SCRATCH/new11.txt" "$OUT/L1-tip" 0
 L1_RC=$?
 L1_COUNTS="$(counts_of "$OUT/L1-tip.log")"
-if [ "$L1_RC" -eq 0 ] && [ "$L1_COUNTS" = "passed=228 failed=0 skipped=1 errors=0" ]; then
-  leg_ok "L1 control: $L1_COUNTS (229 collected, serial)"
+if [ "$L1_RC" -eq 0 ] && [ "$L1_COUNTS" = "passed=230 failed=0 skipped=1 errors=0" ]; then
+  leg_ok "L1 control: $L1_COUNTS (231 collected, serial)"
 else
-  leg_fail "L1 control expected passed=228 failed=0 skipped=1 errors=0, got rc=$L1_RC $L1_COUNTS"
+  leg_fail "L1 control expected passed=230 failed=0 skipped=1 errors=0, got rc=$L1_RC $L1_COUNTS"
 fi
 
 # ---------------------------------------------------------------------------
@@ -377,6 +474,14 @@ if diff -u "$OUT/reds-tip.txt" "$SCRATCH/known11.sorted" > "$OUT/known11-tip.dif
 else
   leg_fail "L2 parity: tip rc=$L2_TIP_RC base rc=$L2_BASE_RC net-new=$NETNEW_N base-only=$BASEONLY_N delta=$DELTA_N — red-set drift (see $OUT/known11-*.diff)"
 fi
+# The collection delta is a PIN, not a report: it is the number of test
+# nodes the integration added over the base, so a drift in either leg's
+# collection must turn this leg RED.
+if [ "$DELTA_N" -eq "$DELTA_PIN" ]; then
+  leg_ok "L2 collection delta: $DELTA_N (pinned $DELTA_PIN)"
+else
+  leg_fail "L2 collection delta: $DELTA_N != pinned $DELTA_PIN (tip $TIP_COUNTS / base $BASE_COUNTS)"
+fi
 
 # ---------------------------------------------------------------------------
 echo "===================== L3  DISPUTED ADJUDICATION (serial -n 0, BOTH legs, sequential) ====================="
@@ -394,13 +499,44 @@ echo "base serial reds:"; cat "$OUT/reds-base-serial.txt"
 comm -12 "$OUT/reds-tip-serial.txt" "$OUT/reds-base-serial.txt" > "$OUT/reds-serial-common.txt"
 grep -F -f "$SCRATCH/workrouter6.sorted" "$OUT/reds-serial-common.txt" > "$OUT/reds-serial-workrouter.txt" || true
 WR_COMMON_N="$(wc -l < "$OUT/reds-serial-workrouter.txt")"
-echo "work_router nodes red on BOTH serial legs: $WR_COMMON_N of 6"
-L3_ANCHOR_OK=0
-[ "$WR_COMMON_N" -ge 1 ] && L3_ANCHOR_OK=1
-if diff -u "$OUT/reds-tip-serial.txt" "$OUT/reds-base-serial.txt" > "$OUT/L3-serial.diff" && [ "$L3_ANCHOR_OK" -eq 1 ]; then
-  leg_ok "L3 disputed adjudication: $DISPUTED_N nodes serial, red sets IDENTICAL ($(wc -l < "$OUT/reds-tip-serial.txt") reds, order-dependent family: $WR_COMMON_N/6 work_router nodes red on both legs)"
-else
-  leg_fail "L3 disputed adjudication: tip rc=$L3_TIP_RC base rc=$L3_BASE_RC anchor(at-least-1 work_router red on both legs)=$L3_ANCHOR_OK — see $OUT/L3-serial.diff"
+echo "work_router nodes red on BOTH serial legs: $WR_COMMON_N of 6 (REPORTED INFORMATION, not a gate — the family is ORDER- and ENVIRONMENT-dependent)"
+TIP_SERIAL_COUNTS="$(counts_of "$OUT/L3-tip-serial.log")"
+BASE_SERIAL_COUNTS="$(counts_of "$OUT/L3-base-serial.log")"
+TIP_EXECUTED="$(executed_of "$TIP_SERIAL_COUNTS")"
+BASE_EXECUTED="$(executed_of "$BASE_SERIAL_COUNTS")"
+echo "serial execution check: disputed=$DISPUTED_N; tip executed=$TIP_EXECUTED ($TIP_SERIAL_COUNTS); base executed=$BASE_EXECUTED ($BASE_SERIAL_COUNTS)"
+# THE DETERMINISTIC L3 GATE (not a coin flip on a load-dependent red):
+#   (c) neither leg produced ZERO counts — a leg that ran nothing FAILS
+#       loudly, empty sets are never compared silently;
+#   (a) BOTH legs EXECUTED every disputed node (each leg's passed+failed
+#       equals the disputed node count — a leg cannot pass by running
+#       nothing);
+#   (b) the two legs' serial RED SETS are IDENTICAL (the property every
+#       measurement agrees on).
+# The work_router family's red count is REPORTED, NOT gated: it is
+# ORDER-DEPENDENT and ENVIRONMENT-DEPENDENT (recorded: 6/6 red in the
+# developer + tester runs, 4/6 in an early pack run, 0/6 in the runner lane
+# — where the reds moved to the slash_commands_router nodes), so anchoring
+# on it makes the gate RED for reasons that have nothing to do with the
+# integration. The anti-vacuity guarantee is carried by (a)+(c): a leg that
+# runs nothing cannot pass.
+L3_GATES_OK=1
+if [ "$TIP_EXECUTED" -le 0 ] || [ "$BASE_EXECUTED" -le 0 ]; then
+  leg_fail "L3 disputed adjudication: a serial leg produced ZERO counts (disputed=$DISPUTED_N; tip executed=$TIP_EXECUTED $TIP_SERIAL_COUNTS; base executed=$BASE_EXECUTED $BASE_SERIAL_COUNTS) — refusing to compare empty sets"
+  L3_GATES_OK=0
+fi
+if [ "$L3_GATES_OK" -eq 1 ] && { [ "$TIP_EXECUTED" -ne "$DISPUTED_N" ] || [ "$BASE_EXECUTED" -ne "$DISPUTED_N" ]; }; then
+  leg_fail "L3 disputed adjudication: a serial leg did NOT execute every disputed node (disputed=$DISPUTED_N; tip executed=$TIP_EXECUTED $TIP_SERIAL_COUNTS; base executed=$BASE_EXECUTED $BASE_SERIAL_COUNTS)"
+  L3_GATES_OK=0
+fi
+if [ "$L3_GATES_OK" -eq 1 ]; then
+  if ! diff -u "$OUT/reds-tip-serial.txt" "$OUT/reds-base-serial.txt" > "$OUT/L3-serial.diff"; then
+    leg_fail "L3 disputed adjudication: serial red sets DIVERGE (tip reds=$(wc -l < "$OUT/reds-tip-serial.txt") base reds=$(wc -l < "$OUT/reds-base-serial.txt")) — see $OUT/L3-serial.diff"
+    L3_GATES_OK=0
+  fi
+fi
+if [ "$L3_GATES_OK" -eq 1 ]; then
+  leg_ok "L3 disputed adjudication: $DISPUTED_N disputed nodes EXECUTED on BOTH serial legs (tip executed=$TIP_EXECUTED $TIP_SERIAL_COUNTS / base executed=$BASE_EXECUTED $BASE_SERIAL_COUNTS), serial red sets IDENTICAL ($(wc -l < "$OUT/reds-tip-serial.txt") reds each); work_router reds on both legs = $WR_COMMON_N/6 (REPORTED, not gated: order/environment-dependent)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -412,10 +548,10 @@ import_gate "$MUTTREE" || die "scratch-copy import gate failed"
 run_pytest "$MUTTREE" "$SCRATCH/new11.txt" "$OUT/L5-pristine" 0
 L5_RC=$?
 L5_COUNTS="$(counts_of "$OUT/L5-pristine.log")"
-if [ "$L5_RC" -eq 0 ] && [ "$L5_COUNTS" = "passed=228 failed=0 skipped=1 errors=0" ]; then
+if [ "$L5_RC" -eq 0 ] && [ "$L5_COUNTS" = "passed=230 failed=0 skipped=1 errors=0" ]; then
   leg_ok "L5 positive control: $L5_COUNTS on the pristine scratch copy"
 else
-  leg_fail "L5 positive control expected passed=228 failed=0 skipped=1 errors=0, got rc=$L5_RC $L5_COUNTS (harness inert/broken?)"
+  leg_fail "L5 positive control expected passed=230 failed=0 skipped=1 errors=0, got rc=$L5_RC $L5_COUNTS (harness inert/broken?)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -452,12 +588,34 @@ fi
 
 # ---------------------------------------------------------------------------
 echo "===================== L6  EXECUTOR-FAMILY CENSUS (the release-slot gate) ====================="
-( cd "$WT" && "$TIMEOUT_BIN" 600 bash scripts/upgrade/executor_family.sh --working-tree-census "$WT" > "$OUT/census.out" 2> "$OUT/census.err" )
+# The L6 legs run INSIDE the tree under test, so they carry the SAME
+# fences as the pytest legs.  The payload script imports the daemon
+# package FROM THE TREE (cwd = the tree), and an unwritten bytecode
+# cache litters the tree under test with __pycache__ — the
+# byte-identity leg then reads the tree as "written" and the pack goes
+# RED for a reason that has nothing to do with the integration.  The
+# fences below (no bytecode, no live DB, sweep guards pinned) keep the
+# tree under test byte-identical.  Per-variable env scrub: NEVER the
+# `env -u POSTGRES_*` glob idiom (bash does not glob env names, so it
+# unsets NOTHING).
+l6_env() {
+  unset POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD POSTGRES_HOST POSTGRES_PORT
+  unset POSTGRES_DBNAME POSTGRES_DSN PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE
+  unset OPENAI_API_KEY OPENAI_BASE_URL OPENAI_MODEL OPENAI_MODEL_VISION
+  export PYTHONDONTWRITEBYTECODE=1
+  export ENSEMBLE_SELF_ENV=dev
+  export ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0
+  export ENSEMBLE_RAM_GUARD=0
+  export ENSEMBLE_PYTEST_SCRATCH_ROOT="$SCRATCH/pytest-scratch"
+  export ENSEMBLE_DATA_DIR="$SCRATCH/data"
+  export DATA_DIR="$SCRATCH/data"
+}
+( l6_env; cd "$WT" && "$TIMEOUT_BIN" 600 bash scripts/upgrade/executor_family.sh --working-tree-census "$WT" > "$OUT/census.out" 2> "$OUT/census.err" )
 L6_CENSUS_RC=$?
 CENSUS_OUT_BYTES="$(wc -c < "$OUT/census.out")"
 CENSUS_ERR_BYTES="$(wc -c < "$OUT/census.err")"
 echo "census rc=$L6_CENSUS_RC stdout_bytes=$CENSUS_OUT_BYTES stderr_bytes=$CENSUS_ERR_BYTES"
-( cd "$WT" && "$TIMEOUT_BIN" 900 bash tests/test_executor_family_payload.sh > "$OUT/payload.out" 2> "$OUT/payload.err" )
+( l6_env; cd "$WT" && "$TIMEOUT_BIN" 900 bash tests/test_executor_family_payload.sh > "$OUT/payload.out" 2> "$OUT/payload.err" )
 L6_PAYLOAD_RC=$?
 PAYLOAD_TAIL="$(tail -n 2 "$OUT/payload.out" | tr '\n' ' ')"
 echo "payload rc=$L6_PAYLOAD_RC tail: $PAYLOAD_TAIL"
@@ -486,7 +644,7 @@ fi
 
 # ---------------------------------------------------------------------------
 echo "===================== SUMMARY ====================="
-echo "scratch (kept on user-provided SCRATCH, else removed): $SCRATCH"
+echo "scratch: $SCRATCH_ABS (PRESERVED on FAIL or KEEP_SCRATCH=1; removed on PASS otherwise)"
 echo "per-leg outputs under: $OUT"
 if [ "$FAILS" -eq 0 ]; then
   echo "RESULT: PASS (all legs)"
