@@ -25,6 +25,7 @@ no filesystem write, no live DB.
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -40,11 +41,41 @@ from daemon.services.disk_watchdog.fences import Fences
 from .conftest import FakeJobQueueService, make_sample, watchdog_config
 
 
+#: The pinned "now" — a reading's age is derived AT RENDER TIME, so the
+#: pins that assert the age need a frozen clock.
+NOW = 1_800_000_000.0
+
+
+def _stamp(age_s: float) -> str:
+    """The naive-UTC ISO-8601 stamp of a reading taken ``age_s`` ago."""
+    return (
+        datetime.fromtimestamp(NOW - age_s, tz=timezone.utc)
+        .replace(tzinfo=None)
+        .isoformat()
+    )
+
+
+@pytest.fixture()
+def frozen_clock(monkeypatch):
+    """Freeze every renderer's clock (the age is derived at render time)."""
+    from daemon.services.disk_watchdog import actuation
+
+    monkeypatch.setattr(actuation, "_now_epoch", lambda: NOW)
+    monkeypatch.setattr(human_alert, "_now_epoch", lambda: NOW)
+    monkeypatch.setattr(owner_tap, "_now_epoch", lambda: NOW)
+    return NOW
+
+
 # ── the fixtures (the verdict + the actuator) ───────────────────────────
 
 
 def _measured_verdict(**overrides) -> ReclaimVerdict:
-    """A MEASURED verdict (the historical shape)."""
+    """A MEASURED verdict (the historical shape).
+
+    It carries the reading's ABSOLUTE stamp (37 s before the pinned
+    NOW) — a measurement's age is part of the fact, so the readers say
+    how old the reading is.
+    """
     base = dict(
         issued_at_epoch=0.0,
         kind=KIND_DISK_CLEANUP,
@@ -63,6 +94,7 @@ def _measured_verdict(**overrides) -> ReclaimVerdict:
         reason="sustained cap breach",
         token="t",
         level="critical",
+        sampled_at=_stamp(37.0),
     )
     base.update(overrides)
     return ReclaimVerdict(**base)
@@ -71,7 +103,10 @@ def _measured_verdict(**overrides) -> ReclaimVerdict:
 def _no_measurement_verdict() -> ReclaimVerdict:
     """The verdict with NO measurement (the evaluator could not read)."""
     return replace(
-        _measured_verdict(), used_ratio=None, avail_bytes=None
+        _measured_verdict(),
+        used_ratio=None,
+        avail_bytes=None,
+        sampled_at=None,
     )
 
 
@@ -136,13 +171,18 @@ def test_p1a_a_no_measurement_verdict_does_not_crash_the_commission(engine):
     assert text.rstrip().splitlines()[-1] == f"kind={KIND_DISK_CLEANUP}"
 
 
-def test_p1b_the_measured_commission_is_byte_identical(engine):
-    """P1b — the MEASURED commission keeps the historical bytes.
+def test_p1b_the_measured_commission_keeps_every_value_and_the_age(
+    engine, frozen_clock
+):
+    """P1b — the MEASURED commission keeps the historical VALUES and now
+    says HOW OLD the reading is.
 
     The expected text is rebuilt from the HISTORICAL FORMULA (the
     header + the body + the fence text VERBATIM + the bare typed
     token) — never copied from today's output, so a drift in the
-    renderer breaks this pin.
+    renderer breaks this pin. The age fragment is NEW by design (R3 — a
+    measurement's age is part of the fact): it rides beside the values,
+    it never replaces one.
     """
     from daemon.services.disk_watchdog import fences as fences_mod
 
@@ -154,7 +194,7 @@ def test_p1b_the_measured_commission_is_byte_identical(engine):
         f"Observed: used_ratio={verdict.used_ratio:.4f} "
         f"(cap {verdict.cap_ratio:.4f}), "
         f"avail_bytes={verdict.avail_bytes} "
-        f"(caution {verdict.caution_bytes}B), "
+        f"(caution {verdict.caution_bytes}B) (sampled 37s ago), "
         f"sustain window {verdict.sustain_s}s "
         "(two-sample rule satisfied).\n"
         "Trigger context: a sweep\n"
@@ -171,6 +211,22 @@ def test_p1b_the_measured_commission_is_byte_identical(engine):
     )
 
     assert message == expected
+    # Every historical VALUE is still present — beside the age.
+    observed = [
+        line
+        for line in message.splitlines()
+        if line.startswith("Observed:")
+    ]
+    assert len(observed) == 1, message
+    for needle in (
+        "used_ratio=0.9300",
+        "(cap 0.9100)",
+        "avail_bytes=1073741824",
+        "(caution 100B)",
+        "sustain window 300s",
+        "(sampled 37s ago)",
+    ):
+        assert needle in observed[0], needle
 
 
 # ── P2: the two receipt payloads ────────────────────────────────────────
@@ -309,8 +365,11 @@ def test_p3a_the_human_alert_never_prints_a_zero_percent(engine):
     assert "NOT MEASURED" in content
 
 
-def test_p3b_the_measured_human_alert_line_is_unchanged(engine):
-    """P3b — the MEASURED alert line keeps the historical bytes."""
+def test_p3b_the_measured_human_alert_line_carries_the_age(
+    engine, frozen_clock
+):
+    """P3b — the MEASURED alert line keeps its values AND says how old
+    the reading is."""
     service = _service_stub(engine)
 
     content = human_alert._build_content(
@@ -318,7 +377,8 @@ def test_p3b_the_measured_human_alert_line_is_unchanged(engine):
     )
 
     assert (
-        "level: critical — 93.0% used (1.0 GiB free)." in content
+        "level: critical — 93.0% used (1.0 GiB free) (sampled 37s ago)."
+        in content
     ), content
 
 
@@ -334,11 +394,16 @@ def test_p3c_the_owner_tap_never_prints_a_zero_percent(engine):
     )
 
 
-def test_p3d_the_measured_owner_tap_line_is_unchanged(engine):
-    """P3d — the MEASURED board body keeps the historical bytes."""
-    body = owner_tap._board_body({}, _measured_verdict())
+def test_p3d_the_measured_owner_tap_line_carries_the_age(
+    engine, frozen_clock
+):
+    """P3d — the MEASURED board body keeps its values AND says how old
+    the reading is."""
+    body = owner_tap._board_body(
+        {}, _measured_verdict(), cfg=watchdog_config()
+    )
 
     assert body.startswith(
         "disk owner tap — temporary artefacts at or above the size floor.\n"
-        "verdict: critical — 93.0% used."
+        "verdict: critical — 93.0% used (sampled 37s ago)."
     ), body

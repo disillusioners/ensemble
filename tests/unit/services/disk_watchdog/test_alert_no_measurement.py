@@ -11,9 +11,10 @@ The pins here:
   2. a no-measurement notice stores the EXPLICIT sentinel
      (ratio == -1.0, avail == -1) plus the payload marker
      "measurement": "none" — never a fake 0.0/0 pair;
-  3. a measurement-bearing notice carries the sampler's REAL reading,
-     BYTE-IDENTICAL to today's format (the expected line is REBUILT
-     from the historical formula, never copied from today's output);
+  3. a measurement-bearing notice carries the sampler's REAL reading AND
+     its AGE — the expected line is REBUILT from the formula, never
+     copied from today's output (the age rides the reading: a bare
+     number could be seconds or hours old);
   4. a no-measurement VERDICT carries None, never 0.0, and says so
      LOUDLY;
   5. the config-degraded branch with no samples ALSO carries None;
@@ -26,6 +27,8 @@ The pins here:
 """
 
 from __future__ import annotations
+
+from datetime import datetime, timezone
 
 import pytest
 from sqlmodel import Session
@@ -42,14 +45,28 @@ from daemon.services.disk_watchdog.evaluator import Evaluator
 from .conftest import make_sample, watchdog_config
 
 
+#: The pinned "now" (the Alerter's clock is pinned to it).
+NOW = 1_800_000_000.0
+
+
 def _cfg(**overrides):
     return watchdog_config(**overrides)
 
 
-def _alerter(engine) -> Alerter:
+def _stamp(age_s: float) -> str:
+    """The naive-UTC ISO-8601 stamp of a reading taken ``age_s`` ago."""
+    return (
+        datetime.fromtimestamp(NOW - age_s, tz=timezone.utc)
+        .replace(tzinfo=None)
+        .isoformat()
+    )
+
+
+def _alerter(engine, *, now: float = NOW) -> Alerter:
     """An Alerter with every SURFACE stubbed out — these pins read the
     rendered body and the persisted row, not the room/anomaly/watcher
-    fan-out (unchanged by this module)."""
+    fan-out (unchanged by this module).  The clock is PINNED so the
+    rendered age is deterministic."""
     async def _noop(*_a, **_k):
         return {"ok": True}
 
@@ -58,6 +75,7 @@ def _alerter(engine) -> Alerter:
         anomaly_reporter_provider=lambda: None,
         room_message_provider=lambda: None,
         enqueue_message_provider=_noop,
+        clock=lambda: now,
     )
 
 
@@ -139,17 +157,24 @@ async def test_emit_without_measurement_persists_the_sentinel(engine):
         assert row.payload["measurement"] == "none"
 
 
-# ── PIN 3 — the MEASURED path is byte-identical ────────────────────────
+# ── PIN 3 — the MEASURED path carries the reading AND its age ─────────
 
 
 @pytest.mark.asyncio
 async def test_measured_notice_keeps_the_byte_identical_format(engine):
-    """A measured notice keeps today's format EXACTLY — the expected
-    line is rebuilt from the historical formula, not copied."""
+    """A measured notice carries the sampler's REAL reading — and its
+    AGE, so a bare number never reaches a surface.  The expected line
+    is rebuilt from the formula, not copied from today's output."""
     ratio, avail = 0.6423, 88298385408
-    expected_line = f"Observed: used_ratio={ratio:.4f}, avail={avail}B."
+    stamp = _stamp(37.0)
+    expected_line = (
+        f"Observed: used_ratio={ratio:.4f}, avail={avail}B "
+        "(sampled 37s ago)."
+    )
     alerter = _alerter(engine)
-    body = alerter._render_body("cap breach", ratio, avail, _cfg(), {})
+    body = alerter._render_body(
+        "cap breach", ratio, avail, _cfg(), {}, stamp
+    )
     assert "used_ratio=0.6423" in body
     assert "avail=88298385408B" in body
     assert expected_line in body
@@ -161,6 +186,7 @@ async def test_measured_notice_keeps_the_byte_identical_format(engine):
         text="cap breach",
         used_ratio=ratio,
         avail_bytes=avail,
+        sampled_at=stamp,
         cfg=_cfg(),
     )
     assert outcome.alert_row_id is not None
@@ -170,6 +196,8 @@ async def test_measured_notice_keeps_the_byte_identical_format(engine):
         assert row.ratio == pytest.approx(0.6423)
         assert row.avail == 88298385408
         assert row.payload["measurement"] == "ok"
+        # The row carries the ABSOLUTE stamp (never a snapshot age).
+        assert row.payload["sampled_at"] == stamp
 
 
 # ── PIN 4 — the no-sample VERDICT carries None, never 0.0 ─────────────
