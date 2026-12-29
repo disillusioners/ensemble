@@ -125,6 +125,120 @@ NO_MEASUREMENT_LINE = (
     "Observed: (no disk measurement — this notice carries no disk reading)."
 )
 
+#: STALE_GAP_FACTOR — the house's EXISTING staleness factor (the W7
+#: tick-gap multiple: a gap above ``STALE_GAP_FACTOR × interval`` means
+#: the watchdog was blind for that span).  It lives HERE now — this
+#: module owns the measurement vocabulary — and the sibling modules
+#: import it from here (the copy in ``service.py`` is moved to import
+#: it by the module that owns ``service.py``; this module does NOT
+#: touch ``service.py``).  It is REUSED, never re-invented: a second
+#: threshold for the same notion of staleness would be a drift magnet.
+STALE_GAP_FACTOR = 3.0
+
+#: The measured-age fragments (the rendered vocabulary).  A reading's
+#: AGE IS PART OF THE FACT: a bare number could be seconds old or
+#: hours old, so the age ALWAYS travels with the reading — and an
+#: unknown age is SAID, never read as current.
+#:
+#: ``(sampled 37s ago)`` — fresh (inside the staleness bound)
+#: ``(STALE — sampled 4210s ago)`` — past the bound
+#: ``(STALE — sampled age unknown)`` — the age cannot be derived
+AGE_FRAGMENT_FRESH = "(sampled {age:.0f}s ago)"
+AGE_FRAGMENT_STALE = "(STALE — sampled {age:.0f}s ago)"
+AGE_FRAGMENT_UNKNOWN = "(STALE — sampled age unknown)"
+
+
+def _sample_age_seconds(
+    sampled_at: str | None, now_epoch: float
+) -> float | None:
+    """The reading's age in seconds, or ``None`` when it is UNKNOWN.
+
+    The age = ``now`` − the stamp's UTC epoch.  The stamp is the
+    sample's OWN naive-UTC ISO-8601 stamp, parsed EXACTLY like
+    ``Sample.epoch`` does (``datetime.fromisoformat(stamp)`` with the
+    timezone pinned to UTC — a naive ``.timestamp()`` would read it as
+    LOCAL time, the DST hazard).  An UNPARSEABLE stamp yields ``None``
+    (the age is UNKNOWN — never a guess).
+
+    A NEGATIVE age (a stamp from the FUTURE — clock skew, a hand-made
+    stamp) is also UNKNOWN: the reading's freshness cannot be
+    certified, and "ago" with a negative number is not a fact anyone
+    can read (fail-closed — never rendered as fresh).
+    """
+    if not sampled_at:
+        return None
+    try:
+        from datetime import datetime, timezone
+
+        stamp_epoch = (
+            datetime.fromisoformat(str(sampled_at))
+            .replace(tzinfo=timezone.utc)
+            .timestamp()
+        )
+    except (TypeError, ValueError, OverflowError, OSError):
+        # Unparseable ⇒ UNKNOWN (mirrors ``Sample.epoch``'s posture).
+        return None
+    try:
+        age = float(now_epoch) - float(stamp_epoch)
+    except (TypeError, ValueError):
+        return None
+    if age < 0.0:
+        return None
+    return age
+
+
+def _stale_bound_s(cfg: WatchdogConfig | None) -> float | None:
+    """The staleness bound in seconds, or ``None`` when it is UNKNOWN.
+
+    The bound is the house's ``STALE_GAP_FACTOR × sample_interval_s``:
+    a reading older than that many sample intervals is STALE.  With NO
+    config there is NO bound — and a reading whose freshness cannot be
+    certified is STALE (fail-closed: never certify freshness without a
+    bound).
+    """
+    if cfg is None:
+        return None
+    try:
+        return STALE_GAP_FACTOR * float(cfg.sample_interval_s)
+    except (TypeError, ValueError):
+        return None
+
+
+def derive_measurement_age(
+    sampled_at: str | None,
+    *,
+    now_epoch: float,
+    cfg: WatchdogConfig | None = None,
+) -> tuple[str, bool]:
+    """Derive a measured reading's AGE fragment + its staleness flag.
+
+    THE PUBLIC VOCABULARY HELPER: the sibling renderers import it so
+    every surface says the SAME thing about the SAME reading.  It takes
+    the ABSOLUTE stamp of the reading (``sampled_at`` — never a
+    pre-computed age) and the CURRENT epoch (``now_epoch`` — the age
+    is derived at RENDER time, never snapshotted at sample time), and
+    returns ``(fragment, stale)``:
+
+    * ``("(sampled 37s ago)", False)`` — inside the bound;
+    * ``("(STALE — sampled 4210s ago)", True)`` — past the bound;
+    * ``("(STALE — sampled age unknown)", True)`` — the age cannot be
+      derived (no stamp, an unparseable stamp, a stamp from the
+      future) or the bound itself is unknown (no config) — fail-closed:
+      an unknown age NEVER reads as current.
+
+    The bound is ``STALE_GAP_FACTOR × cfg.sample_interval_s``.
+    """
+    age_s = _sample_age_seconds(sampled_at, now_epoch)
+    if age_s is None:
+        return AGE_FRAGMENT_UNKNOWN, True
+    bound_s = _stale_bound_s(cfg)
+    if bound_s is None:
+        # NO BOUND ⇒ the freshness cannot be certified ⇒ STALE.
+        return AGE_FRAGMENT_STALE.format(age=age_s), True
+    if age_s > bound_s:
+        return AGE_FRAGMENT_STALE.format(age=age_s), True
+    return AGE_FRAGMENT_FRESH.format(age=age_s), False
+
 
 @dataclass(frozen=True)
 class WatcherReceipt:
@@ -247,21 +361,32 @@ class Alerter:
         room_key: str | None = None,
         room_state: str | None = None,
         room_mute: bool = False,
+        sampled_at: str | None = None,
     ) -> AlertOutcome:
         """Emit ONE alert to all three surfaces + persist the row.
 
         FAILS OPEN: surface failures are contained into ``errors`` —
         the row is still written, the other surfaces still fire.
 
+        ``sampled_at`` is the ABSOLUTE stamp (the sample's own naive-UTC
+        ISO-8601 ``ts``) of the reading THIS NOTICE CARRIES.  It is
+        what makes the rendered age honest: the age is derived AT RENDER
+        TIME from the stamp, so a notice says how old its reading is
+        instead of printing a bare number that could be minutes or hours
+        old.  A measured notice WITHOUT a stamp renders the explicit
+        unknown-age fragment (never a bare number).
+
         NO MEASUREMENT IS A FIRST-CLASS STATE: ``used_ratio=None`` (or
         ``avail_bytes=None``) means THIS NOTICE CARRIES NO DISK
         MEASUREMENT — the body then renders the explicit no-measurement
         line (no digit) and the row stores the -1.0/-1 sentinel plus the
         payload marker ``"measurement": "none"``.  A measured notice
-        keeps today's byte-identical format and the real values
-        (``"measurement": "ok"``).  NEVER a fake 0.0/0 pair: zero is the
-        SHAPE of a clean volume, so a blind notice must never read as a
-        healthy zero (house rule: a zero sample is NO sample).
+        carries the real values (``"measurement": "ok"``) AND its age:
+        the row's payload stores the ABSOLUTE stamp under
+        ``"sampled_at"`` (never a snapshot age — that would be stale by
+        definition).  NEVER a fake 0.0/0 pair: zero is the SHAPE of a
+        clean volume, so a blind notice must never read as a healthy
+        zero (house rule: a zero sample is NO sample).
 
         THE ROOM LEG IS STATE-CHANGE GATED (v2.1 requirement C). The
         surfaces 1 (anomaly), 3 (watchers) and 4 (the row) run on EVERY
@@ -276,7 +401,9 @@ class Alerter:
         The decision rides the row as ``payload["room_decision"]``.
         """
         errors: list[str] = []
-        body = self._render_body(text, used_ratio, avail_bytes, cfg, payload)
+        body = self._render_body(
+            text, used_ratio, avail_bytes, cfg, payload, sampled_at
+        )
 
         # ── 1. the anomaly ledger (the REUSED house path) ──────────────────
         anomaly_ok = False
@@ -341,7 +468,14 @@ class Alerter:
         row_id = None
         try:
             row_id = self._persist_row(
-                severity, state, used_ratio, avail_bytes, body, cfg, row_payload
+                severity,
+                state,
+                used_ratio,
+                avail_bytes,
+                body,
+                cfg,
+                row_payload,
+                sampled_at,
             )
         except Exception as exc:  # noqa: BLE001 — contained
             errors.append(f"alert_row: {type(exc).__name__}: {exc}")
@@ -659,6 +793,7 @@ class Alerter:
         body: str,
         cfg: WatchdogConfig | None,
         payload: dict | None,
+        sampled_at: str | None = None,
     ) -> int | None:
         from daemon.models.disk_watchdog import DiskWatchdogAlert
 
@@ -673,6 +808,13 @@ class Alerter:
             no_measurement = False
             ratio = used_ratio
             avail = avail_bytes
+        # THE ABSOLUTE STAMP of the reading this row carries — NEVER a
+        # snapshot AGE: an age is stale by definition (it describes the
+        # moment it was taken, not the moment the row is read).  The
+        # durable truth is the stamp PLUS the row's own ``ts``.  A row
+        # with no reading carries no stamp (None) — the stamp describes
+        # a reading, and the row has none.
+        row_sampled_at = None if no_measurement else sampled_at
         row = DiskWatchdogAlert(
             ts=storage.now_iso(),
             severity=severity,
@@ -683,6 +825,11 @@ class Alerter:
                 "message": body[:2000],
                 "cfg": (cfg.as_dict() if cfg is not None else {}),
                 **(payload or {}),
+                # The ABSOLUTE stamp rides with the measurement marker:
+                # a reader of the row can say how old the reading is
+                # (the stamp + the row's ts) without trusting a number
+                # that was true only when the row was written.
+                "sampled_at": row_sampled_at,
                 # The measurement marker rides LAST: it states what the
                 # row's OWN numbers mean ("none" = no reading), so no
                 # caller payload can make a sentinel row claim "ok".
@@ -700,6 +847,7 @@ class Alerter:
         avail_bytes: int | None,
         cfg: WatchdogConfig | None,
         payload: dict | None,
+        sampled_at: str | None = None,
     ) -> str:
         cfg_line = ""
         if cfg is not None and cfg.valid:
@@ -719,8 +867,19 @@ class Alerter:
             # "0.0000" reading (that is the SHAPE of a clean volume).
             observed_line = NO_MEASUREMENT_LINE
         else:
+            # A MEASURED reading carries its AGE: the fragment is derived
+            # AT RENDER TIME from the ABSOLUTE stamp (the Alerter's own
+            # clock — a test can pin it), so a bare number that could be
+            # minutes or hours old NEVER reaches the surface.  A
+            # measured reading with NO stamp (or an unparseable one)
+            # renders the explicit unknown-age fragment — never a bare
+            # number.
+            fragment, _stale = derive_measurement_age(
+                sampled_at, now_epoch=self._clock(), cfg=cfg
+            )
             observed_line = (
-                f"Observed: used_ratio={used_ratio:.4f}, avail={avail_bytes}B."
+                f"Observed: used_ratio={used_ratio:.4f}, "
+                f"avail={avail_bytes}B {fragment}."
             )
         lines = [
             f"[disk-watchdog] {text}",

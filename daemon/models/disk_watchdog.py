@@ -303,7 +303,13 @@ class DiskWatchdogAlert(SQLModel, table=True):
         description=(
             "Free-form JSON context (JSONB on PG / JSON on SQLite — "
             "the board_items.linked_job_ids precedent). Nullable: an "
-            "alert without extra context is legal."
+            "alert without extra context is legal. The disk-watchdog "
+            "service reserves TWO keys in it: 'measurement' ('ok' | "
+            "'none' — what the row's own ratio/avail numbers mean) and "
+            "'sampled_at' (the ABSOLUTE naive-UTC ISO-8601 stamp of the "
+            "reading the row carries — null when the row carries no "
+            "reading; NEVER a snapshot age, which would be stale by "
+            "definition)."
         ),
     )
 
