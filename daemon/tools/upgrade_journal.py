@@ -5175,7 +5175,7 @@ def _verified_arm_extras(op: PendingOp | None) -> tuple[list[str], dict[str, str
 # ── the Empress_Love attestation lane (2026-12-26, Part 3) ────────────────
 #
 # The 3-factor human ceremony is NOT the only honest way to arm a live
-# promote: the operator-set ``Empress_Love`` flag is a SECOND, attested
+# promote: the operator-set ``Empress_Lovely_Care`` flag is a SECOND, attested
 # lane — the script's own ``--operator-attested`` carrier (promote.sh:104-113)
 # plus the SEPARATE, still-required ``ENSEMBLE_UPGRADE_LIVE=1`` factor
 # (promote.sh:181).
