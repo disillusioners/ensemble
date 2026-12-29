@@ -1003,7 +1003,7 @@ Audit: one WARN line per write —
 ``[EnvWrite] key=... before=... after=... agent=... instance=...
 reason=... target_env=...`` — plus a durable ``empress_lovely_care_env_write``
 event in the DAEMON-side journal (the shell lane's journal carries no
-``empress_love`` string).
+``empress_lovely_care_env_write`` string).
 
 Visibility: the ``settings`` category is privileged — see
 ``settings_get``.

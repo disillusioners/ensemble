@@ -1082,7 +1082,7 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
             "alone is void)."
         ),
     ),
-    # ── empress-love (2026-12-26) — the Emperor's arming flag ──────────
+    # ── empress-lovely-care (2026-12-26) — the Emperor's arming flag ─────
     # DB/ENV-ONLY (config_path=None): there is NO backing Config field and
     # NO yaml tier, so the boot Step-3 Config mutation is skipped. The env
     # tier is the EXACT mixed-case name ``Empress_Lovely_Care`` — the resolver
