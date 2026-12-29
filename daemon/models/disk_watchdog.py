@@ -280,11 +280,22 @@ class DiskWatchdogAlert(SQLModel, table=True):
     )
     ratio: float = Field(
         sa_column=Column("ratio", Float, nullable=False),
-        description="Observed used_ratio at the crossing — 0.0 .. 1.0.",
+        description=(
+            "Observed used_ratio at the crossing — 0.0 .. 1.0. "
+            "SENTINEL -1.0 = NO MEASUREMENT (the notice carried no disk "
+            "reading) — it is NEVER a real reading; 0.0 is the shape of "
+            "a clean volume, so it is never used to mean 'not measured'."
+        ),
     )
     avail: int = Field(
         sa_column=Column("avail", BigInteger, nullable=False),
-        description="Available bytes at the crossing (BigInteger — byte counter).",
+        description=(
+            "Available bytes at the crossing (BigInteger — byte "
+            "counter). SENTINEL -1 = NO MEASUREMENT (the notice carried "
+            "no disk reading) — it is NEVER a real reading; 0 is the "
+            "shape of a full volume, so it is never used to mean 'not "
+            "measured'."
+        ),
     )
     payload: Optional[dict] = Field(
         default=None,

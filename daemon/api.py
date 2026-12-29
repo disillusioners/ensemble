@@ -9088,8 +9088,12 @@ async def _report_disk_watchdog_arming_failure(exc, manager) -> None:
                 "backstop's on_no_data=closed may skip — operator "
                 "attention required."
             ),
-            used_ratio=0.0,
-            avail_bytes=0,
+            # NO MEASUREMENT: at boot there is no sampler instance and
+            # NO disk reading at all — a placeholder 0.0/0 pair would
+            # render a healthy-looking "0.0000 / 0B" reading (house
+            # rule: a zero sample is NO sample, never a healthy zero).
+            used_ratio=None,
+            avail_bytes=None,
             payload={
                 "error": f"{type(exc).__name__}: {exc}",
                 "armed": False,
@@ -9150,8 +9154,12 @@ async def _report_disk_watchdog_registration_failure(exc, manager) -> None:
                 "still runs (lifespan service); engine-level observability "
                 "is absent until fixed."
             ),
-            used_ratio=0.0,
-            avail_bytes=0,
+            # NO MEASUREMENT: at boot there is no sampler instance and
+            # NO disk reading at all — a placeholder 0.0/0 pair would
+            # render a healthy-looking "0.0000 / 0B" reading (house
+            # rule: a zero sample is NO sample, never a healthy zero).
+            used_ratio=None,
+            avail_bytes=None,
             payload={"error": f"{type(exc).__name__}: {exc}"},
         )
     except Exception:  # noqa: BLE001 — alerting is fail-open

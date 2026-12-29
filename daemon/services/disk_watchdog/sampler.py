@@ -46,6 +46,15 @@ RING_DEPTH = 64
 #: Recent-cost window for the rolling average (ticks).
 COST_WINDOW = 32
 
+#: The maximum characters of a mount path echoed into an error message.
+#: The message must stay a single BOUNDED line — no unbounded repr, no
+#: embedded newline smuggled into the log line.
+MOUNT_ECHO_MAX = 128
+
+#: The maximum characters of an integer value echoed into an error
+#: message (same BOUNDED-line discipline as the mount label).
+VALUE_ECHO_MAX = 32
+
 
 @dataclass(frozen=True)
 class Sample:
@@ -82,6 +91,64 @@ class Sample:
             return None
 
 
+def _bounded_mount(mount: str) -> str:
+    """The mount path as it appears in an error message — BOUNDED.
+
+    The mount is operator-supplied: it may be long and it may carry
+    control characters.  An error message must stay a single BOUNDED
+    line — no unbounded repr, no embedded newline smuggled into the
+    log line.
+    """
+    text = "".join(ch if ch.isprintable() else "?" for ch in str(mount))
+    if len(text) > MOUNT_ECHO_MAX:
+        text = text[:MOUNT_ECHO_MAX] + "..."
+    return text
+
+
+def _bounded_value(value: int) -> str:
+    """An integer value as it appears in an error message — BOUNDED."""
+    text = str(int(value))
+    if len(text) > VALUE_ECHO_MAX:
+        text = text[: VALUE_ECHO_MAX - 3] + "..."
+    return text
+
+
+class DegenerateStatvfsError(RuntimeError):
+    """A statvfs read returned a DEGENERATE geometry — an EMPTY read.
+
+    WHY: a zeroed statvfs (``f_frsize <= 0``, ``f_blocks <= 0``,
+    ``size_bytes <= 0`` — some overlay/NFS mounts answer zero) is NOT a
+    healthy volume; it is an EMPTY read.  The house rule
+    ``watchdog-01-zero-sample-is-no-sample``: a 0.0000/0B pair is an
+    EMPTY read, NEVER a healthy volume.  Reported as
+    size=0/used=0/avail=0/ratio=0.0 the volume looks PERFECTLY healthy,
+    the watchdog can never fire, and the operator sees NOTHING — a
+    silent blindness.
+
+    The error is TYPED (this class — the mount, the OFFENDING FIELD and
+    the observed value ride as attributes) and BOUNDED (a bounded mount
+    label, a bounded integer rendering — no unbounded repr, no embedded
+    newline).
+
+    It is raised OUT of ``statvfs_sample`` so ``DiskSampler.tick``'s
+    EXISTING error path contains it: the tick logs a warning, sets
+    ``_last_error``, the ring stays EMPTY, the DB persist is not
+    reached, the up gauge stays 0 and the EXISTING no-samples alert
+    fires ("the watchdog is BLIND").  NO new alert path, NO new
+    machinery, NO new state, NO change to the tick's try/except.
+    """
+
+    def __init__(self, mount: str, field: str, value: int) -> None:
+        self.mount = _bounded_mount(mount)
+        self.field = str(field)
+        self.value = int(value)
+        super().__init__(
+            f"degenerate statvfs: mount={self.mount} field={self.field} "
+            f"value={_bounded_value(self.value)} — a zeroed statvfs is "
+            f"an EMPTY read, never a healthy volume"
+        )
+
+
 def statvfs_sample(mount: str, *, clock: Callable[[], str] | None = None) -> Sample:
     """Take ONE sample of ``mount`` (pure — no IO beyond statvfs)."""
     st = os.statvfs(mount)
@@ -90,6 +157,32 @@ def statvfs_sample(mount: str, *, clock: Callable[[], str] | None = None) -> Sam
     # free-to-root) — the SAME math as w6.py.
     used_bytes = (int(st.f_blocks) - int(st.f_bfree)) * int(st.f_frsize)
     avail_bytes = int(st.f_bavail) * int(st.f_frsize)
+    # FAIL LOUD on a DEGENERATE geometry (house rule
+    # watchdog-01-zero-sample-is-no-sample): a zeroed statvfs is an EMPTY
+    # read, NEVER a healthy volume.  Reported as size=0/used=0/avail=0/
+    # ratio=0.0 the volume looks PERFECTLY healthy, the watchdog could
+    # never fire, and the operator sees NOTHING — a silent blindness.
+    #
+    # The raise propagates OUT of this function so DiskSampler.tick's
+    # EXISTING error path contains it: the tick logs a warning, sets
+    # _last_error, the ring stays EMPTY and the DB persist is not
+    # reached; the EXISTING no-samples alert then fires ("the watchdog
+    # is BLIND").  NO new alert path, NO new machinery, NO new state,
+    # NO change to the tick's try/except.
+    #
+    # The three guards are ordered MOST-SPECIFIC FIRST, so the message
+    # names the field that actually broke.  The ``size_bytes`` guard is
+    # the last-resort backstop (a positive size follows from a positive
+    # f_frsize AND a positive f_blocks — it is there so a non-positive
+    # size can NEVER be reported as a healthy-looking zero).
+    frsize = int(st.f_frsize)
+    if frsize <= 0:
+        raise DegenerateStatvfsError(mount, "f_frsize", frsize)
+    blocks = int(st.f_blocks)
+    if blocks <= 0:
+        raise DegenerateStatvfsError(mount, "f_blocks", blocks)
+    if size_bytes <= 0:
+        raise DegenerateStatvfsError(mount, "size_bytes", size_bytes)
     used_ratio = used_bytes / size_bytes if size_bytes > 0 else 0.0
     ts = clock() if clock is not None else storage.now_iso()
     return Sample(
