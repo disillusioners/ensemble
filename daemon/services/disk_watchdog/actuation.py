@@ -225,6 +225,31 @@ def _verdict_measurement(verdict: Any) -> tuple[float | None, int | None]:
     return used_ratio, avail_bytes
 
 
+def _refusal_age_suffix(verdict: Any, *, cfg: Any = None) -> str:
+    """The RENDER-TIME age fragment for a REFUSAL that quotes a reading.
+
+    A refusal that embeds ``verdict.reason`` may embed a READING with
+    it — the no-breach reason carries the true ratio and the avail
+    bytes.  A bare ``true ratio 0.6609`` reads as CURRENT, and it is
+    not: a reader of the refusal must see HOW OLD the reading is.  So
+    the refusal carries the age, derived AT RENDER TIME from the
+    verdict's ABSOLUTE stamp (``sampled_at``) through the PUBLIC
+    vocabulary helper (``alerts.derive_measurement_age`` — the same
+    wording every other surface uses), NEVER from a pre-computed age
+    (an age is stale by definition).
+
+    A verdict with NO MEASUREMENT keeps the loud not-measured wording:
+    there is no reading to age, so no age fragment rides the refusal (a
+    "sampled Ns ago" beside a blind verdict would be a lie, and a bare
+    number would be worse).
+    """
+    used_ratio, avail_bytes = _verdict_measurement(verdict)
+    if used_ratio is None and avail_bytes is None:
+        return ""
+    fragment = _reading_age_fragment(verdict, cfg=cfg)
+    return f" {fragment}" if fragment else ""
+
+
 @dataclass(frozen=True)
 class DispatchResult:
     """The dispatch receipt (never raises past this shape)."""
@@ -791,6 +816,15 @@ class Actuator:
         * the config is degraded (NEUTRAL — fail-closed);
         * the job service is unavailable.
 
+        A REFUSAL THAT QUOTES A READING QUOTES ITS AGE TOO: the "verdict
+        not authorised" and the "config degraded" refusals embed the
+        verdict's reason — which may carry a reading — and they append
+        that reading's RENDER-TIME age (derived from the verdict's
+        ABSOLUTE stamp through the PUBLIC vocabulary helper), so a bare
+        number never reaches a human-readable refusal.  A verdict with
+        NO measurement keeps the loud not-measured wording (never a bare
+        number, never a "current" reading).
+
         THE ANCHOR PROTOCOL (fix-round 2): the rule-6 anchor is
         RESERVED (empty ``lane_ref``) inside the same critical step as
         the fence read, BEFORE the enqueue await, so a concurrent tick
@@ -879,20 +913,27 @@ class Actuator:
             # critical leg, or the manual path's operator override (the
             # evaluator remains the only minter either way). A verdict
             # with none of those (and no live token) never dispatches.
+            # The refusal quotes the verdict's reason — which may quote a
+            # READING — so it also carries that reading's RENDER-TIME age
+            # (never a bare number that could be hours old).
             return DispatchResult(
                 dispatched=False,
                 refused_reason=(
-                    f"refused: verdict not authorised ({verdict.reason}) — "
+                    f"refused: verdict not authorised ({verdict.reason})"
+                    f"{_refusal_age_suffix(verdict, cfg=self._config)} — "
                     "no lane without a sustained/critical breach (or an "
                     "operator override)"
                 ),
             )
         if not verdict.config_valid:
+            # Same rule for the degraded config: the reason rides along,
+            # and so does the age of the reading it quotes.
             return DispatchResult(
                 dispatched=False,
                 refused_reason=(
                     "refused: config degraded (NEUTRAL, fail-closed) — "
                     + verdict.reason
+                    + _refusal_age_suffix(verdict, cfg=self._config)
                 ),
             )
         # BINDING CHECK (fix-round 1): the token authorises ONLY its own
