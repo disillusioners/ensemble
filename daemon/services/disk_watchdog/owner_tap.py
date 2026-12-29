@@ -54,6 +54,7 @@ from typing import Any
 from daemon.services.ram_guard.platform.systemd_bus import unit_in_cgroup_path
 
 from . import storage
+from .alerts import derive_measurement_age
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +155,42 @@ def _human_bytes(value: Any) -> str:
             return f"{size:.1f} {unit}"
         size /= 1024.0
     return f"{size:.1f} TiB"
+
+
+def _reading_age_fragment(verdict: Any, *, cfg: Any = None) -> str:
+    """The reading's AGE fragment — the age travels WITH the reading.
+
+    A measurement's AGE IS PART OF THE FACT (the house rule): a bare
+    ``93.0% used`` could be seconds old or hours old, so the reader
+    must be told HOW OLD the reading is.  The age is derived AT RENDER
+    TIME from the verdict's ABSOLUTE stamp (``sampled_at``) — never
+    from a pre-computed age (an age is stale by definition).
+
+    The fragment is the SHARED vocabulary (``.alerts`` — the module that
+    owns the measurement language), so every surface says the SAME
+    thing about the SAME reading:
+
+    * ``(sampled 37s ago)`` — inside the staleness bound;
+    * ``(STALE — sampled 4210s ago)`` — past the bound;
+    * ``(STALE — sampled age unknown)`` — the age cannot be derived
+      (no stamp / an unparseable stamp / a stamp from the future) or
+      the bound itself is unknown — fail-closed: an unknown age NEVER
+      reads as current.
+
+    A verdict object that carries NO stamp FIELD at all is not a
+    verdict this module can age (it predates the field — a foreign
+    stub, never a verdict the evaluator minted): it renders the
+    historical bytes.  Every REAL verdict carries the field, so every
+    real reading is aged.
+    """
+    if not hasattr(verdict, "sampled_at"):
+        return ""
+    fragment, _stale = derive_measurement_age(
+        getattr(verdict, "sampled_at", None),
+        now_epoch=_now_epoch(),
+        cfg=cfg,
+    )
+    return fragment
 
 
 def _verdict_measurement(verdict: Any) -> tuple[float | None, int | None]:
@@ -973,7 +1010,9 @@ def _board_service(manager: Any) -> Any:
     return None
 
 
-def _board_body(result: dict, verdict: Any = None) -> str:
+def _board_body(
+    result: dict, verdict: Any = None, *, cfg: Any = None
+) -> str:
     """The board card body (the attribution findings)."""
     used_ratio, _avail_bytes = _verdict_measurement(verdict)
     level = str(getattr(verdict, "level", "") or "")
@@ -986,7 +1025,15 @@ def _board_body(result: dict, verdict: Any = None) -> str:
             "NOT MEASURED (the evaluator could not read the filesystem)"
         )
     else:
+        # THE AGE RIDES THE READING: a measured line says HOW OLD the
+        # reading is (derived at render time from the verdict's ABSOLUTE
+        # stamp) — a bare number could be seconds old or hours old.  A
+        # verdict with NO stamp renders the loud unknown-age wording
+        # (never a bare number, never "current").
+        age_fragment = _reading_age_fragment(verdict, cfg=cfg)
         measurement = f"{used_ratio * 100:.1f}% used"
+        if age_fragment:
+            measurement = f"{measurement} {age_fragment}"
     lines = [
         "disk owner tap — temporary artefacts at or above the size floor.",
         f"verdict: {level or 'unknown'} — {measurement}.",
@@ -1101,6 +1148,11 @@ def _post_board(service: Any, result: dict, verdict: Any = None) -> dict | None:
     board = _board_service(getattr(service, "manager", None))
     if board is None:
         return None
+    # The staleness BOUND for the reading's age (the house's
+    # ``STALE_GAP_FACTOR × sample_interval_s``) — the service's own
+    # config.  With NO config the freshness cannot be certified and the
+    # reading renders STALE (fail-closed, never "current").
+    board_cfg = getattr(service, "config", None)
     try:
         existing = board.list_items(status="open", tag=BOARD_TAG, limit=50)
     except Exception as exc:  # noqa: BLE001 — the card is best-effort
@@ -1125,7 +1177,7 @@ def _post_board(service: Any, result: dict, verdict: Any = None) -> dict | None:
             try:
                 board.update_item(
                     item_id=item_id,
-                    body_md=_board_body(result, verdict),
+                    body_md=_board_body(result, verdict, cfg=board_cfg),
                     author_instance=BOARD_AUTHOR,
                 )
                 return {
@@ -1147,7 +1199,7 @@ def _post_board(service: Any, result: dict, verdict: Any = None) -> dict | None:
     try:
         created = board.create_item(
             title="disk owner tap — temporary artefacts to review",
-            body_md=_board_body(result, verdict),
+            body_md=_board_body(result, verdict, cfg=board_cfg),
             tags=[BOARD_TAG],
             created_by_instance=BOARD_AUTHOR,
         )

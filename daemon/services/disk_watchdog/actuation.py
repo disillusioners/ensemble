@@ -71,12 +71,14 @@ import asyncio
 import logging
 import os
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from . import fences as fences_mod
 from . import storage
+from .alerts import derive_measurement_age
 from .config import WatchdogConfig
 from .evaluator import (
     KIND_DISK_CLEANUP,
@@ -154,6 +156,48 @@ def _truthy_env(name: str) -> bool:
     if raw is None:
         return False
     return raw.strip().lower() in _TRUTHY
+
+
+def _now_epoch() -> float:
+    """The wall-clock now (module level so a test can freeze it)."""
+    return time.time()
+
+
+def _reading_age_fragment(verdict: Any, *, cfg: Any = None) -> str:
+    """The reading's AGE fragment — the age travels WITH the reading.
+
+    A measurement's AGE IS PART OF THE FACT (the house rule): a bare
+    ``used_ratio=0.9300`` could be seconds old or hours old, so the
+    reader must be told HOW OLD the reading is.  The age is derived AT
+    RENDER TIME from the verdict's ABSOLUTE stamp (``sampled_at``) —
+    never from a pre-computed age (an age is stale by definition: it
+    describes the moment the reading was taken).
+
+    The fragment is the SHARED vocabulary (``.alerts`` — the module that
+    owns the measurement language), so every surface says the SAME
+    thing about the SAME reading:
+
+    * ``(sampled 37s ago)`` — inside the staleness bound;
+    * ``(STALE — sampled 4210s ago)`` — past the bound;
+    * ``(STALE — sampled age unknown)`` — the age cannot be derived
+      (no stamp / an unparseable stamp / a stamp from the future) or
+      the bound itself is unknown — fail-closed: an unknown age NEVER
+      reads as current.
+
+    A verdict object that carries NO stamp FIELD at all is not a
+    verdict this module can age (it predates the field — a foreign
+    stub, never a verdict the evaluator minted): it renders the
+    historical bytes.  Every REAL verdict carries the field, so every
+    real reading is aged.
+    """
+    if not hasattr(verdict, "sampled_at"):
+        return ""
+    fragment, _stale = derive_measurement_age(
+        getattr(verdict, "sampled_at", None),
+        now_epoch=_now_epoch(),
+        cfg=cfg,
+    )
+    return fragment
 
 
 def _verdict_measurement(verdict: Any) -> tuple[float | None, int | None]:
@@ -302,13 +346,26 @@ class Actuator:
             # The MEASURED rendering is the historical one, byte for byte.
             ratio_text = f"{used_ratio:.4f}"
             avail_text = f"{raw_avail}"
+        # THE AGE RIDES THE READING: a measured line says HOW OLD the
+        # reading is (derived at render time from the verdict's ABSOLUTE
+        # stamp) — a bare ratio could be seconds old or hours old.  A
+        # verdict with NO stamp renders the loud unknown-age wording
+        # (never a bare number, never "current").  A verdict with NO
+        # MEASUREMENT prints no number at all, so there is no reading to
+        # age (the alerter's no-measurement line precedent) — its
+        # "not-measured" wording already says so loudly.
+        age_suffix = ""
+        if used_ratio is not None or avail_bytes is not None:
+            age_fragment = _reading_age_fragment(verdict, cfg=self._config)
+            if age_fragment:
+                age_suffix = f" {age_fragment}"
         header = (
             f"DISK RECLAIM LANE — {kind}\n"
             f"Population: {self._fences.population()}\n"
             f"Observed: used_ratio={ratio_text} "
             f"(cap {verdict.cap_ratio:.4f}), "
             f"avail_bytes={avail_text} "
-            f"(caution {verdict.caution_bytes}B), "
+            f"(caution {verdict.caution_bytes}B){age_suffix}, "
             f"sustain window {verdict.sustain_s}s "
             f"{self._observed_tail(verdict)}.\n"
         )
@@ -682,6 +739,11 @@ class Actuator:
                 },
                 used_ratio=used_ratio,
                 avail_bytes=avail_bytes,
+                # THE READING'S ABSOLUTE STAMP: the ALERTER derives the
+                # age from it at render time (the age travels with the
+                # reading — never a bare number that could be hours
+                # old).
+                sampled_at=getattr(verdict, "sampled_at", None),
             )
         except Exception:  # noqa: BLE001 — the dispatch itself proceeds
             logger.exception(
@@ -1124,6 +1186,13 @@ class Actuator:
                             "population": self._fences.population(),
                             "used_ratio": verdict.used_ratio,
                             "avail_bytes": verdict.avail_bytes,
+                            # THE READING'S ABSOLUTE STAMP: the lane's
+                            # reader can say HOW OLD the reading is (an
+                            # age is stale by definition — the STAMP is
+                            # the fact, the age is derived from it).
+                            "sampled_at": getattr(
+                                verdict, "sampled_at", None
+                            ),
                             "relay": verdict.relay,
                             "requester": requester or "scheduled-fire",
                         }
@@ -1665,6 +1734,11 @@ class Actuator:
                 # with NO measurement carries None through).
                 used_ratio=used_ratio,
                 avail_bytes=avail_bytes,
+                # THE READING'S ABSOLUTE STAMP: the ALERTER derives the
+                # age from it at render time (the age travels with the
+                # reading — never a bare number that could be hours
+                # old).
+                sampled_at=getattr(verdict, "sampled_at", None),
             )
         except Exception:  # noqa: BLE001 — the lane is real; best-effort
             logger.exception(
