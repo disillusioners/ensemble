@@ -20,7 +20,9 @@ The pins here:
   6. FAIL-CLOSED: no samples ⇒ no breach ⇒ no token ⇒ no dispatch
      authorisation;
   7. the OPERATOR OVERRIDE (a MEASURED authorisation) refuses a missing
-     measurement instead of minting a fake-zero authorisation.
+     measurement instead of minting a fake-zero authorisation;
+  8. the WORK-DUE mint never launders an absent measurement into a
+     0.0/0 authorisation — the absence rides the verdict as None.
 """
 
 from __future__ import annotations
@@ -270,3 +272,68 @@ def test_operator_override_without_a_measurement_refuses():
     assert ok.authorised is True
     assert ok.used_ratio == pytest.approx(0.5)
     assert ok.avail_bytes == 1 << 40
+
+
+
+# ── the work-due mint must NOT launder an absent measurement ───────────
+
+
+def test_work_due_mint_never_fabricates_a_zero():
+    """``mint_work_due`` must NOT launder an ABSENT measurement into a
+    0.0/0 authorisation.
+
+    The fallback takes the last verdict's reading ONLY when it IS a real
+    measurement; a no-sample verdict carries None, so the ABSENCE stays
+    ABSENT (the verdict carries None — never a fabricated zero).  The
+    work-due authorisation itself rests on its OWN measured fact (the
+    aged stage trees), exactly as before.
+    """
+    ev = Evaluator(_cfg())
+
+    # NO evaluation at all -> no last verdict -> no measurement.
+    blind = ev.mint_work_due(kind="stage-tree", aged_trees=3)
+    assert blind is not None
+    assert blind.used_ratio is None
+    assert blind.avail_bytes is None
+    assert blind.used_ratio != 0.0
+    assert blind.avail_bytes != 0
+    assert blind.token != ""  # the authorisation is the census fact
+    assert blind.authorised is True
+    assert blind.level == "work-due"
+    assert blind.authorised_by == "work-due"
+    assert "not measured" in blind.reason.lower()
+
+    # A verdict with NO sample carries None -> the mint must NOT
+    # fabricate a 0.0/0 reading on top of it.
+    ev.evaluate([])
+    still_blind = ev.mint_work_due(kind="stage-tree", aged_trees=3)
+    assert still_blind is not None
+    assert still_blind.used_ratio is None
+    assert still_blind.avail_bytes is None
+    assert still_blind.used_ratio != 0.0
+    assert still_blind.avail_bytes != 0
+    assert "not measured" in still_blind.reason.lower()
+
+    # A REAL measurement is still recovered from the last verdict and
+    # carried verbatim — the MEASURED mint is unchanged (same verdict
+    # shape, same token, same kind/population binding).
+    ev2 = Evaluator(_cfg())
+    ev2.evaluate(
+        [make_sample(used_ratio=0.42, avail_bytes=123, offset_s=0.0)]
+    )
+    measured = ev2.mint_work_due(kind="stage-tree", aged_trees=2)
+    assert measured is not None
+    assert measured.used_ratio == pytest.approx(0.42)
+    assert measured.avail_bytes == 123
+    assert measured.token != ""
+    assert measured.authorised is True
+    assert measured.level == "work-due"
+    assert measured.authorised_by == "work-due"
+    assert measured.work_due is True
+    assert "2 aged stage tree" in measured.reason
+    assert "not measured" not in measured.reason.lower()
+    assert ev2.verify_token(
+        measured.token,
+        kind=measured.kind,
+        population=measured.population,
+    ) is True

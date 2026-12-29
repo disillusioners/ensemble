@@ -465,8 +465,15 @@ class Evaluator:
         nothing dispatched.
 
         The disk telemetry rides along (the OBSERVED numbers the lane's
-        commission prints) — the caller's last evaluation by default,
-        so the commission NEVER carries a fabricated zero.
+        commission prints) — the caller's last evaluation by default.
+        THE FALLBACK MAY NOT FABRICATE A ZERO: the last verdict's
+        reading is used ONLY when it is a REAL measurement.  A verdict
+        taken with no sample carries None (never 0.0), so an ABSENT
+        measurement stays ABSENT and rides the verdict as None — the
+        work-due authorisation itself rests on its OWN measured fact
+        (the aged stage trees), never on a disk reading.  A measured
+        mint is byte-identical to before (same verdict, same token,
+        same kind/population binding).
 
         The verdict is NOT recorded as ``last_verdict``: a work-due
         authorisation is a per-request authorisation, not an evaluation
@@ -481,11 +488,22 @@ class Evaluator:
             return None
         cfg = self._config
         if used_ratio is None or avail_bytes is None:
+            # THE FALLBACK MAY NOT FABRICATE A ZERO: take the last
+            # verdict's reading ONLY when it IS a measurement.  A
+            # no-sample verdict carries None — `or 0.0` here would turn
+            # the ABSENCE into a healthy-looking zero (0.0 is the SHAPE
+            # of a clean volume) and authorise on a fabricated reading.
             last = self._last_verdict
             if used_ratio is None:
-                used_ratio = float(getattr(last, "used_ratio", 0.0) or 0.0)
+                candidate = getattr(last, "used_ratio", None)
+                used_ratio = (
+                    float(candidate) if candidate is not None else None
+                )
             if avail_bytes is None:
-                avail_bytes = int(getattr(last, "avail_bytes", 0) or 0)
+                candidate = getattr(last, "avail_bytes", None)
+                avail_bytes = (
+                    int(candidate) if candidate is not None else None
+                )
         reason = (
             f"work due: {aged} aged stage tree(s) (>= 24 h floor) — the "
             "timer path's measured work-due authorisation (the disk "
@@ -494,6 +512,13 @@ class Evaluator:
         )
         if census_error:
             reason += f"; census error: {census_error}"
+        if used_ratio is None or avail_bytes is None:
+            # LOUD: the disk telemetry is ABSENT — the authorisation
+            # rests on the aged stage trees alone (never on a reading).
+            reason += (
+                "; disk telemetry: NOT MEASURED (no disk reading — the "
+                "work-due authorisation rests on the aged stage trees)"
+            )
         return ReclaimVerdict(
             issued_at_epoch=self._clock(),
             kind=kind,
@@ -502,8 +527,8 @@ class Evaluator:
             ratio_breach=False,
             avail_breach=False,
             relay=False,
-            used_ratio=float(used_ratio),
-            avail_bytes=int(avail_bytes),
+            used_ratio=(float(used_ratio) if used_ratio is not None else None),
+            avail_bytes=(int(avail_bytes) if avail_bytes is not None else None),
             cap_ratio=cfg.cap_ratio,
             relay_ratio=cfg.relay_ratio,
             caution_bytes=cfg.caution_bytes,
@@ -513,7 +538,9 @@ class Evaluator:
             token=self._mint(
                 kind=kind,
                 population=self.population(),
-                used_ratio=float(used_ratio),
+                used_ratio=(
+                    float(used_ratio) if used_ratio is not None else None
+                ),
                 issued_at=issued_at if issued_at is not None else self._clock(),
             ),
             critical=False,
@@ -522,18 +549,25 @@ class Evaluator:
             work_due=True,
         )
 
-    def _mint(self, *, kind: str, population: str, used_ratio: float,
-              issued_at: float) -> str:
+    def _mint(self, *, kind: str, population: str,
+              used_ratio: float | None, issued_at: float) -> str:
         """Mint ONE one-shot capability token into the live set.
 
         The live map binds the token to ``(kind, population)`` — the
         authorisation check refuses a verdict that re-targets a mint
         to a different kind/population (fix-round 1).
+
+        ``used_ratio`` may be ABSENT (None — the no-measurement state):
+        the digest then carries the literal marker ``none``, NEVER a
+        zero (0.0 is the SHAPE of a clean reading).  A MEASURED mint
+        digests EXACTLY as before (the float formats identically), so
+        every existing token is unchanged.
         """
         with self._lock:
             self._prune()
+            ratio_part = f"{used_ratio:.6f}" if used_ratio is not None else "none"
             digest = hashlib.sha256(
-                f"{self._secret}:{kind}:{population}:{used_ratio:.6f}:"
+                f"{self._secret}:{kind}:{population}:{ratio_part}:"
                 f"{issued_at:.6f}".encode("utf-8")
             ).hexdigest()
             if len(self._live_tokens) >= LIVE_TOKEN_CAP:
