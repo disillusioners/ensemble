@@ -26,6 +26,33 @@ test_owner_tap_instance_busy.py). The ONLY payload delta versus the
 previous golden is the added ``"deferred_instance_busy": 0`` key; every
 other byte is unchanged.
 
+RE-DERIVATION (R3 renderers-age, 2026-12-29) — base commit
+c8555ce46 (the fix wave's integration tip).  THE READING'S AGE IS NOW
+PART OF THE FACT: the owner-tap board body carries the age fragment
+(``(sampled 37s ago)`` / ``(STALE — sampled 4210s ago)`` /
+``(STALE — sampled age unknown)``), and the age is TIME-DEPENDENT — a
+byte-exact golden cannot pin a moving value.  So:
+
+* the golden's verdict is now a REAL ``ReclaimVerdict`` carrying the
+  reading's ABSOLUTE stamp (the dataclass has carried the field since
+  the R3 vocabulary landed), 37 s before the frozen now;
+* the ONE volatile field — the age fragment — is NORMALISED to the
+  canonical token ``<AGE>`` before the comparison, so the golden keeps
+  pinning EVERY OTHER byte byte-for-byte (the delta versus the previous
+  golden is the fragment alone: ``used.`` → ``used <AGE>.``);
+* the age itself is pinned where it belongs:
+  ``test_verdict_reading_age.py``.
+
+Derivation (the canonical venv's editable .pth points at a FOREIGN
+worktree — PYTHONPATH MUST be pinned and ``daemon.__file__`` MUST be
+printed and checked before deriving):
+
+  cd /home/nea/ensemble-src-wt-dw-fx-renderers
+  PYTHONPATH=$PWD /home/nea/ensemble-src/.venv/bin/python \
+    -c "import daemon; print(daemon.__file__)"
+  PYTHONPATH=$PWD /home/nea/ensemble-src/.venv/bin/python \
+    -m tests.unit.services.disk_watchdog.test_owner_tap_golden --derive
+
 The test asserts ``json.dumps(collect(), sort_keys=True) ==
 json.dumps(GOLDEN, sort_keys=True)`` and PASSES on base. The collect()
 function freezes ``owner_tap._now_epoch`` and ``owner_tap.storage.now_iso``,
@@ -47,6 +74,7 @@ import argparse
 import inspect
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -196,6 +224,64 @@ FROZEN_NOW_ISO = datetime.fromtimestamp(FROZEN_NOW, timezone.utc).replace(
 FROZEN_NOW_ISO_AWARE = datetime.fromtimestamp(
     FROZEN_NOW, timezone.utc
 ).isoformat()
+
+#: The reading's ABSOLUTE stamp — 37 s before the frozen now.  The
+#: golden's verdict is a REAL ``ReclaimVerdict`` (the dataclass carries
+#: the stamp field), so the age is derived exactly as production does.
+READING_AGE_S = 37.0
+READING_STAMP = datetime.fromtimestamp(
+    FROZEN_NOW - READING_AGE_S, timezone.utc
+).replace(tzinfo=None).isoformat()
+
+#: THE AGE IS TIME-DEPENDENT — the golden NORMALISES it out (one
+#: canonical token) so it keeps pinning every OTHER byte exactly.  The
+#: age itself is pinned where it belongs:
+#: ``test_verdict_reading_age.py``.  NOTHING else is normalised: the
+#: golden's value is the drift detection of every other byte.
+_AGE_FRAGMENT_RE = re.compile(r"\([^()]*sampled[^()]*\)")
+
+
+def _norm_age(text: str) -> str:
+    """The reading's age fragment → one canonical token.
+
+    The vocabulary's three shapes — ``(sampled 37s ago)`` /
+    ``(STALE — sampled 4210s ago)`` / ``(STALE — sampled age unknown)``
+    — all normalise to ``<AGE>``: the golden pins WHERE the age rides
+    (beside the reading), never its value.
+    """
+    return _AGE_FRAGMENT_RE.sub("<AGE>", text)
+
+
+def _verdict():
+    """The golden's verdict — a REAL ``ReclaimVerdict`` carrying the
+    reading's ABSOLUTE stamp (the dataclass has carried the field since
+    the R3 vocabulary landed; the age is derived from it at render
+    time)."""
+    from daemon.services.disk_watchdog.evaluator import (
+        KIND_DISK_CLEANUP,
+        ReclaimVerdict,
+    )
+
+    return ReclaimVerdict(
+        issued_at_epoch=FROZEN_NOW,
+        kind=KIND_DISK_CLEANUP,
+        population="host:/",
+        sustained=True,
+        ratio_breach=True,
+        avail_breach=False,
+        relay=False,
+        used_ratio=0.93,
+        avail_bytes=1 << 30,
+        cap_ratio=0.91,
+        relay_ratio=0.95,
+        caution_bytes=100,
+        sustain_s=300,
+        config_valid=True,
+        reason="sustained cap breach",
+        token="t",
+        level="critical",
+        sampled_at=READING_STAMP,
+    )
 
 
 def _norm(obj, root):
@@ -372,7 +458,7 @@ def collect():
         ctx = _build_context(engine, tmp_root)
         service = ctx["service"]
         manager = ctx["manager"]
-        verdict = SimpleNamespace(level="critical", used_ratio=0.93)
+        verdict = _verdict()
 
         # run_owner_tap is async → drive it with a fresh event loop.
         import asyncio
@@ -445,9 +531,12 @@ def collect():
 
         payload = {
             "result": _norm(run_result, tmp_root),
-            "card_body_md": _norm(card_body, tmp_root),
-            "board_body_md": _norm(board_body, tmp_root),
-            "deleted_open_body_md": _norm(deleted_body, tmp_root),
+            # The bodies carry the reading's AGE — the ONE volatile
+            # field — normalised to a canonical token (the golden pins
+            # every OTHER byte, exactly as before).
+            "card_body_md": _norm_age(_norm(card_body, tmp_root)),
+            "board_body_md": _norm_age(_norm(board_body, tmp_root)),
+            "deleted_open_body_md": _norm_age(_norm(deleted_body, tmp_root)),
             "attributes": _norm(attrs, tmp_root),
         }
         return payload
@@ -496,9 +585,9 @@ GOLDEN_JSON = r"""{
    "instance_id": "inst-pair"
   }
  },
- "board_body_md": "disk owner tap \u2014 temporary artefacts at or above the size floor.\nverdict: critical \u2014 93.0% used.\n\nattributed (owner notified):\n- <ROOT>/scan/01-holder (4.0 KiB) \u2014 owner inst-holder [holder-cgroup]\n- <ROOT>/scan/02-hint (4.0 KiB) \u2014 owner inst-hint [spawn-path-hint]\n- <ROOT>/scan/03-cwd (4.0 KiB) \u2014 owner inst-cwd [spawn-cwd]\n- <ROOT>/scan/07-pair-a (4.0 KiB) \u2014 owner inst-pair [spawn-path-hint]\n\nattributed (owner gone \u2014 no notice):\n- <ROOT>/scan/05-dead (4.0 KiB) \u2014 owner inst-dead is terminal\n\nunattributed (no evidence \u2014 never guessed):\n- <ROOT>/scan/04-unattributed (4.0 KiB)",
- "card_body_md": "disk owner tap \u2014 temporary artefacts at or above the size floor.\nverdict: critical \u2014 93.0% used.\n\nattributed (owner notified):\n- <ROOT>/scan/01-holder (4.0 KiB) \u2014 owner inst-holder [holder-cgroup]\n- <ROOT>/scan/02-hint (4.0 KiB) \u2014 owner inst-hint [spawn-path-hint]\n- <ROOT>/scan/03-cwd (4.0 KiB) \u2014 owner inst-cwd [spawn-cwd]\n- <ROOT>/scan/07-pair-a (4.0 KiB) \u2014 owner inst-pair [spawn-path-hint]\n\nattributed (owner gone \u2014 no notice):\n- <ROOT>/scan/05-dead (4.0 KiB) \u2014 owner inst-dead is terminal\n\nunattributed (no evidence \u2014 never guessed):\n- <ROOT>/scan/04-unattributed (4.0 KiB)",
- "deleted_open_body_md": "disk owner tap \u2014 temporary artefacts at or above the size floor.\nverdict: critical \u2014 93.0% used.\n\ndeleted-but-open holders (unlinked files still open):\n- estimate: at least 3.0 GiB across 3 entries (1 sized / 2 count-only)\nattributed:\n- pid 11 (python, ensemble-exec-t1.service) 3.0 GiB /var/tmp/held.bin \u2014 owner inst-owner-1\nunattributed:\n- pid 22 (node, ) size unknown /var/tmp/unknown.bin",
+ "board_body_md": "disk owner tap \u2014 temporary artefacts at or above the size floor.\nverdict: critical \u2014 93.0% used <AGE>.\n\nattributed (owner notified):\n- <ROOT>/scan/01-holder (4.0 KiB) \u2014 owner inst-holder [holder-cgroup]\n- <ROOT>/scan/02-hint (4.0 KiB) \u2014 owner inst-hint [spawn-path-hint]\n- <ROOT>/scan/03-cwd (4.0 KiB) \u2014 owner inst-cwd [spawn-cwd]\n- <ROOT>/scan/07-pair-a (4.0 KiB) \u2014 owner inst-pair [spawn-path-hint]\n\nattributed (owner gone \u2014 no notice):\n- <ROOT>/scan/05-dead (4.0 KiB) \u2014 owner inst-dead is terminal\n\nunattributed (no evidence \u2014 never guessed):\n- <ROOT>/scan/04-unattributed (4.0 KiB)",
+ "card_body_md": "disk owner tap \u2014 temporary artefacts at or above the size floor.\nverdict: critical \u2014 93.0% used <AGE>.\n\nattributed (owner notified):\n- <ROOT>/scan/01-holder (4.0 KiB) \u2014 owner inst-holder [holder-cgroup]\n- <ROOT>/scan/02-hint (4.0 KiB) \u2014 owner inst-hint [spawn-path-hint]\n- <ROOT>/scan/03-cwd (4.0 KiB) \u2014 owner inst-cwd [spawn-cwd]\n- <ROOT>/scan/07-pair-a (4.0 KiB) \u2014 owner inst-pair [spawn-path-hint]\n\nattributed (owner gone \u2014 no notice):\n- <ROOT>/scan/05-dead (4.0 KiB) \u2014 owner inst-dead is terminal\n\nunattributed (no evidence \u2014 never guessed):\n- <ROOT>/scan/04-unattributed (4.0 KiB)",
+ "deleted_open_body_md": "disk owner tap \u2014 temporary artefacts at or above the size floor.\nverdict: critical \u2014 93.0% used <AGE>.\n\ndeleted-but-open holders (unlinked files still open):\n- estimate: at least 3.0 GiB across 3 entries (1 sized / 2 count-only)\nattributed:\n- pid 11 (python, ensemble-exec-t1.service) 3.0 GiB /var/tmp/held.bin \u2014 owner inst-owner-1\nunattributed:\n- pid 22 (node, ) size unknown /var/tmp/unknown.bin",
  "result": {
   "board_item": {
    "created": true,
