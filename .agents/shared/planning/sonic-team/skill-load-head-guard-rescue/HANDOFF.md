@@ -836,7 +836,8 @@ that module.
     SET and COUNT. The 5 errors are the postgres legs gated on `PG_TEST_PASSWORD`.
 15. **`skill_head_selection.py` (1,412 lines) and `skill_load_head_guard.py` (2,086 lines) are new
     hot-path modules** landing alongside **+8,029 lines of tests** (13 test files, all `A`). That
-    figure is the `tests/` delta vs the final base `511a6e77` at the code tip `b1f0288d9`; this
+    figure is the `tests/` delta vs the final base `511a6e77` at the branch tip `b80402771` (the
+    unit's own 13 test files are byte-identical there and at the unit's code tip `b1f0288d9`); this
     handoff is not under `tests/`, so editing this file cannot change the number. The reviewer should
     read them as new code,
     not as a modification.
@@ -858,8 +859,9 @@ Run from the integration worktree (`/home/nea/ensemble-src-wt-skill-head-guard-r
 **`b1f0288d9`** (the `__all__`-fix merge — its code commit is `74b09c40f`; this handoff's commits on
 top are docs-only), using the canonical venv (`/home/nea/ensemble-src/.venv/bin/python` — the
 worktree has no `.venv` of its own). The base is **`511a6e77`**; the CODE diff range is
-**`511a6e77..b1f0288d9`**. **Check out `b1f0288d9` to verify the code surface** — or the branch tip
-`b80402771`, in which the unit's 24 files are byte-identical. Every tip named in
+**`511a6e77..b80402771`** (the absorb merge; the unit's 24 files are byte-identical there and at the
+unit's own code tip `b1f0288d9`, which is what that tip is for). **Check out `b80402771` to verify the
+code surface** — or `b1f0288d9` for the unit's code alone. Every tip named in
 an earlier revision of this handoff (`7bf62d6c4`, `c125de972`) is behind it and would have
 exercised a tree WITHOUT the `__all__` fix, re-opening the defect this round closes.
 
