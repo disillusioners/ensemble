@@ -678,9 +678,11 @@ _TRACKED_ENV_EXACT = frozenset({
     "LLM_API_KEY",
     "DAEMON_HOST",
     "DAEMON_PORT",
-    # Empress_Love (2026-12-26): the arming flag's env var — the EXACT
-    # mixed-case name. A test that sets it must never leak it into the
-    # next test (the flag is read per consult).
+    # Empress_Lovely_Care (renamed from Empress_Love, 2026-12-26):
+    # the arming flag's env var — the EXACT mixed-case name. Scrub BOTH
+    # the new live var and the old name to prove independence and keep
+    # the suite hermetic (no legacy alias arms).
+    "Empress_Lovely_Care",
     "Empress_Love",
 })
 # Prefix patterns that catch dynamic env writes (e.g. test_config.py

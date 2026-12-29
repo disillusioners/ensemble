@@ -758,12 +758,12 @@ class TestAllowListGates:
 
 
 # ────────────────────────────────────────────────────────────────────────────
-# Empress_Love — the OPERATOR-ONLY fence (the agent tools never write it)
+# Empress_Lovely_Care — the OPERATOR-ONLY fence (the agent tools never write it)
 # ────────────────────────────────────────────────────────────────────────────
 
 
-class TestEmpressLoveOperatorOnly:
-    """The Empress_Love flag is OPERATOR-ONLY: the agent settings tools
+class TestEmpressLovelyCareOperatorOnly:
+    """The Empress_Lovely_Care flag is OPERATOR-ONLY: the agent settings tools
     NEVER write it.
 
     The DB settings tier is agent-writable, so THIS refusal IS the trust
@@ -784,8 +784,8 @@ class TestEmpressLoveOperatorOnly:
     @pytest.mark.parametrize(
         ("tool_name", "kwargs"),
         [
-            ("settings_set", {"key": "empress_love.enabled", "value": True}),
-            ("settings_clear", {"key": "empress_love.enabled"}),
+            ("settings_set", {"key": "empress_lovely_care.enabled", "value": True}),
+            ("settings_clear", {"key": "empress_lovely_care.enabled"}),
         ],
     )
     def test_refusal_wins_for_ari_and_leader(
@@ -801,25 +801,25 @@ class TestEmpressLoveOperatorOnly:
         def _boom(*args: Any, **kwargs: Any) -> Any:
             raise AssertionError(
                 "the settings service must NEVER be resolved for the "
-                "Empress_Love key — the refusal wins"
+                "Empress_Lovely_Care key — the refusal wins"
             )
 
         monkeypatch.setattr(settings_tools, "_resolve_service", _boom)
         tool_obj = _tool_by_name(tool_name, self._manager_for(agent_id))
         out = _invoke(tool_obj, **kwargs)
         assert out.startswith("ERROR:")
-        assert "EMPRESS_LOVE_OPERATOR_ONLY" in out
+        assert "EMPRESS_LOVELY_CARE_OPERATOR_ONLY" in out
         # The detail names BOTH operator paths.
-        assert "Empress_Love=true" in out
-        assert "PUT /daemon/empress_love.enabled" in out
+        assert "Empress_Lovely_Care=true" in out
+        assert "PUT /daemon/empress_lovely_care.enabled" in out
         # Nothing was written.
         assert wired_service.get_overrides() == {}
 
     @pytest.mark.parametrize(
         ("tool_name", "kwargs"),
         [
-            ("settings_set", {"key": " EMPRESS_LOVE.ENABLED ", "value": True}),
-            ("settings_clear", {"key": "Empress_Love.Enabled"}),
+            ("settings_set", {"key": " EMPRESS_LOVELY_CARE.ENABLED ", "value": True}),
+            ("settings_clear", {"key": "Empress_Lovely_Care.Enabled"}),
         ],
     )
     def test_refusal_is_case_and_space_insensitive(
@@ -836,14 +836,14 @@ class TestEmpressLoveOperatorOnly:
         def _boom(*args: Any, **kwargs: Any) -> Any:
             raise AssertionError(
                 "the settings service must NEVER be resolved for the "
-                "Empress_Love key — the refusal wins"
+                "Empress_Lovely_Care key — the refusal wins"
             )
 
         monkeypatch.setattr(settings_tools, "_resolve_service", _boom)
         tool_obj = _tool_by_name(tool_name)
         out = _invoke(tool_obj, **kwargs)
         assert out.startswith("ERROR:")
-        assert "EMPRESS_LOVE_OPERATOR_ONLY" in out
+        assert "EMPRESS_LOVELY_CARE_OPERATOR_ONLY" in out
 
     def test_an_ordinary_key_is_not_refused(
         self, wired_service: SettingsService
@@ -852,5 +852,5 @@ class TestEmpressLoveOperatorOnly:
         writes through the service."""
         tool_obj = _tool_by_name("settings_set")
         out = _invoke(tool_obj, key=KEY, value=8)
-        assert "EMPRESS_LOVE_OPERATOR_ONLY" not in out
+        assert "EMPRESS_LOVELY_CARE_OPERATOR_ONLY" not in out
         assert wired_service.get_overrides()[KEY] == 8

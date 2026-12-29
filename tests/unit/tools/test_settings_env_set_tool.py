@@ -3,7 +3,7 @@ env-write surface.
 
 THE GATE ORDER IS THE FENCE (plan §4 Part 3b, council C2-cond-1):
 ``target_env`` is enum-checked FIRST (before ANY env read), then the
-Empress_Love flag, then the reason, then the write.
+Empress_Lovely_Care flag, then the reason, then the write.
 
 THE FAKE_HOME FENCE (plan R4): every test runs under a ``mktemp -d``
 FAKE_HOME with the install-root resolver patched to the fake root, and
@@ -37,7 +37,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import daemon.tools.upgrade_tools as ut
-from daemon.services import empress_love
+from daemon.services import empress_lovely_care
 from daemon.services.env_write_service import ALLOWLIST
 from daemon.tools._tool_registry import (
     DYNAMIC_TOOL_NAMES,
@@ -56,7 +56,7 @@ INSTANCE_ID = "inst-settings-env-set-1"
 def _no_ambient_flag(monkeypatch: pytest.MonkeyPatch) -> None:
     """The mixed-case env var is outside the conftest prefix scrub — the
     lane fences it per module (plan F1.10/Y6)."""
-    monkeypatch.delenv("Empress_Love", raising=False)
+    monkeypatch.delenv("Empress_Lovely_Care", raising=False)
 
 
 @pytest.fixture
@@ -122,9 +122,9 @@ def _reason(out: str) -> str | None:
 def _arm(monkeypatch: pytest.MonkeyPatch, source: str = "db") -> None:
     """Arm the flag for the call (the cached state is the read path)."""
     monkeypatch.setattr(
-        empress_love,
+        empress_lovely_care,
         "cached_flag_state",
-        lambda: empress_love.FlagState(True, source, "resolved"),
+        lambda: empress_lovely_care.FlagState(True, source, "resolved"),
     )
 
 
@@ -173,12 +173,12 @@ class TestFlagGate:
     ) -> None:
         monkeypatch.setenv("ENSEMBLE_SELF_ENV", "live")
         monkeypatch.setattr(
-            empress_love,
+            empress_lovely_care,
             "cached_flag_state",
-            lambda: empress_love.FlagState(False, "default", "resolved"),
+            lambda: empress_lovely_care.FlagState(False, "default", "resolved"),
         )
         out = await _call()
-        assert _reason(out) == "empress-love-off"
+        assert _reason(out) == "empress-lovely-care-off"
         assert not (fake_install / ".env").exists()
 
     async def test_an_unreadable_flag_refuses(
@@ -186,12 +186,12 @@ class TestFlagGate:
     ) -> None:
         monkeypatch.setenv("ENSEMBLE_SELF_ENV", "live")
         monkeypatch.setattr(
-            empress_love,
+            empress_lovely_care,
             "cached_flag_state",
-            lambda: empress_love.FlagState(False, "unreadable", "RuntimeError"),
+            lambda: empress_lovely_care.FlagState(False, "unreadable", "RuntimeError"),
         )
         out = await _call()
-        assert _reason(out) == "empress-love-unreadable"
+        assert _reason(out) == "empress-lovely-care-unreadable"
         assert not (fake_install / ".env").exists()
 
     async def test_a_cold_cache_awaits_the_async_read(
@@ -201,15 +201,15 @@ class TestFlagGate:
         per-consult read."""
         monkeypatch.setenv("ENSEMBLE_SELF_ENV", "live")
         monkeypatch.setattr(
-            empress_love,
+            empress_lovely_care,
             "cached_flag_state",
-            lambda: empress_love.FlagState(False, "unreadable", "cold"),
+            lambda: empress_lovely_care.FlagState(False, "unreadable", "cold"),
         )
 
         async def _armed():
-            return empress_love.FlagState(True, "env", "resolved")
+            return empress_lovely_care.FlagState(True, "env", "resolved")
 
-        monkeypatch.setattr(empress_love, "is_empress_love_enabled", _armed)
+        monkeypatch.setattr(empress_lovely_care, "is_empress_lovely_care_enabled", _armed)
         _escape_guard(fake_install)
         out = await _call()
         assert json.loads(out)["ok"] is True
@@ -317,7 +317,7 @@ class TestSuccessPath:
     ) -> None:
         monkeypatch.setenv("ENSEMBLE_SELF_ENV", "live")
         _arm(monkeypatch)
-        out = await _call(key="Empress_Love", value="true")
+        out = await _call(key="Empress_Lovely_Care", value="true")
         assert _reason(out) == "env-key-not-allowlisted"
         assert not (fake_install / ".env").exists()
 

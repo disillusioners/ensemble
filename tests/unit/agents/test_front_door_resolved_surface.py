@@ -1,5 +1,5 @@
 """Part 0 — ORDERING PROOF: the front door's job/mission families resolve on
-the RESOLVED (BUILT) surface. Green at the tip BEFORE any Empress_Love edit.
+the RESOLVED (BUILT) surface. Green at the tip BEFORE any Empress_Lovely_Care edit.
 
 Plan of record: ``.agents/shared/planning/empress-love/plan.md`` §4 Part 0,
 §5 row 0, §8 step 1. The same module runs again after the full landing; the
@@ -89,10 +89,10 @@ WAKE_LANE_AGENT = "ari"
 
 
 @pytest.fixture(autouse=True)
-def _empress_love_never_set(monkeypatch):
+def _empress_lovely_care_never_set(monkeypatch):
     """The lane's flag is never read by this proof; an ambient value must not
-    color it (fence: never set ``Empress_Love`` in a real env — tests only)."""
-    monkeypatch.delenv("Empress_Love", raising=False)
+    color it (fence: never set ``Empress_Lovely_Care`` in a real env — tests only)."""
+    monkeypatch.delenv("Empress_Lovely_Care", raising=False)
     yield
 
 

@@ -1,12 +1,12 @@
-"""M1 — the Empress_Love SYSTEM SCHEDULE row (member #2) + the reconcile.
+"""M1 — the Empress_Lovely_Care SYSTEM SCHEDULE row (member #2) + the reconcile.
 
 WHAT THIS PINS
 ==============
-* **member #2** — ``empress_love_sweep_v1`` exists in the code-owned
+* **member #2** — ``empress_lovely_care_sweep_v1`` exists in the code-owned
   registry with the council's C3 condition (the EXISTING
   ``ensemble_workers_busy`` gauge, ``lt 3``, ``on_no_data="closed"``),
   the hourly Ari payload (ONE tool call) and an ``enabled_resolver``
-  that reads the Empress_Love flag's CACHE;
+  that reads the Empress_Lovely_Care flag's CACHE;
 * **member #1 is BYTE-IDENTICAL** — the disk row's frozen snapshot and
   its two source digests are pinned (the new field is the ONLY delta
   and it is ``None`` for member #1);
@@ -23,7 +23,7 @@ WHAT THIS PINS
 Fence discipline: in-process only — a temp SQLite engine, the REAL
 registry / seeder / condition modules, a RECORDING adapter seam. No
 daemon boot, no live DB, no live schedule fire, no instance contact.
-The ``Empress_Love`` env var is NEVER ambient: every test pins it
+The ``Empress_Lovely_Care`` env var is NEVER ambient: every test pins it
 explicitly (monkeypatch) and the flag module state is reset around
 every test.
 """
@@ -44,8 +44,8 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from daemon.models.app_settings import AppSetting
 from daemon.manager import InstanceManager
 from daemon.repositories.source.models import SourceConfig
-from daemon.services import empress_love, scheduling_service, settings_service
-from daemon.services.empress_love import MANAGED_KEY
+from daemon.services import empress_lovely_care, scheduling_service, settings_service
+from daemon.services.empress_lovely_care import MANAGED_KEY
 from daemon.services.schedule_condition import (
     default_reader,
     evaluate,
@@ -68,7 +68,7 @@ EMPRESS_CONDITION = {
 
 #: The EXACT message the row carries (the fired Ari's ONE tool call).
 EMPRESS_MESSAGE = (
-    "Empress_Love hourly sweep — call futurer_sweep_tick exactly once; "
+    "Empress_Lovely_Care hourly sweep — call futurer_sweep_tick exactly once; "
     "if it reports UNARMED or DEFERRED stop; otherwise read the returned "
     "status and stop."
 )
@@ -167,14 +167,14 @@ def _hermetic_flag(monkeypatch: pytest.MonkeyPatch):
     reset is mandatory, not hygiene. The reset ALSO clears the state
     callbacks, so a manager fake built INSIDE a test subscribes fresh.
     """
-    monkeypatch.delenv("Empress_Love", raising=False)
-    monkeypatch.delenv("EMPRESS_LOVE", raising=False)
+    monkeypatch.delenv("Empress_Lovely_Care", raising=False)
+    monkeypatch.delenv("EMPRESS_LOVELY_CARE", raising=False)
     monkeypatch.setattr(settings_service, "_resolution_snapshot", None)
     monkeypatch.setattr(settings_service, "_last_applied_resolution", None)
-    empress_love.reset_for_tests()
+    empress_lovely_care.reset_for_tests()
     seeder._RESOLVER_WARNED.clear()
     yield
-    empress_love.reset_for_tests()
+    empress_lovely_care.reset_for_tests()
     seeder._RESOLVER_WARNED.clear()
 
 
@@ -378,27 +378,27 @@ class _FakeManager:
     """
 
     # The REAL implementations (bound to the fake instance).
-    _reconcile_empress_love_schedule = (
-        InstanceManager._reconcile_empress_love_schedule
+    _reconcile_empress_lovely_care_schedule = (
+        InstanceManager._reconcile_empress_lovely_care_schedule
     )
-    _ensure_empress_love_adapter_started = (
-        InstanceManager._ensure_empress_love_adapter_started
+    _ensure_empress_lovely_care_adapter_started = (
+        InstanceManager._ensure_empress_lovely_care_adapter_started
     )
-    _ensure_empress_love_adapter_stopped = (
-        InstanceManager._ensure_empress_love_adapter_stopped
+    _ensure_empress_lovely_care_adapter_stopped = (
+        InstanceManager._ensure_empress_lovely_care_adapter_stopped
     )
-    _on_empress_love_state_change = InstanceManager._on_empress_love_state_change
-    _schedule_empress_love_reconcile_followup = (
-        InstanceManager._schedule_empress_love_reconcile_followup
+    _on_empress_lovely_care_state_change = InstanceManager._on_empress_lovely_care_state_change
+    _schedule_empress_lovely_care_reconcile_followup = (
+        InstanceManager._schedule_empress_lovely_care_reconcile_followup
     )
     def __init__(self, repo, registry=None):
         self._source_repository = repo
         self.source_registry = registry if registry is not None else _FakeRegistry()
         self.scheduling_service = scheduling_service
-        self._empress_love_reconcile_tasks: set = set()
+        self._empress_lovely_care_reconcile_tasks: set = set()
         # The REAL manager subscribes at CONSTRUCTION time — the fake
         # mirrors it (the callback list is process-global).
-        empress_love.register_state_callback(self._on_empress_love_state_change)
+        empress_lovely_care.register_state_callback(self._on_empress_lovely_care_state_change)
 
 
 def _patch_seams(monkeypatch, registry: _FakeRegistry) -> _Seams:
@@ -425,7 +425,7 @@ def _empress_row(repo) -> object:
     rows = [
         r
         for r in repo.list_source_configs()
-        if (r.config or {}).get("system_key") == reg.EMPRESS_LOVE_SWEEP.key
+        if (r.config or {}).get("system_key") == reg.EMPRESS_LOVELY_CARE_SWEEP.key
     ]
     assert len(rows) == 1, rows
     return rows[0]
@@ -440,7 +440,7 @@ async def _boot_pass(manager) -> None:
     that order in the real source.
     """
     await seeder.ensure_all_system_schedules(manager, start=False)
-    await manager._reconcile_empress_love_schedule()
+    await manager._reconcile_empress_lovely_care_schedule()
 
 
 def _boot_filter(registry: _FakeRegistry, rows) -> None:
@@ -473,18 +473,18 @@ async def _settle(predicate, *, attempts: int = 200, delay_s: float = 0.01) -> b
 
 
 class TestMemberTwo:
-    """MEMBER #2 — the Empress_Love hourly futurer sweep."""
+    """MEMBER #2 — the Empress_Lovely_Care hourly futurer sweep."""
 
     def test_the_member_is_registered_at_slot_two(self) -> None:
-        assert reg.EMPRESS_LOVE_SWEEP is reg.SYSTEM_SCHEDULES[1]
-        assert reg.EMPRESS_LOVE_SWEEP.key == "empress_love_sweep_v1"
-        assert reg.EMPRESS_LOVE_SWEEP.label == "empress-love-futurer-sweep"
-        assert reg.EMPRESS_LOVE_SWEEP.owner == "daemon.services.futurer_sweep"
-        assert reg.get_definition("empress_love_sweep_v1") is reg.EMPRESS_LOVE_SWEEP
+        assert reg.EMPRESS_LOVELY_CARE_SWEEP is reg.SYSTEM_SCHEDULES[1]
+        assert reg.EMPRESS_LOVELY_CARE_SWEEP.key == "empress_lovely_care_sweep_v1"
+        assert reg.EMPRESS_LOVELY_CARE_SWEEP.label == "empress-lovely-care-futurer-sweep"
+        assert reg.EMPRESS_LOVELY_CARE_SWEEP.owner == "daemon.services.futurer_sweep"
+        assert reg.get_definition("empress_lovely_care_sweep_v1") is reg.EMPRESS_LOVELY_CARE_SWEEP
 
     def test_the_condition_is_the_council_binding(self) -> None:
         """C3 — the EXISTING gauge, ``lt 3``, ``on_no_data`` CLOSED."""
-        member = reg.EMPRESS_LOVE_SWEEP
+        member = reg.EMPRESS_LOVELY_CARE_SWEEP
         assert dict(member.condition) == EMPRESS_CONDITION
         assert member.condition["on_no_data"] == "closed"
         assert member.condition["metric"] == "ensemble_workers_busy"
@@ -492,7 +492,7 @@ class TestMemberTwo:
         assert member.condition["type"] == member.trigger_kind
 
     def test_the_payload_is_the_hourly_ari_pass(self) -> None:
-        payload = reg.EMPRESS_LOVE_SWEEP.payload
+        payload = reg.EMPRESS_LOVELY_CARE_SWEEP.payload
         assert payload["agent"] == "ari"
         assert payload["message"] == EMPRESS_MESSAGE
         assert payload["timezone"] == "UTC"
@@ -505,13 +505,13 @@ class TestMemberTwo:
 
     def test_the_resolver_reads_the_flag_cache(self) -> None:
         """The resolver is the flag's SYNC, CACHE-ONLY read."""
-        member = reg.EMPRESS_LOVE_SWEEP
+        member = reg.EMPRESS_LOVELY_CARE_SWEEP
         assert callable(member.enabled_resolver)
         # A COLD cache is DISABLED (fail-closed) — never an exception.
         assert member.enabled_resolver() is False
 
     def test_the_condition_parses_with_the_real_parser(self) -> None:
-        condition = parse_condition(reg.EMPRESS_LOVE_SWEEP.condition)
+        condition = parse_condition(reg.EMPRESS_LOVELY_CARE_SWEEP.condition)
         assert condition.metric == "ensemble_workers_busy"
         assert condition.op == "lt"
         assert condition.threshold == 3.0
@@ -580,7 +580,7 @@ class TestTwoBootLeg:
 
         # The boot path: the flag's boot re-verify warms the cache
         # (the api lifespan does this BEFORE the manager exists).
-        state = await empress_love.reverify_at_boot()
+        state = await empress_lovely_care.reverify_at_boot()
         assert state.enabled is False
 
         # ── boot N ──────────────────────────────────────────────────────
@@ -596,9 +596,9 @@ class TestTwoBootLeg:
 
         # ── boot N+1 (the flag is STILL off, the cache is still warm) ──
         outcomes = await seeder.ensure_all_system_schedules(manager, start=False)
-        assert outcomes[reg.EMPRESS_LOVE_SWEEP.key].action == seeder.ACTION_ADOPTED
-        assert outcomes[reg.EMPRESS_LOVE_SWEEP.key].drift == ()
-        await manager._reconcile_empress_love_schedule()
+        assert outcomes[reg.EMPRESS_LOVELY_CARE_SWEEP.key].action == seeder.ACTION_ADOPTED
+        assert outcomes[reg.EMPRESS_LOVELY_CARE_SWEEP.key].drift == ()
+        await manager._reconcile_empress_lovely_care_schedule()
 
         row = _empress_row(repo)
         assert row.enabled is False, "the drift repair re-enabled the row"
@@ -614,15 +614,15 @@ class TestTwoBootLeg:
         """The seeder's expected ``enabled`` comes from the resolver."""
         repo = _Repo(engine)
         manager = _FakeManager(repo)
-        await empress_love.reverify_at_boot()
+        await empress_lovely_care.reverify_at_boot()
         await seeder.ensure_all_system_schedules(manager, start=False)
         row = _empress_row(repo)
         assert row.enabled is True, "the mint uses enabled_default (unchanged)"
         # The drift check now reads the resolver (OFF) — so the row IS
         # drift and the repair writes the RESOLVER's value, not the
         # static default.
-        assert seeder._expected_enabled(reg.EMPRESS_LOVE_SWEEP) is False
-        assert "enabled" in seeder._expected_drift(reg.EMPRESS_LOVE_SWEEP, row)
+        assert seeder._expected_enabled(reg.EMPRESS_LOVELY_CARE_SWEEP) is False
+        assert "enabled" in seeder._expected_drift(reg.EMPRESS_LOVELY_CARE_SWEEP, row)
 
     @pytest.mark.asyncio
     async def test_a_raising_resolver_is_reported_once_and_disables(
@@ -636,7 +636,7 @@ class TestTwoBootLeg:
         # replacement instance (the seeder reads the resolver off the
         # definition it is handed).
         broken = dataclasses.replace(
-            reg.EMPRESS_LOVE_SWEEP, enabled_resolver=_boom
+            reg.EMPRESS_LOVELY_CARE_SWEEP, enabled_resolver=_boom
         )
         seeder._RESOLVER_WARNED.clear()
         with caplog.at_level(
@@ -670,7 +670,7 @@ class TestColdBootOn:
         manager = _FakeManager(repo, registry)
 
         # (a) the env tier and (b) the DB tier — the DB tier wins.
-        monkeypatch.setenv("Empress_Love", "true")
+        monkeypatch.setenv("Empress_Lovely_Care", "true")
         svc.set_override(MANAGED_KEY, True, updated_by="operator")
         record = settings_service.resolve(
             MANAGED_KEY,
@@ -682,7 +682,7 @@ class TestColdBootOn:
 
         # The boot re-verify warms the cache (the api lifespan runs it
         # BEFORE the manager exists — so the service is NOT bound yet).
-        state = await empress_love.reverify_at_boot()
+        state = await empress_lovely_care.reverify_at_boot()
         assert state.enabled is True
         assert state.source == "db"
 
@@ -713,7 +713,7 @@ class TestColdBootOn:
         repo = _Repo(engine)
         manager = _FakeManager(repo, registry)
 
-        monkeypatch.setenv("Empress_Love", "true")
+        monkeypatch.setenv("Empress_Lovely_Care", "true")
         svc.set_override(MANAGED_KEY, True, updated_by="operator")
         record = settings_service.resolve(
             MANAGED_KEY,
@@ -746,8 +746,8 @@ class TestStateCallback:
         manager = _FakeManager(repo, registry)
 
         # The runtime path: the service IS bound (the router wires it).
-        empress_love.bind_settings_service(svc)
-        await empress_love.reverify_at_boot()
+        empress_lovely_care.bind_settings_service(svc)
+        await empress_lovely_care.reverify_at_boot()
         await _boot_pass(manager)
         row = _empress_row(repo)
         source_id = row.source_id
@@ -757,7 +757,7 @@ class TestStateCallback:
         # invalidates the L5 cache; the NEXT consult observes the flip
         # and notifies the subscribers (our callback).
         svc.set_override(MANAGED_KEY, True, updated_by="operator")
-        state = await empress_love.is_empress_love_enabled()
+        state = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert state.enabled is True
 
         assert await _settle(
@@ -780,9 +780,9 @@ class TestStateCallback:
         repo = _Repo(engine)
         manager = _FakeManager(repo, registry)
 
-        empress_love.bind_settings_service(svc)
-        monkeypatch.setenv("Empress_Love", "true")
-        await empress_love.reverify_at_boot()
+        empress_lovely_care.bind_settings_service(svc)
+        monkeypatch.setenv("Empress_Lovely_Care", "true")
+        await empress_lovely_care.reverify_at_boot()
         await _boot_pass(manager)
         row = _empress_row(repo)
         source_id = row.source_id
@@ -790,7 +790,7 @@ class TestStateCallback:
         assert source_id in registry.running
 
         svc.set_override(MANAGED_KEY, False, updated_by="operator")
-        state = await empress_love.is_empress_love_enabled()
+        state = await empress_lovely_care.is_empress_lovely_care_enabled()
         assert state.enabled is False
 
         assert await _settle(
@@ -813,8 +813,8 @@ class TestStateCallback:
         with caplog.at_level(
             "WARNING", logger="daemon.manager"
         ):
-            manager._on_empress_love_state_change(
-                empress_love.FlagState(True, "db", "resolved")
+            manager._on_empress_lovely_care_state_change(
+                empress_lovely_care.FlagState(True, "db", "resolved")
             )
         messages = [
             r.getMessage()
@@ -834,7 +834,7 @@ class TestSingleFlightReconcile:
     consult notifies the subscribers again. An UN-COALESCED notify would
     make the reconcile feed itself: reconcile -> consult -> unreadable
     -> notify -> reconcile -> ... (a DB connection attempt and a
-    ``[empress-love-schedule] reconcile ...`` log row per iteration, for
+    ``[empress-lovely-care-schedule] reconcile ...`` log row per iteration, for
     as long as the flag stays unreadable).
 
     So a state change that arrives while a reconcile is IN FLIGHT is
@@ -842,7 +842,7 @@ class TestSingleFlightReconcile:
 
     COUNTER-MUTATION (documented, never committed): removing the
     in-flight coalescing from
-    ``InstanceManager._on_empress_love_state_change`` (the
+    ``InstanceManager._on_empress_lovely_care_state_change`` (the
     ``if any(not task.done() ...)`` guard) turns
     ``test_fifty_state_changes_schedule_one_reconcile`` RED — the task
     set holds 50 tasks instead of 1 (OBSERVED: 50 tasks, 1 expected).
@@ -861,14 +861,14 @@ class TestSingleFlightReconcile:
             await release.wait()
 
         monkeypatch.setattr(
-            manager, "_reconcile_empress_love_schedule", _blocking
+            manager, "_reconcile_empress_lovely_care_schedule", _blocking
         )
         with caplog.at_level("INFO", logger="daemon.manager"):
             for _ in range(50):
-                manager._on_empress_love_state_change(
-                    empress_love.FlagState(True, "db", "resolved")
+                manager._on_empress_lovely_care_state_change(
+                    empress_lovely_care.FlagState(True, "db", "resolved")
                 )
-        assert len(manager._empress_love_reconcile_tasks) == 1
+        assert len(manager._empress_lovely_care_reconcile_tasks) == 1
         coalesced = [
             r.getMessage()
             for r in caplog.records
@@ -883,18 +883,18 @@ class TestSingleFlightReconcile:
         # The in-flight task finishes ⇒ the set is empty again.
         release.set()
         assert await _settle(
-            lambda: len(manager._empress_love_reconcile_tasks) == 0
+            lambda: len(manager._empress_lovely_care_reconcile_tasks) == 0
         ), "the finished task was never discarded"
 
         # A NEW state change schedules a NEW task (the coalescing is not
         # a permanent lock-out).
-        manager._on_empress_love_state_change(
-            empress_love.FlagState(True, "db", "resolved")
+        manager._on_empress_lovely_care_state_change(
+            empress_lovely_care.FlagState(True, "db", "resolved")
         )
-        assert len(manager._empress_love_reconcile_tasks) == 1
+        assert len(manager._empress_lovely_care_reconcile_tasks) == 1
         release.set()
         assert await _settle(
-            lambda: len(manager._empress_love_reconcile_tasks) == 0
+            lambda: len(manager._empress_lovely_care_reconcile_tasks) == 0
         )
 
     @pytest.mark.asyncio
@@ -910,28 +910,28 @@ class TestSingleFlightReconcile:
         repo = _Repo(engine)
         manager = _FakeManager(repo)
         calls: list[int] = []
-        real_reconcile = manager._reconcile_empress_love_schedule
+        real_reconcile = manager._reconcile_empress_lovely_care_schedule
 
         async def _counting() -> None:
             calls.append(1)
             await real_reconcile()
 
         monkeypatch.setattr(
-            manager, "_reconcile_empress_love_schedule", _counting
+            manager, "_reconcile_empress_lovely_care_schedule", _counting
         )
         # A bound service with a SILENT baseline resolving OFF, then a
         # broken reader: the first unreadable consult is a TRANSITION
         # (source change) and notifies ⇒ the reconcile is scheduled ONCE.
-        empress_love.bind_settings_service(svc)
-        await empress_love.is_empress_love_enabled()  # silent baseline resolving OFF
+        empress_lovely_care.bind_settings_service(svc)
+        await empress_lovely_care.is_empress_lovely_care_enabled()  # silent baseline resolving OFF
 
         def _boom(*a, **k):
             raise RuntimeError("boom")
 
         monkeypatch.setattr(svc, "get_overrides", _boom)
-        empress_love.invalidate_cache()
+        empress_lovely_care.invalidate_cache()
         for _ in range(50):
-            await empress_love.is_empress_love_enabled()
+            await empress_lovely_care.is_empress_lovely_care_enabled()
         assert await _settle(lambda: len(calls) >= 1), (
             "the unreadable consult never scheduled a reconcile"
         )
@@ -952,7 +952,7 @@ class TestMetricGate:
         w2.workers_busy.reset()
 
     def _decide(self):
-        condition = parse_condition(reg.EMPRESS_LOVE_SWEEP.condition)
+        condition = parse_condition(reg.EMPRESS_LOVELY_CARE_SWEEP.condition)
         return evaluate(condition, reader=default_reader)
 
     @pytest.mark.parametrize("busy", [0, 1, 2])
@@ -992,7 +992,7 @@ def test_the_boot_order_is_seed_then_reconcile() -> None:
     """``initialize()`` seeds FIRST, then reconciles (the boot order)."""
     source = inspect.getsource(InstanceManager.initialize)
     seed_at = source.index("ensure_all_system_schedules")
-    reconcile_at = source.index("_reconcile_empress_love_schedule")
+    reconcile_at = source.index("_reconcile_empress_lovely_care_schedule")
     assert seed_at < reconcile_at
 
 
@@ -1011,7 +1011,7 @@ def test_the_boot_call_site_is_inside_initialize() -> None:
     source = pathlib.Path(
         "daemon/manager.py"
     ).read_text(encoding="utf-8")
-    assert "await self._reconcile_empress_love_schedule()" in source
+    assert "await self._reconcile_empress_lovely_care_schedule()" in source
 
 
 # ── N1 positive pin — mid-reconcile flip schedules one follow-up ────────
@@ -1026,7 +1026,7 @@ class TestMidReconcileFlipFollowup:
     was in flight) exactly ONE follow-up reconcile is scheduled, which
     then applies the flipped state. With NO flip, zero follow-ups.
 
-    This pin drives the REAL ``_reconcile_empress_love_schedule`` — only
+    This pin drives the REAL ``_reconcile_empress_lovely_care_schedule`` — only
     the flag resolver (one flip: True on the first consult, False on
     every later read) and the scheduling-service seams are patched.
     """
@@ -1035,7 +1035,7 @@ class TestMidReconcileFlipFollowup:
     async def test_a_single_mid_reconcile_flip_schedules_one_followup(
         self, engine, monkeypatch
     ) -> None:
-        import daemon.services.empress_love as el
+        import daemon.services.empress_lovely_care as el
 
         registry = _FakeRegistry()
         seams = _patch_seams(monkeypatch, registry)
@@ -1069,14 +1069,14 @@ class TestMidReconcileFlipFollowup:
 
         # Count real reconcile invocations.
         calls: list[int] = []
-        real_reconcile = manager._reconcile_empress_love_schedule
+        real_reconcile = manager._reconcile_empress_lovely_care_schedule
 
         async def _counting() -> None:
             calls.append(1)
             await real_reconcile()
 
         monkeypatch.setattr(
-            manager, "_reconcile_empress_love_schedule", _counting
+            manager, "_reconcile_empress_lovely_care_schedule", _counting
         )
 
         # Seed the row, then run the reconcile (the "initial" invocation).
