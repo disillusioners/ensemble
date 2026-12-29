@@ -25,10 +25,10 @@ The held-out half (`docs/skill-bodies-s3/**`) remains excluded from the tree AND
   under test is `7bf62d6c4` whatever the branch tip becomes.
 - **Integration worktree:** `/home/nea/ensemble-src-wt-skill-head-guard-rescue`
 - **Net delta vs the final base `b860158b1`:** **24 files changed, +12626 / -11**, EXCLUDING this
-  HANDOFF (this HANDOFF is the 25th file). **No self-referential total appears anywhere in this
-  handoff**: a total that includes the file quoting it moves the moment it is written, which is
-  exactly how the earlier `+13357` — a HISTORICAL total that included this handoff — went stale by 89
-  lines in the very commit that wrote it.
+  HANDOFF (this HANDOFF is the 25th file). **Every LIVE figure in this handoff excludes this
+  handoff's own length** — a total that includes the file quoting it moves the moment it is written.
+  The two HISTORICAL self-referential totals quoted in earlier revisions are named in M12 below, each
+  with BOTH trees it spans; neither is a live figure.
 - **Complexity verdict: MEDIUM** — restated in the last section, NOT softened. Module-level flags
   (one `high`, four `medium`, two `low`) are recorded there, not absorbed.
 - **STATUS: PREPARED, NOT PUSHED.** The release cycle is FENCED OFF by the front door for this
@@ -304,18 +304,25 @@ class scope **5 reads / 0 violations** (floor 5, exactly met, covering the A/B r
 `:1750`); and it **executed** the mutation helper to get **"3 reads / exactly 1 violation"** with the
 read count unchanged. It confirmed the child-process ordering (inner 180 < parent 280 < mark 300),
 the atomic write + sha256 byte-identical restore, the in-memory scratch copy for the `__all__` typo,
-`__all__` = 59 entries / 0 missing / 0 duplicates against 113 module-level public names, the split
+the `context_messages.__all__` = 59 entries / 0 missing / 0 duplicates against 113 module-level
+public names (re-derived at the code tip `7bf62d6c4`), the split
 3/3, 13 test paths all `A`, and the acyclic import graph
 `skill_class_registry <- skill_load_head_guard <- skill_head_selection <- {clone_service, context_messages}`.
 It left four MINOR findings, all now closed:
 
 **M12 — the self-referential delta. CLOSED.** The handoff's total included the handoff itself, so
-writing the number moved it (the earlier `+13357` — a HISTORICAL total that included this handoff —
-was written when the handoff was 793 lines and grew to 799 in the very commit that wrote it). The
-delta is now stated **excluding this handoff** (**24 files, +12626 / -11**, EXCLUDING this handoff,
-which is the 25th file). A total that includes
-the file quoting it cannot be quoted honestly — it moves the moment it is written — so no
-self-referential total is stated here.
+writing the number moved it. **The two historical totals, each with BOTH trees it spans:**
+- **`+13357`** — written at `c125de972`, where the handoff was **793** lines (12564 + 793). The very
+  commit that wrote it, `b8f46b448`, grew the handoff to **799** lines, so the quoted total was stale
+  by **6** lines (the total at `b8f46b448` was **+13363**).
+- **`+13401`** — written when the handoff was **799** lines (12602 + 799). The commit that wrote it,
+  `23d2953b1`, grew the handoff to **888** lines, so that quoted total was stale by **89** lines (the
+  total at `23d2953b1` was **+13490**).
+
+Both are HISTORICAL and are recorded here only as the record of the trap. The delta is now stated
+**excluding this handoff** (**24 files, +12626 / -11**, EXCLUDING this handoff, which is the 25th
+file). A total that includes the file quoting it cannot be quoted honestly — it moves the moment it is
+written — so no LIVE figure in this handoff is stated that way.
 
 **M13 — the stale size figures. CLOSED.** The complexity section quoted the ROUND-2 figures —
 **23 files, +12271/-11, measured on `a40e015a1` vs base `cffc72735`** — a total that INCLUDED this
@@ -364,7 +371,9 @@ executed directly inside the `async def`:
 Both now call `await asyncio.to_thread(self._skill_repo.get_by_name, project_id, skill_name, 0)`.
 Both `try/except Exception` blocks keep the same comments, bodies and `except` clause. The diff is
 **4 lines**; no other statement moved.
-**THE GUARD:** `tests/unit/services/test_skill_injection_no_unwrapped_repo_reads.py` (574 lines) —
+**THE GUARD:** `tests/unit/services/test_skill_injection_no_unwrapped_repo_reads.py` — **636 lines at
+the code tip `7bf62d6c4`** (it was **574** lines at `b497e1586`; the growth is R7's hardening plus
+R8's docstring) —
 (a) a STATIC AST walk of `inject_explicit_skill` asserting that every `self._skill_repo.<x>` /
 `self._ab_test_repo.<x>` reference is the callable argument of an **awaited** `asyncio.to_thread(...)`;
 a directly-invoked read is a violation. It asserts on **3** repository reads (method scope) and **5**
@@ -395,10 +404,14 @@ carries no misspelling (AST-level `__all__` == runtime `__all__`); and an always
 plants the original typo in a **scratch copy** of the source (the production file is never opened for
 writing) and shows the guard red. **MUTATION PROOF:** green 5/5 -> typo planted -> RED 5/5 -> restored
 byte-identically (sha256 identical before and after) -> green 5/5.
-**MEASURED, NOT PAPERED OVER:** the REVERSE direction does NOT hold and was **not** asserted — `__all__`
-is a curated EXPORT list (59 exported names against 113 public module-level names — the RUNTIME
-`dir(module)` count; the AST count of the module's OWN definitions is 92, a different measure; 54 are
-deliberately not exported, including stdlib imports and internal helpers such as
+**MEASURED, NOT PAPERED OVER:** the REVERSE direction does NOT hold and was **not** asserted — the
+**`context_messages.__all__`** is a curated EXPORT list (**59** exported names against **113** public
+module-level names — the RUNTIME `dir(module)` count, re-derived at the code tip `7bf62d6c4`).
+A different measure is the AST count of that module's OWN definitions, **92**, whose **counting rule
+is now stated explicitly: 92 = 54 module-level FUNCTION definitions + 1 module-level CLASS definition
++ 37 module-level ASSIGNMENTS, with imports and annotated assignments excluded** — re-derived at the
+code tip `7bf62d6c4` and identical at `b497e1586` and `c125de972`. **54** are deliberately not
+exported, including stdlib imports and internal helpers such as
 `record_auto_load_dropped` and `reset_auto_load_dropped_total` itself). The gap is recorded in the
 test file's docstring rather than papered over by widening the assertion.
 
@@ -459,9 +472,10 @@ lose the only statement of which body the 12 markers describe. Pinned in
   carry `tmp-first-level-unattended`, which is exactly why the branch half alone was RED.
 - **(c) The `source_of_truth` consumer — CORRECTED COUNT.** A repo-wide grep of `daemon/`, `scripts/`,
   `agents/` and `tests/` finds the key at: the markers JSON's own definition, the sibling spec's own
-  key, the guard's prose (`skill_load_head_guard.py:737`), and **TWO test files** —
-  `tests/unit/services/test_skill_load_head_guard.py:843` AND
-  `tests/unit/services/test_skill_head_guard_soundness.py`. The earlier handoff said "the ONLY
+  the guard's prose (`skill_load_head_guard.py:738`), and **TWO test files** —
+  `tests/unit/services/test_skill_load_head_guard.py:848` AND
+  `tests/unit/services/test_skill_head_guard_soundness.py`. **Both anchors re-read at the code tip
+  `7bf62d6c4`** (identical at `c125de972` and at this handoff's tip). The earlier handoff said "the ONLY
   consumer"; that was one short. **The production claim still holds: zero runtime readers** — the
   repoint is TEST-ONLY and the runtime is unaffected.
 
@@ -570,6 +584,10 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
   the evidence).
 - **M3** — nothing in its own deliverable; the whole-directory sweep's residual failures were not
   re-verified at its base (closed at integration by the `origin/latest` comparison).
+- **The guard module's own `__all__` completeness is NOT guarded** — the `__all__` guard test covers
+  `context_messages` only, so the two absent names in `skill_load_head_guard.__all__` (Known risk 17)
+  are caught by NOTHING in the suite. Measured directly at the code tip instead (see Known risk 17);
+  **not** covered by any test.
 - **M4** — the residual failures / errors in its whole-directory sweep are pre-existing and it did not
   investigate them; the behavioural pin depends on pytest's `LogCaptureHandler` re-raising at emit
   time (`logging.raiseExceptions=True`, the default) — confirmed empirically in this environment.
@@ -629,7 +647,59 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
   hot seam, and the reviewer's zero-DB-cost alternative (handing the row over from the clone path,
   which already reads the identical row off-thread) was deliberately NOT taken, per the brief.
 
+### FIGURE PROVENANCE — every figure in this handoff, with the tree it was measured on
+
+**LIVE** = measured on the code tip `7bf62d6c4` and re-derived there. **HISTORICAL** = measured on the
+tree(s) named, with BOTH trees stated. **No figure in this handoff is stated without one of these.**
+
+| figure | value | measured on | kind |
+|---|---|---|---|
+| the unit's code delta vs the base | 24 files, +12626/-11 | `b860158b1` -> `7bf62d6c4`, handoff excluded | LIVE |
+| the union table's 24 rows | sum +12626/-11 | `git diff --numstat b860158b1 7bf62d6c4` | LIVE |
+| the 11 unit suites | 224 passed, 1 skipped, 0 failed | `7bf62d6c4` (re-measured) | LIVE |
+| `test_skill_injection_no_unwrapped_repo_reads.py` | 636 lines | `7bf62d6c4` (574 at `b497e1586`) | LIVE |
+| `skill_load_head_guard.py` / `skill_head_selection.py` | 2,088 / 1,412 lines | `7bf62d6c4` | LIVE |
+| `context_messages.py` | 3,783 lines | `7bf62d6c4` | LIVE |
+| the `source_of_truth` anchors | `skill_load_head_guard.py:738`, `test_skill_load_head_guard.py:848` | `7bf62d6c4` (identical at `c125de972`) | LIVE |
+| `context_messages.__all__` | 59 exports, 0 missing, 0 duplicates, 113 public names, 54 not exported | `7bf62d6c4` (runtime `dir(module)`) | LIVE |
+| the AST count of `context_messages`' own definitions | 92 = 54 funcs + 1 class + 37 assigns | `7bf62d6c4` (identical at `b497e1586`, `c125de972`) | LIVE |
+| `skill_load_head_guard.__all__` | 60 entries, 0 duplicates, **2 ABSENT** | `7bf62d6c4` | LIVE |
+| `daemon` / `scripts` tree ids | `43cfe884...` / `3c0dd19d...` | identical on 5 trees | LIVE |
+| the test paths | 13, all `A` | `b860158b1` -> `7bf62d6c4` | LIVE |
+| the held-out half | 0 in tree, 0 blobs in history, 12 on the held ref | `7bf62d6c4` + `refs/heads/fix/skill-load-active-head-guard` @ `6351ce9b6` | LIVE |
+| the 31 pre-existing suites' rows | 812 passed / 7 failed / 1 skipped (27 of 31 rows shown) | `b497e1586` | HISTORICAL |
+| the 31-suite caption total | 949 / 7 / 2 = 812/7/1 + the unit's own four (137/0/1) | `b497e1586` + `7bf62d6c4` | HISTORICAL |
+| the whole-directory sweep | 102 failed / 8,518 passed / 24 skipped / 5 errors | `a40e015a1` vs `cffc72735` | HISTORICAL |
+| the tip-vs-base set identity | base 24 green / 4 red / 9 absent vs tip 33 green / 4 red | `b860158b1` vs `c125de972` | HISTORICAL |
+| the 42-suite extended set | base 26 green / 5 red / 11 absent vs tip 37 green / 5 red | `b860158b1` vs `c125de972` | HISTORICAL |
+| the nine pre-existing reds | 5 suites / 9 node ids | `b860158b1` vs `c125de972` | HISTORICAL |
+| the sensitivity mutants | 3 / 5 / 33 newly-red nodes | mutants applied to production code identical at `c125de972` and `7bf62d6c4` | HISTORICAL |
+| the round-1 / round-2 tester legs | 929/7/2 and 39-suite set | `35394b773` and `a40e015a1` | HISTORICAL |
+| the self-referential totals | `+13357` stale by 6; `+13401` stale by 89 | `c125de972`->`b8f46b448`; `b8f46b448`->`23d2953b1` | HISTORICAL |
+| the ROUND-2 size figures | 23 files, +12271/-11, `tests/` +7116 | `a40e015a1` vs `cffc72735` | HISTORICAL |
+
 ## Known risks
+
+**KNOWN RISK 17 — `skill_load_head_guard.__all__` lists TWO NAMES THE MODULE DOES NOT HAVE (found by
+the generalization pass, measured at the code tip `7bf62d6c4`, NOT fixed here).** The new module's
+`__all__` contains `DESTRUCTIVE_CAPABILITY_DELEGATING` and `DESTRUCTIVE_CAPABILITY_EXECUTES`; neither
+is defined in `daemon/services/skill_load_head_guard.py`, and neither is imported from
+`daemon/services/skill_class_registry.py` (that module defines `DESTRUCTIVE_CAPABILITY_UNCLASSIFIED`
+and `DESTRUCTIVE_CAPABILITY_UNKNOWN_WITH_IDIOMS`, plus the four `DESTRUCTIVE_CLASSIFICATION_*`
+strings — the `CAPABILITY_DELEGATING` / `CAPABILITY_EXECUTES` pair does not exist there either).
+Measured at the code tip: `__all__` = **60** entries / 0 duplicates / **2 names ABSENT from the
+module** (`hasattr` false for both), and `from daemon.services.skill_load_head_guard import *`
+**raises `AttributeError: module 'daemon.services.skill_load_head_guard' has no attribute
+'DESTRUCTIVE_CAPABILITY_DELEGATING'`**. **Impact today is LATENT**: no module in the repository
+star-imports this one (the star-imports in `daemon/` are `daemon/models/__init__.py`'s), so nothing
+breaks on the current tree. **Why it is disclosed rather than absorbed:** the invariant this unit
+established — "every `__all__` entry exists as a module attribute" — is asserted by the new guard
+test for `context_messages` ONLY, and the new module VIOLATES that same invariant for itself. The fix
+is a **two-line removal** from `__all__` (the two names are the only offenders; the other 58 are
+present). **This lane did not make it**: the round was scoped DOCS-ONLY and the code surface had just
+passed review, so the change belongs to a coder and needs its own re-verify. **The `__all__` figures
+quoted elsewhere in this handoff (59 / 113 / 54 / 92) are about `context_messages`, NOT about this
+module** — measured and re-derived at the code tip, and correct for that module.
 
 1. **The marker set is a FROZEN snapshot pinned to generation 10 / row `2f735f66`.** A later edit of the
    live template is **not** re-checked against it. The runtime guard is unaffected (it checks the SERVED
@@ -741,8 +811,9 @@ violation"** with the read count unchanged. It confirmed the child-process desig
 (inner 180 < parent 280 < pytest mark 300), that the write is atomic (temp + `os.replace`) and the
 restore is asserted byte-identically by sha256, and that the `__all__` guard plants the typo in an
 **in-memory scratch copy** so the production file is never opened for writing. It also measured
-`__all__` = **59 entries / 0 missing / 0 duplicates** against **113** module-level public names (the
-runtime `dir(module)` count; independently reproduced by the developer),
+the `context_messages.__all__` = **59 entries / 0 missing / 0 duplicates** against **113**
+module-level public names (the runtime `dir(module)` count; re-derived by the developer at the code
+tip `7bf62d6c4`),
 verified the held-out split **3/3**, confirmed **13 test paths all `A`**, and confirmed the acyclic
 import graph
 `skill_class_registry <- skill_load_head_guard <- skill_head_selection <- {clone_service, context_messages}`.
@@ -753,8 +824,10 @@ re-run** by the reviewer; `context_messages.py` is 3,783 lines at the tip agains
 already-red 3,000-line ceiling pin (risk 8); the `docs/skill-bodies-s3` CONTENT (1,724 lines /
 184,445 bytes) was **not re-measured** — only its absence/presence, which is what the split turns on;
 and the `__all__` "113 public module attributes" figure — which is the RUNTIME `dir(module)` count,
-independently reproduced by the developer (the AST count of the module's OWN definitions is a
-different measure, 92) — was not re-derived by the reviewer.
+independently reproduced by the developer at the code tip `7bf62d6c4` (the AST count of the module's
+OWN definitions is a different measure, **92** = 54 module-level functions + 1 module-level class + 37
+module-level assignments, imports and annotated assignments excluded) — was not re-derived by the
+reviewer.
 
 **THE RE-VERIFY WAVE (recorded here as evidence, on the PRE-fix tip `a40e015a1`):**
 `REVIEW: NEEDS-REVISION` (fresh reviewer `7fe75fa8`) and `TEST: PASS` (fresh tester `16158e44`).
@@ -777,11 +850,26 @@ mutant A (belt disabled) -> 6 red; mutant B (shared election disabled) -> 54 red
 green. It did NOT mutate the belt-disabled seam's event-loop reads — that gap is what round 3 closed.
 
 **THE CODE TIP'S OWN EVIDENCE (the developer's measurement, on `b497e1586` — the ROUND-2 code tip).
-Why it carries forward to the final code tip `7bf62d6c4`: the delta between those two trees is
-**11 files** — this handoff, the absorbed `baseline-pin-properties` lane's own handoff, and **9 test
-files from the absorbed trunk advance** — and `daemon/` and `scripts/` are EMPTY across it. **None of
-those 11 files is a suite in the sets named here** (checked file-by-file against the suite list), so
-every figure measured on `b497e1586` is unaffected by the move to `7bf62d6c4`.**
+The delta between that tree and the final code tip `7bf62d6c4` is **11 files**, and its exact
+composition is: **this handoff** (M) · the absorbed `baseline-pin-properties` lane's own handoff (A) ·
+**THIS UNIT'S OWN `tests/unit/services/test_skill_injection_no_unwrapped_repo_reads.py`** (M, +99/-37
+— R7's hardening plus R8's docstring) · and **eight** further test files from the absorbed trunk
+advance (`test/packs/sonic_agent_defs_checks.py`, `tests/unit/_prompt_artifact_baseline_prop.py` (A),
+`tests/unit/agents/test_aegis_security_family.py`, `tests/unit/agents/test_ba_agent.py`,
+`tests/unit/agents/test_futurer_agent.py`, `tests/unit/test_anomaly_report_duty_prompts.py`,
+`tests/unit/test_ari_tools_note_budget.py`, `tests/unit/test_stage_tree_lifecycle_docs.py`).
+`daemon/` and `scripts/` are EMPTY across the whole delta.
+
+**Why the figures below still hold at the code tip — the reason is the UNIT'S OWN FILE, and it is
+MEASURED, not asserted:** that file carries **the SAME THREE TEST FUNCTIONS** at `b497e1586` and at
+`7bf62d6c4` (AST-measured: `test_inject_explicit_skill_has_no_unwrapped_repository_read`,
+`test_skill_injection_service_has_no_unwrapped_repository_read` and
+`test_the_guard_catches_an_unwrapped_repository_read` — the same three names at both trees), and the
+production code it exercises is untouched (`daemon/` EMPTY across the delta). **The 11-suite table's
+figures are the developer's RE-MEASUREMENT ON `7bf62d6c4`** (224 passed / 1 skipped / 0 failed) — not
+a figure carried forward from an older tree. The 31 pre-existing suites' rows below are a
+**HISTORICAL** measurement on `b497e1586` and are labelled as such; they are NOT re-measured at the
+code tip.
 
 **The unit's own suites (all ELEVEN NEW files) — 224 passed, 1 skipped, 0 failed.**
 
@@ -811,7 +899,12 @@ the union table's sum equals the stated non-handoff delta (**24 files, +12626 / 
 `git diff --numstat`). Both sums are stated against their headline rather than left to be inferred.
 
 **The 31-suite relevant set (the C4 scope) — measured on `b497e1586` (the ROUND-2 code tip): 949
-passed, 7 failed, 2 skipped; 28 of 31 suites green.** The 7 failures are exactly the three pre-existing reds in
+passed, 7 failed, 2 skipped; 28 of 31 suites green.** **The table below shows 27 of those 31
+suites** — the four NOT shown are THIS UNIT'S OWN four suites (`test_skill_load_head_guard.py`,
+`test_skill_head_selection.py`, `test_skill_class_registry.py`,
+`test_destructive_marker_spec.py`), whose results are in the 11-suite table above. **The caption's
+total decomposes exactly: the 27 rows shown sum to 812 passed / 7 failed / 1 skipped, and the four
+not shown contribute 137 passed / 1 skipped (92 + 33 + 6 + 6), giving 949 / 7 / 2.** The 7 failures are exactly the three pre-existing reds in
 Known risks 12; **every new guard suite is green.**
 
 ```
@@ -866,10 +959,12 @@ is exactly the unit's new tests (170 in the first phase + 46 in the fix round) a
 
 
 **THE FIRM BAR — MEASURED BY SET, NOT BY COUNT (the independent tester leg, instance `6d3d4b47`).**
-The tester ran a **42-suite EXTENDED set** — this unit's 37-suite set PLUS the three coverage suites
-the unit's own set had omitted (`test_skill_evolution_lane_gate.py`,
-`test_skill_metrics_capture_lane_off_seam.py`, `test_skill_evolution_non_servable_guard.py`) — on
-**BOTH** trees:
+The tester ran a **42-suite EXTENDED set** — this unit's 37-suite set **PLUS FIVE**: the three
+pre-existing coverage suites the lane's own set had omitted (`test_skill_evolution_lane_gate.py`,
+`test_skill_metrics_capture_lane_off_seam.py`, `test_skill_evolution_non_servable_guard.py`) **plus
+the two of this unit's own eleven suites that were not in the 37-suite set**. The composition is
+**31 pre-existing suites + 11 unit suites = 42** (the 37-suite set was 28 pre-existing + 9 unit) —
+on **BOTH** trees:
 
 | tree | green | red | absent |
 |---|---|---|---|
@@ -917,7 +1012,7 @@ and THIS HANDOFF. The developer's own re-run of all eleven unit suites on `7bf62
 | tree | result |
 |---|---|
 | base `b860158b1` | 24 suites green, 4 red; the 9 unit suites ABSENT (new in this unit) |
-| tip `c125de972` (4 commits behind the final code tip `7bf62d6c4`; the only code-surface delta is one test file, outside this set) | 33 suites green, 4 red; all 9 unit suites green |
+| tip `c125de972` (4 commits behind the final code tip `7bf62d6c4`; the only code-surface delta is one test file — PLUS this handoff — outside this set) | 33 suites green, 4 red; all 9 unit suites green |
 
 The **failing node-ID sets are IDENTICAL** — the same 8 pre-existing ids on both sides:
 `disk_watchdog/test_skill_head_guard.py::test_actuator_hook_no_spend`,
@@ -947,7 +1042,7 @@ It ran the **42-suite extended set on BOTH trees** (base vs tip), found the fail
 restored byte-identically (see "How to verify" above for both tables). **Its tree is the round-3 tip
 `c125de972`; the production code at `c125de972` and at the final code tip `7bf62d6c4` is
 byte-identical** (`git diff --stat c125de972..7bf62d6c4 -- daemon/` is EMPTY, and so is `-- scripts/` —
-the only code-surface delta is one test file), and the developer's own re-run of all eleven unit
+the only code-surface delta is one test file, **PLUS this handoff**), and the developer's own re-run of all eleven unit
 suites on `7bf62d6c4` (224 passed, 1 skipped, 0 failed) confirms the affected suites are green at
 `7bf62d6c4`. **So the tester leg's
 set-level result and its sensitivity result both carry forward to this tip unchanged.**
