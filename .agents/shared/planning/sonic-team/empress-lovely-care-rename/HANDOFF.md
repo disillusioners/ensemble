@@ -165,6 +165,13 @@ No CHANGELOG entry was written for this rename — that is the CUT lane's job.
   the persisted events and RESET the budget to zero — a safety regression, not a rename. The Python
   helpers around it WERE renamed (`empress_lovely_care_budget_count`,
   `empress_lovely_care_window_append`) but they keep reading and writing the old key string.
+- THREE PERSISTED JOURNAL HISTORY EVENT NAMES WERE RENAMED: `empress_love_arm` / `empress_love_restart`
+  / `empress_love_env_write` -> `empress_lovely_care_arm` / `empress_lovely_care_restart` /
+  `empress_lovely_care_env_write`. Pre-rename journal rows KEEP the old names (history is never
+  rewritten). MEASURED: this is AUDIT-ONLY — there is NO runtime gate reading them (no
+  `event == "empress_love*"` read site anywhere), so no behaviour changes — but the operator's audit
+  grep misses historical rows unless it covers BOTH spellings. Same persisted-identity class as
+  `empress_love_window` (disclosed above), which IS read by name.
 - The sweep key IS a DB-PERSISTED schedule identity: the row is matched by the JSON column
   `config['system_key']` on `source_configs` (daemon/services/system_schedules/seeder.py:137
   `find_system_row`), so renaming `empress_love_sweep_v1` orphans any live row keyed on the old
@@ -187,18 +194,38 @@ No CHANGELOG entry was written for this rename — that is the CUT lane's job.
   behaviour for blocks already delivered before the rename.
 - The API response member `empress_love` -> `empress_lovely_care` is a BREAKING change for any
   consumer of `GET /api/settings/ari-managing-empyrea`. No frontend was checked — out of scope.
+- THE OPERATOR ARM/DISARM ROUTE IS A BREAKING CHANGE: `PUT|DELETE /api/settings/daemon/empress_love.enabled`
+  -> `.../daemon/empress_lovely_care.enabled`. The route is GENERIC (`/daemon/{key}` at
+  daemon/routers/settings.py:1004, :1096), so the key rename breaks any operator script or curl
+  pinned to the old path. Same class as the disclosed response-member break.
+- THE CLIENT-VISIBLE REFUSAL-TOKEN VOCABULARY CHANGED: `empress-love-{off,unreadable,live-only,
+  budget-exhausted,restart-budget-exhausted,target-not-staged,explicit-target-refused}` ->
+  `empress-lovely-care-*`; and the 403 codes `EMPRESS_LOVE_OPERATOR_ONLY` ->
+  `EMPRESS_LOVELY_CARE_OPERATOR_ONLY` and `EMPRESS_LOVE_AUTH_OFF_REFUSED` ->
+  `EMPRESS_LOVELY_CARE_AUTH_OFF_REFUSED`. Any client matching those strings breaks.
+- AN OPERATOR `.env` STILL HOLDING `Empress_Love=true` NOW ARMS NOTHING. After the upgrade the
+  flag is SILENTLY OFF until that line is renamed to `Empress_Lovely_Care=true` (and the daemon is
+  restarted). The resolver reads the env tier VERBATIM, so the old name is simply an ABSENT
+  variable — there is no warning, no error and no refusal at the old name.
 - The PACKS.md registry row still reads "NEW 2026-12-27" for a pack whose LIVE name is now
   `empress_lovely_care_unit_test`, and still names the lane `feature/empress-love`. That is accurate
   for the ORIGINAL registration and the historical receipt cell was preserved verbatim as required,
   but a reader may mis-read it as the pack's current registration date.
-- THE RESIDUAL OLD NAME IN LIVE CODE IS DELIBERATE AND MUST NOT BE "CLEANED UP": 88 live-code lines
+- THE RESIDUAL OLD NAME IN LIVE CODE IS DELIBERATE AND MUST NOT BE "CLEANED UP": 87 live-code lines
   still carry the old name, classified disjointly as — 21 the persisted journal budget-window key;
-  3 the ruled asymmetry's historical basis spelling; 2 the env-scrub lines (both names, on purpose);
-  6 the live scratch path `/home/nea/ensemble-scratch/pytest-empress-love/`; 1 the planning dir
+  4 the ruled asymmetry's historical basis spelling (daemon/tools/upgrade_journal.py:3659, :5197,
+  :5202, :5211); 3 the env-scrub lines (both names, on purpose); 6 the live scratch path
+  `/home/nea/ensemble-scratch/pytest-empress-love/`; 1 the planning dir
   `.agents/shared/planning/empress-love/`; 6 the OLD-NAME-ARMS-NOTHING regression test's own
-  subject; and 49 dated historical citations ("Empress_Love wave 3 Part 4 lane, 2026-12-26",
+  subject; and 46 dated historical citations ("Empress_Love wave 3 Part 4 lane, 2026-12-26",
   "cherry-pick ac03d41e5", the old worktree path). The dated citations were TRUE THEN — renaming
   them would make history false. A blind find/replace would have flattened all of these.
+  RE-DERIVED (fix round): `git grep -nP '(?i)empress[_-]love(?!ly)' -- . ':!.agents' ':!CHANGELOG.md'`
+  = 87 lines. TWO MEASUREMENT NOTES, both load-bearing: (i) the negative lookahead is REQUIRED —
+  the NEW name CONTAINS the old one as a substring ("Empress_Lovely_Care" begins with "Empress_Love",
+  "empress_lovely_care" with "empress_love"), so a plain substring count over-reports; (ii) the
+  pattern is case-insensitive and covers `empress_love`/`empress-love` only — it does NOT match the
+  one space-separated "Empress Love" occurrence, so a space-inclusive count reads 88.
 - A RUNTIME BREAKAGE was introduced by the merge seam and FIXED in this commission: M3 renamed
   `EMPRESS_LOVE_SWEEP` -> `EMPRESS_LOVELY_CARE_SWEEP` in the schedule registry but left the call
   site at daemon/manager.py:5007, which would have raised AttributeError in the schedule-reconcile
@@ -281,8 +308,14 @@ interpreter = the shared checkout's venv used read-only, environment scrubbed of
      wc -l < agents/.prompt-artifacts.sha256       # 253 (unchanged)
      git diff --name-only 1c43437ef HEAD -- agents/ | wc -l   # 0 (no prompt artifact touched)
      grep -n 'VOCABULARY_VERSION' daemon/checkpoint_metrics.py   # 14 (unchanged)
-7. The managed-key census: 47 ManagedKeySpec entries, 14 system-locked — unchanged (one key renamed,
-   none added or removed). Re-derive: `.venv/bin/python -c "import re;print(len(re.findall(r'ManagedKeySpec\(\s*key=\"', open('daemon/services/settings_service.py').read())))"`.
+7. The managed-key census: 47 ManagedKeySpec entries, 15 system-locked — unchanged (one key renamed,
+   none added or removed). RE-DERIVED (fix round): `SYSTEM_LOCKED_KEYS` is PREFIX-DERIVED from
+   `MANAGED_KEYS` (daemon/services/system_locked_settings.py:74-76, keys starting
+   `limits.disk_watchdog_`); the registry carries exactly 15 such keys at BOTH base (1c43437ef) and
+   tip, and the test's LOCKED literal (tests/unit/services/test_system_locked_settings_unit.py:49-65)
+   holds the same 15 entries. So the pin is 15 -> 15 and NEVER MOVED — only the prose number was
+   wrong (and the test's NAME still says "fourteen", a stale label the assertion does not use).
+   Re-derive: `.venv/bin/python -c "import re;print(len(re.findall(r'ManagedKeySpec\(\s*key=\"', open('daemon/services/settings_service.py').read())))"`.
 
 ## Bash-raises used
 
@@ -305,7 +338,7 @@ and the persistence work, not the volume:
      DB-persisted `config['system_key']`, and the instance-metadata block-state marker — each of
      which had to be measured and explicitly kept or reported rather than renamed;
  (c) the "one name everywhere" instruction colliding with the history fence, which required a
-     per-occurrence judgement (LIVE identifier vs dated historical citation) across ~88 residual
+     per-occurrence judgement (LIVE identifier vs dated historical citation) across ~87 residual
      sites instead of a mechanical replacement;
  (d) the cross-module seams that only a merged-tree run can close (the context kind moving in three
      places; the env tier living in the registry rather than in `ENV_VAR`; the `authorize_by` enum

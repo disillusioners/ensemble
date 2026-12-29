@@ -53,6 +53,13 @@ to the daemon's env file (the file systemd loads, e.g. `~/.config/.../env` or th
 SKIPPED WITH A WARNING and the flag stays silently OFF. Then one restart (§6) so the
 env tier is read. A DB override, if present, wins over the env tier.
 
+> **PRE-RENAME `.env` WARNING — the most dangerous consequence of the rename.**
+> If the env file still holds `Empress_Love=true`, that line now arms NOTHING. The
+> resolver reads the env tier VERBATIM, so the old name is simply an ABSENT variable:
+> the flag comes back up **SILENTLY OFF** — no warning, no error, no refusal at the old
+> name. Rename that line to `Empress_Lovely_Care=true` BEFORE restarting, or the flag
+> will not come back armed.
+
 ### 2.3 Verify it armed
 
 ```bash
@@ -132,11 +139,15 @@ Log lines to grep:
 - `[EnvWrite] key=… before=… after=… agent=… instance=… reason=…`
 
 Journal history events: `empress_lovely_care_arm`, `empress_lovely_care_restart`, `empress_lovely_care_env_write`.
+PRE-RENAME journal rows keep the OLD event names (`empress_love_arm`, `empress_love_restart`,
+`empress_love_env_write`) — grep for BOTH spellings, or historical arms silently vanish from
+the audit.
 
 The shell journal (`scripts/upgrade/promote.sh` → `lib.sh`) records only
 `operator_attested:true / f2_verified_closed:false` plus provenance — it CANNOT name the
 basis. Operators read the **DAEMON-side journal** (`pending_op.authorization_basis` +
-the `empress_lovely_care_arm` history event) for auto-promotes.
+the `empress_lovely_care_arm` history event — and `empress_love_arm` for pre-rename rows) for
+auto-promotes.
 
 ## 8. Fidelity loss (verbatim)
 
