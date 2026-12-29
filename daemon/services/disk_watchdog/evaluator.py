@@ -81,6 +81,26 @@ VERDICT_TTL_S = 600.0
 #: The live mint set bound (one-shot tokens; the oldest is pruned).
 LIVE_TOKEN_CAP = 8
 
+#: THE READING-STAMP MARKER — the wording a reason uses to name the
+#: ABSOLUTE stamp of the sample a READING came from.  A measurement's
+#: AGE is part of the fact, and an age is TIME-DEPENDENT: it is derived
+#: at RENDER time from the stamp (an age is stale by definition — it
+#: describes the moment the reading was taken, not the moment the reason
+#: is read).  The stamp is the DURABLE fact, so a reason that carries a
+#: READING names the STAMP and the CONSUMER derives the age from it.
+READING_STAMP_MARKER = "reading stamped"
+
+
+def _reading_stamp_fragment(stamp: str) -> str:
+    """The stamp fragment for a reason that carries a READING.
+
+    ``stamp`` is the sample's OWN naive-UTC ISO-8601 ``ts`` — the
+    ABSOLUTE stamp of the reading the verdict carries.  The fragment
+    NEVER renders an age: the age is derived downstream, at render time,
+    from this very stamp.
+    """
+    return f"{READING_STAMP_MARKER} {stamp}"
+
 
 @dataclass(frozen=True)
 class ReclaimVerdict:
@@ -243,6 +263,18 @@ class Evaluator:
         age is stale by definition).  The stamp is NOT part of the
         token's digest: a measured mint stays byte-identical to the
         historical formula.
+
+        THE REASON NAMES THE READING'S STAMP TOO: a reason that carries
+        a READING (the no-breach reason and the sustained / critical
+        reason) ends with the sample's OWN absolute stamp — the DURABLE
+        fact.  A bare ``true ratio 0.6609`` reads as CURRENT, and it is
+        not: the reason therefore DATES the reading by naming the stamp
+        it was taken at, and the CONSUMER derives the age from that
+        stamp at render time.  The reason NEVER pre-computes an age (an
+        age is stale by definition — it describes the moment the reading
+        was taken, not the moment the reason is read).  The
+        no-MEASUREMENT reasons (the BLIND one and the config-degraded
+        one) carry NO reading, so they stay byte for byte as they are.
         """
         cfg = self._config
         if not cfg.valid:
@@ -322,7 +354,10 @@ class Evaluator:
                         f"avail {last.avail_bytes}B <= caution "
                         f"{cfg.caution_bytes}B sustained {avail_span:.0f}s"
                     )
-            reason = "SUSTAINED BREACH: " + "; ".join(parts)
+            reason = (
+                "SUSTAINED BREACH: " + "; ".join(parts)
+                + f" ({_reading_stamp_fragment(last.ts)})"
+            )
             token = self._mint(
                 kind=KIND_DISK_CLEANUP,
                 population=self.population(),
@@ -334,7 +369,7 @@ class Evaluator:
                 f"no sustained breach (true ratio {last.used_ratio:.4f} "
                 f"vs cap {cfg.cap_ratio:.4f}; avail {last.avail_bytes}B "
                 f"vs caution {cfg.caution_bytes}B; two-sample rule "
-                "unmet)"
+                f"unmet; {_reading_stamp_fragment(last.ts)})"
                 if last
                 else (
                     "NO MEASUREMENT: the watchdog is BLIND — no disk "

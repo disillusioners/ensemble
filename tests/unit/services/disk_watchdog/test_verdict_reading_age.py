@@ -21,11 +21,27 @@ THE PINS
 * **(g)** the dispatched job's metadata carries the stamp (the age is
   derived from the STAMP — never snapshotted into the metadata).
 
-The expected fragments are the SHARED vocabulary
-(``disk_watchdog.alerts`` — the module that owns the measurement
-language): the renderers must say the SAME thing about the SAME
-reading.  The literals are pinned by the vocabulary module's own test;
-here the pin is that every reader RIDES that vocabulary.
+THE PINS ARE STRONG-RED (this file was rewritten for exactly that)
+---------------------------------------------------------------------
+This file used to import the vocabulary's age constants at MODULE level,
+so on the pre-fix code it died at COLLECTION with an ImportError — a red
+that says nothing about the behaviour.  Now:
+
+* the vocabulary constants are imported TOLERANTLY (no module-level
+  import can fail ⇒ a red here is always an ASSERTION).  They survive as
+  the SECONDARY "the shared vocabulary agrees with what was rendered"
+  check;
+* every behavioural pin asserts the RENDERED SHAPE through the PUBLIC
+  surface — the rendered commission, the human-alert body, the owner-tap
+  board body — with a regex DEFINED IN THE TEST (never imported);
+* the production SIGNATURES and the verdict's own FIELD LIST are
+  PROBED, never asserted, so a surface that cannot carry the stamp yet
+  fails on the ABSENT AGE (an assertion), never with a TypeError or an
+  AttributeError.
+
+The verdict view is read with SUBSET probes (``.get()``) only: another
+leg adds keys to it, and a pin on the exact key set would be a pin on
+the wrong thing.
 
 HERMETIC: an in-memory SQLite engine (the shared fixture), no network,
 no filesystem write, no live DB.  The clocks are FROZEN (the age is
@@ -34,6 +50,9 @@ derived at render time, so the pin needs a pinned "now").
 
 from __future__ import annotations
 
+import dataclasses
+import inspect
+import re
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -41,11 +60,6 @@ from types import SimpleNamespace
 import pytest
 
 from daemon.services.disk_watchdog import actuation, human_alert, owner_tap
-from daemon.services.disk_watchdog.alerts import (
-    AGE_FRAGMENT_FRESH,
-    AGE_FRAGMENT_STALE,
-    AGE_FRAGMENT_UNKNOWN,
-)
 from daemon.services.disk_watchdog.evaluator import (
     KIND_DISK_CLEANUP,
     Evaluator,
@@ -56,6 +70,32 @@ from daemon.services.disk_watchdog.fences import Fences
 from .conftest import FakeJobQueueService, make_sample, watchdog_config
 
 
+#: THE RENDERED SHAPES — DEFINED IN THE TEST (never imported).
+#:
+#: The pin is the SHAPE THE SURFACE RENDERS.  Importing the shape from
+#: the module that renders it would make the pin a tautology (and, on
+#: the pre-fix code, a collection error).
+RE_AGE_FRESH = re.compile(r"\(sampled \d+s ago\)")
+RE_AGE_STALE = re.compile(r"\(STALE — sampled \d+s ago\)")
+RE_AGE_UNKNOWN = re.compile(r"\(STALE — sampled age unknown\)")
+
+#: The vocabulary's own constants — imported TOLERANTLY.  They do not
+#: exist on the pre-fix code, and a module-level ImportError would make
+#: this whole file fail at COLLECTION (which pins the CONSTANT, not the
+#: BEHAVIOUR).  They are the secondary "the shared vocabulary agrees
+#: with the rendering" check only.
+try:  # pragma: no cover — the except leg is the pre-fix code path
+    from daemon.services.disk_watchdog.alerts import (
+        AGE_FRAGMENT_FRESH,
+        AGE_FRAGMENT_STALE,
+        AGE_FRAGMENT_UNKNOWN,
+    )
+except ImportError:  # pragma: no cover — the pre-fix code path
+    AGE_FRAGMENT_FRESH = None
+    AGE_FRAGMENT_STALE = None
+    AGE_FRAGMENT_UNKNOWN = None
+
+
 #: The pinned "now" — a fixed epoch.  The age is derived at RENDER TIME
 #: from the stamp, so every pin needs a pinned clock.
 NOW = 1_800_000_000.0
@@ -63,6 +103,24 @@ NOW = 1_800_000_000.0
 #: The pinned ages (seconds).
 FRESH_AGE_S = 37.0
 STALE_AGE_S = 4210.0
+
+
+def _call(fn, **kwargs):
+    """Call ``fn`` with ``kwargs`` — dropping the ones it does NOT take.
+
+    A pin must not die with a TypeError because a production helper's
+    SIGNATURE grew a parameter: the signature is PROBED here, never
+    asserted.  On the fixed code every argument is passed; on the
+    pre-fix code the absent one is dropped and the BEHAVIOURAL
+    assertion that follows is what fails (an ASSERTION, never an error).
+    """
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):  # pragma: no cover — exotic callables
+        return fn(**kwargs)
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return fn(**kwargs)
+    return fn(**{k: v for k, v in kwargs.items() if k in params})
 
 
 def _stamp(age_s: float) -> str:
@@ -78,8 +136,57 @@ def _stamp(age_s: float) -> str:
     )
 
 
-def _verdict(**overrides) -> ReclaimVerdict:
-    """A MEASURED verdict (the historical shape) + a stamp override."""
+class _VerdictProxy:
+    """A verdict-shaped stand-in for the PRE-FIX code (no stamp field).
+
+    It carries the SAME fields as ``ReclaimVerdict`` (the dataclass'
+    own defaults included) and the SAME ``authorised`` rule, so the
+    RENDERED result on the pre-fix code is the rendered result the
+    fixed code produces — the pin measures the RENDERING, never the
+    verdict's class.
+    """
+
+    def __init__(self, fields: dict, *, sampled_at):
+        for name, value in fields.items():
+            setattr(self, name, value)
+        self.sampled_at = sampled_at
+
+    @property
+    def authorised(self) -> bool:
+        """The evaluator's own rule (the dataclass' property)."""
+        return bool(
+            (
+                self.sustained
+                or self.critical
+                or self.authorised_by == "operator-override"
+                or self.work_due
+            )
+            and self.token
+        )
+
+
+def _verdict_carries_stamp() -> bool:
+    """Does the verdict class carry the ``sampled_at`` field?
+
+    Probed, never asserted: the verdict grew that field with the R3
+    wave, and a pin must not die with a TypeError because of it.
+    """
+    return "sampled_at" in {
+        f.name for f in dataclasses.fields(ReclaimVerdict)
+    }
+
+
+def _verdict(**overrides):
+    """A MEASURED verdict (the historical shape) + a stamp override.
+
+    The stamp rides the verdict as ``sampled_at``.  On the fixed code
+    that is a real field of ``ReclaimVerdict``; on the pre-fix code the
+    field does not exist, so the helper carries the verdict's own fields
+    in a light proxy that ALSO carries the stamp.  Either way the
+    renderers read the stamp the same way (``getattr(verdict,
+    "sampled_at", None)``) — so the pin measures the RENDERED result,
+    never the verdict's field list.
+    """
     base = dict(
         issued_at_epoch=0.0,
         kind=KIND_DISK_CLEANUP,
@@ -100,7 +207,35 @@ def _verdict(**overrides) -> ReclaimVerdict:
         level="critical",
     )
     base.update(overrides)
-    return ReclaimVerdict(**base)
+    if _verdict_carries_stamp():
+        return ReclaimVerdict(**base)
+    # The PRE-FIX shape: the dataclass has NO stamp field.  The proxy
+    # carries the same fields (plus the dataclass' own defaults) AND
+    # the stamp, so the RENDERED result is what the pin measures.
+    stamp = base.get("sampled_at")
+    base.pop("sampled_at", None)
+    base.setdefault("authorised_by", "evaluator")
+    base.setdefault("critical", False)
+    base.setdefault("work_due", False)
+    base.setdefault("samples_considered", ())
+    return _VerdictProxy(base, sampled_at=stamp)
+
+
+def _with_stamp(verdict, sampled_at):
+    """A copy of ``verdict`` carrying ``sampled_at`` (or ``None``).
+
+    ``dataclasses.replace`` refuses an unknown field, so on the pre-fix
+    code the copy is built by hand — the verdict's own fields plus the
+    stamp.  The dispatch leg reads the stamp through ``getattr``, so the
+    pin measures the DISPATCHED METADATA either way.
+    """
+    if _verdict_carries_stamp():
+        return replace(verdict, sampled_at=sampled_at)
+    fields = {
+        f.name: getattr(verdict, f.name)
+        for f in dataclasses.fields(verdict)
+    }
+    return _VerdictProxy(fields, sampled_at=sampled_at)
 
 
 def _actuator(engine, *, evaluator=None, alert_emitter=None, jobs=None):
@@ -167,6 +302,16 @@ def _fieldless_verdict() -> SimpleNamespace:
     )
 
 
+def _no_age(rendered: str) -> str:
+    """The failure message for a rendered surface with NO age fragment.
+
+    The message SAYS THE FACT (the age is ABSENT from the rendered
+    body) — a pin that dies with a bare "assert None" leaves the
+    reader guessing which of the two shapes was missing.
+    """
+    return f"the rendered surface carries NO age fragment: {rendered!r}"
+
+
 def _observed_line(text: str) -> str:
     """The ONE Observed line of a commission."""
     lines = [ln for ln in text.splitlines() if ln.startswith("Observed:")]
@@ -176,10 +321,18 @@ def _observed_line(text: str) -> str:
 
 @pytest.fixture()
 def frozen_clock(monkeypatch):
-    """Freeze every renderer's clock (the age is derived at render time)."""
-    monkeypatch.setattr(actuation, "_now_epoch", lambda: NOW)
-    monkeypatch.setattr(human_alert, "_now_epoch", lambda: NOW)
-    monkeypatch.setattr(owner_tap, "_now_epoch", lambda: NOW)
+    """Freeze every renderer's clock (the age is derived at render time).
+
+    ``raising=False`` on purpose: on the pre-fix code some renderers
+    have no ``_now_epoch`` hook at all, and a monkeypatch that RAISES
+    there would kill the test with an AttributeError instead of the
+    pin's own assertion (the ABSENT age).
+    """
+    monkeypatch.setattr(actuation, "_now_epoch", lambda: NOW, raising=False)
+    monkeypatch.setattr(
+        human_alert, "_now_epoch", lambda: NOW, raising=False
+    )
+    monkeypatch.setattr(owner_tap, "_now_epoch", lambda: NOW, raising=False)
     return NOW
 
 
@@ -198,11 +351,15 @@ def test_a_an_old_stamp_renders_the_stale_marker_with_its_age(
         act.build_commission(verdict, KIND_DISK_CLEANUP, reason="a sweep")
     )
 
-    assert AGE_FRAGMENT_STALE.format(age=STALE_AGE_S) in line
+    assert RE_AGE_STALE.search(line), _no_age(line)
     # The literal shape is pinned here too (a wrong age or a missing
     # marker fails even if the shared constant were re-worded).
     assert "STALE" in line
     assert "4210s ago" in line
+    # The shared vocabulary must AGREE with what was rendered
+    # (secondary — the constant does not exist on the pre-fix code).
+    if AGE_FRAGMENT_STALE is not None:
+        assert AGE_FRAGMENT_STALE.format(age=STALE_AGE_S) in line
 
 
 # ── PIN (b) — a FRESH verdict renders its age ──────────────────────────
@@ -218,9 +375,11 @@ def test_b_a_fresh_verdict_renders_its_age(engine, frozen_clock):
         act.build_commission(verdict, KIND_DISK_CLEANUP, reason="a sweep")
     )
 
-    assert AGE_FRAGMENT_FRESH.format(age=FRESH_AGE_S) in line
+    assert RE_AGE_FRESH.search(line), _no_age(line)
     assert "37s ago" in line
     assert "STALE" not in line
+    if AGE_FRAGMENT_FRESH is not None:
+        assert AGE_FRAGMENT_FRESH.format(age=FRESH_AGE_S) in line
 
 
 # ── PIN (c) — NO stamp ⇒ STALE/unknown-age, never a bare number ───────
@@ -238,11 +397,13 @@ def test_c_a_verdict_without_a_stamp_never_reads_as_current(
         act.build_commission(verdict, KIND_DISK_CLEANUP, reason="a sweep")
     )
 
-    assert AGE_FRAGMENT_UNKNOWN in line
+    assert RE_AGE_UNKNOWN.search(line), _no_age(line)
     assert "age unknown" in line
     # The PRE-R3 shape (the reading with NO age beside it) is GONE.
     assert "(caution 100B)," not in line
     assert "(caution 100B) " in line
+    if AGE_FRAGMENT_UNKNOWN is not None:
+        assert AGE_FRAGMENT_UNKNOWN in line
 
 
 def test_c2_the_no_measurement_commission_prints_no_number_at_all(
@@ -286,7 +447,7 @@ def test_c3_a_verdict_without_the_stamp_field_renders_the_unknown_age(
         act.build_commission(verdict, KIND_DISK_CLEANUP, reason="a sweep")
     )
 
-    assert AGE_FRAGMENT_UNKNOWN in line
+    assert RE_AGE_UNKNOWN.search(line), _no_age(line)
     assert "age unknown" in line
     # NEVER a bare number beside the reading.
     assert "(caution 100B)," not in line
@@ -305,7 +466,7 @@ def test_c4_the_human_alert_says_the_age_is_unknown_for_a_fieldless_verdict(
         service, verdict, {"dispatched": True}
     )
 
-    assert AGE_FRAGMENT_UNKNOWN in content
+    assert RE_AGE_UNKNOWN.search(content), _no_age(content)
     assert "93.0% used" in content
     assert "age unknown" in content
 
@@ -317,9 +478,14 @@ def test_c5_the_owner_tap_board_says_the_age_is_unknown_for_a_fieldless_verdict(
     a bare percentage that could be hours old."""
     verdict = _fieldless_verdict()
 
-    body = owner_tap._board_body({}, verdict, cfg=watchdog_config())
+    body = _call(
+        owner_tap._board_body,
+        result={},
+        verdict=verdict,
+        cfg=watchdog_config(),
+    )
 
-    assert AGE_FRAGMENT_UNKNOWN in body
+    assert RE_AGE_UNKNOWN.search(body), _no_age(body)
     assert "93.0% used" in body
     assert "age unknown" in body
 
@@ -354,7 +520,7 @@ async def test_d_the_two_receipts_pass_the_stamp_to_the_emitter(engine):
 
     assert len(calls) == 2
     for call in calls:
-        assert call["sampled_at"] == stamp
+        assert call.get("sampled_at") == stamp
 
 
 @pytest.mark.asyncio
@@ -375,7 +541,7 @@ async def test_d2_a_receipt_for_a_stampless_verdict_passes_none(engine):
     )
 
     assert len(calls) == 1
-    assert calls[0]["sampled_at"] is None
+    assert calls[0].get("sampled_at") is None
 
 
 # ── PIN (e) — the human alert + the owner tap carry the age ───────────
@@ -389,20 +555,29 @@ def test_e_the_human_alert_line_carries_the_age(engine, frozen_clock):
         service, _verdict(sampled_at=_stamp(FRESH_AGE_S)), {"dispatched": True}
     )
 
-    assert AGE_FRAGMENT_FRESH.format(age=FRESH_AGE_S) in content
+    assert RE_AGE_FRESH.search(content), _no_age(content)
+    assert "37s ago" in content
     # The measured values are still there.
     assert "93.0% used" in content
     assert "1.0 GiB free" in content
+    if AGE_FRAGMENT_FRESH is not None:
+        assert AGE_FRAGMENT_FRESH.format(age=FRESH_AGE_S) in content
 
 
 def test_e2_the_owner_tap_board_line_carries_the_age(engine, frozen_clock):
     """The owner-tap board line says how old the reading is."""
-    body = owner_tap._board_body(
-        {}, _verdict(sampled_at=_stamp(FRESH_AGE_S)), cfg=watchdog_config()
+    body = _call(
+        owner_tap._board_body,
+        result={},
+        verdict=_verdict(sampled_at=_stamp(FRESH_AGE_S)),
+        cfg=watchdog_config(),
     )
 
-    assert AGE_FRAGMENT_FRESH.format(age=FRESH_AGE_S) in body
+    assert RE_AGE_FRESH.search(body), _no_age(body)
+    assert "37s ago" in body
     assert "93.0% used" in body
+    if AGE_FRAGMENT_FRESH is not None:
+        assert AGE_FRAGMENT_FRESH.format(age=FRESH_AGE_S) in body
 
 
 def test_e3_a_stale_reading_renders_stale_on_both_surfaces(
@@ -416,11 +591,17 @@ def test_e3_a_stale_reading_renders_stale_on_both_surfaces(
     content = human_alert._build_content(
         service, verdict, {"dispatched": True}
     )
-    body = owner_tap._board_body({}, verdict, cfg=watchdog_config())
+    body = _call(
+        owner_tap._board_body,
+        result={},
+        verdict=verdict,
+        cfg=watchdog_config(),
+    )
 
     for rendered in (content, body):
-        assert AGE_FRAGMENT_STALE.format(age=STALE_AGE_S) in rendered
+        assert RE_AGE_STALE.search(rendered), _no_age(rendered)
         assert "STALE" in rendered
+        assert "4210s ago" in rendered
 
 
 # ── PIN (f) — the measured commission keeps EVERY value + the age ─────
@@ -446,9 +627,10 @@ def test_f_the_measured_commission_keeps_every_value_and_the_age(
         "(caution 100B)",
         "sustain window 300s",
         "(two-sample rule satisfied)",
-        AGE_FRAGMENT_FRESH.format(age=FRESH_AGE_S),
+        "(sampled 37s ago)",
     ):
         assert needle in line, needle
+    assert RE_AGE_FRESH.search(line), _no_age(line)
 
 
 def test_f2_the_commission_grammar_is_untouched(engine, frozen_clock):
@@ -493,14 +675,16 @@ async def test_g_the_dispatched_job_metadata_carries_the_stamp(
             make_sample(used_ratio=0.99, offset_s=300.0),
         ]
     )
-    assert minted.sampled_at is not None
+    assert getattr(minted, "sampled_at", None) is not None
 
     result = await act.dispatch_reclaim_lane(minted)
 
     assert result.dispatched is True
     assert len(jobs.calls) == 1
     metadata = jobs.calls[0]["metadata"]["disk_watchdog"]
-    assert metadata["sampled_at"] == minted.sampled_at
+    assert metadata.get("sampled_at") == getattr(
+        minted, "sampled_at", None
+    )
 
 
 @pytest.mark.asyncio
@@ -522,10 +706,10 @@ async def test_g2_a_stampless_verdict_puts_none_in_the_metadata(
             make_sample(used_ratio=0.99, offset_s=300.0),
         ]
     )
-    verdict = replace(minted, sampled_at=None)
+    verdict = _with_stamp(minted, None)
 
     result = await act.dispatch_reclaim_lane(verdict)
 
     assert result.dispatched is True
     metadata = jobs.calls[0]["metadata"]["disk_watchdog"]
-    assert metadata["sampled_at"] is None
+    assert metadata.get("sampled_at") is None

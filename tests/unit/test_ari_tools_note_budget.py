@@ -80,7 +80,13 @@ _BASELINE_PROP_ERROR = None
 
 
 def _baseline_prop():
-    """Load the shared helper BY FILE PATH, REGISTERED in sys.modules."""
+    """Load the shared helper BY FILE PATH, REGISTERED in sys.modules.
+
+    REGISTRATION-RATIONALE-POINTER: the true reason for registering THIS helper
+    in sys.modules is stated ONCE, in tests/unit/_prompt_artifact_baseline_prop.py
+    (the REGISTRATION-RATIONALE-CANONICAL block in that file's module docstring).
+    Do not restate it here: a copy is how the false version spread.
+    """
     global _BASELINE_PROP_MODULE, _BASELINE_PROP_ERROR
     if _BASELINE_PROP_MODULE is not None:
         return _BASELINE_PROP_MODULE

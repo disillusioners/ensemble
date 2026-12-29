@@ -21,6 +21,20 @@ At EVERY hop the age must be neither dropped nor re-derived wrongly, and
 NO hop may substitute a bare number (the rendered body must carry the
 age fragment, never a bare ``used_ratio=...`` without it).
 
+THE PINS ARE STRONG-RED (this file was rewritten for exactly that)
+---------------------------------------------------------------------
+This file used to import the vocabulary's age constants at MODULE level,
+so on the pre-fix code it died at COLLECTION with an ImportError — a red
+that says nothing about the behaviour.  Now:
+
+* the vocabulary constants are imported TOLERANTLY (no module-level
+  import can fail ⇒ a red here is always an ASSERTION);
+* every hop asserts the RENDERED SHAPE through the PUBLIC surface, with
+  a regex DEFINED IN THE TEST (never imported);
+* the production SIGNATURES are PROBED, never asserted, so a hop that
+  cannot carry the stamp yet fails on the ABSENT AGE (an assertion),
+  never with a TypeError.
+
 PINS
 ----
 * **PIN A** — the END-TO-END chain pin above (the whole walk, in ONE
@@ -38,18 +52,15 @@ HERMETIC: an in-memory SQLite engine (the shared fixture), a stubbed
 from __future__ import annotations
 
 import asyncio
+import inspect
+import re
 from datetime import datetime, timezone
 
 import pytest
 from sqlmodel import Session, select
 
 from daemon.models.disk_watchdog import DiskWatchdogAlert
-from daemon.services.disk_watchdog.alerts import (
-    AGE_FRAGMENT_FRESH,
-    AGE_FRAGMENT_STALE,
-    AGE_FRAGMENT_UNKNOWN,
-    Alerter,
-)
+from daemon.services.disk_watchdog.alerts import Alerter
 from daemon.services.disk_watchdog.evaluator import Evaluator
 from daemon.services.disk_watchdog.fences import Fences
 from daemon.services.disk_watchdog.sampler import DiskSampler, Sample
@@ -57,6 +68,34 @@ from daemon.services.disk_watchdog.service import DiskWatchdogService
 
 from .conftest import FakeJobQueueService, FakeManager, watchdog_config
 from .test_run_now import _stub_stage_tree_census
+
+
+#: THE RENDERED SHAPES — DEFINED IN THE TEST (never imported).
+#:
+#: The pin is the SHAPE THE SURFACE RENDERS.  Importing the shape from
+#: the module that renders it would make the pin a tautology (and, on
+#: the pre-fix code, a collection error).
+RE_AGE_FRESH = re.compile(r"\(sampled \d+s ago\)")
+RE_AGE_STALE = re.compile(r"\(STALE — sampled \d+s ago\)")
+RE_AGE_UNKNOWN = re.compile(r"\(STALE — sampled age unknown\)")
+#: A body carries an age iff it carries ONE of the three shapes.
+RE_ANY_AGE = re.compile(
+    r"\((?:STALE — )?sampled (?:\d+s ago|age unknown)\)"
+)
+
+#: The vocabulary's own constants — imported TOLERANTLY (they do not
+#: exist on the pre-fix code; a module-level ImportError would pin the
+#: CONSTANT, not the BEHAVIOUR).  They are the secondary "the shared
+#: vocabulary agrees with the rendering" check only.
+try:  # pragma: no cover — the except leg is the pre-fix code path
+    from daemon.services.disk_watchdog.alerts import (
+        AGE_FRAGMENT_FRESH,
+        AGE_FRAGMENT_STALE,
+    )
+except ImportError:  # pragma: no cover — the pre-fix code path
+    AGE_FRAGMENT_FRESH = None
+    AGE_FRAGMENT_STALE = None
+
 
 #: The pinned "now" — the alerter's render clock AND the service's own
 #: clock are pinned to it, so the age derived from a reading's ABSOLUTE
@@ -67,18 +106,48 @@ NOW = 1_800_000_000.0
 RATIO = 0.6423
 AVAIL = 88298385408
 
-#: The rendered age-fragment PREFIXES (the shapes the measurement
-#: vocabulary owns): a body carries an age iff it carries one of these.
-_AGE_PREFIXES = (
-    AGE_FRAGMENT_FRESH.split("{", 1)[0],
-    AGE_FRAGMENT_STALE.split("{", 1)[0],
-    AGE_FRAGMENT_UNKNOWN,
-)
+
+def _call(fn, **kwargs):
+    """Call ``fn`` with ``kwargs`` — dropping the ones it does NOT take.
+
+    A pin must not die with a TypeError because a production helper's
+    SIGNATURE grew a parameter: the signature is PROBED here, never
+    asserted.  On the fixed code every argument is passed; on the
+    pre-fix code the absent one is dropped and the BEHAVIOURAL
+    assertion that follows is what fails (an ASSERTION, never an error).
+    """
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):  # pragma: no cover — exotic callables
+        return fn(**kwargs)
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return fn(**kwargs)
+    return fn(**{k: v for k, v in kwargs.items() if k in params})
+
+
+def _no_age(rendered: str) -> str:
+    """The failure message for a rendered surface with NO age fragment.
+
+    The message SAYS THE FACT (the age is ABSENT from the rendered
+    body) — a pin that dies with a bare "assert None" leaves the
+    reader guessing which of the two shapes was missing.
+    """
+    return f"the rendered surface carries NO age fragment: {rendered!r}"
 
 
 def _carries_age(body: str) -> bool:
     """Does this rendered body carry a MEASURED-AGE fragment?"""
-    return any(prefix in body for prefix in _AGE_PREFIXES)
+    return bool(RE_ANY_AGE.search(body))
+
+
+def _stamp_of(verdict) -> str | None:
+    """The verdict's ABSOLUTE stamp (``None`` when it carries none).
+
+    Read through ``getattr`` on purpose: a verdict with no
+    ``sampled_at`` field (the pre-fix shape) must fail the ASSERTION
+    that follows, never die with an AttributeError.
+    """
+    return getattr(verdict, "sampled_at", None)
 
 
 # ── the helpers ────────────────────────────────────────────────────────
@@ -167,6 +236,21 @@ def _service(engine, *, job_service=None, now: float = NOW) -> DiskWatchdogServi
     return svc
 
 
+def _reading(svc):
+    """The service's OWN reading helper — ``(ratio, avail, stamp)``.
+
+    The helper grew a third element (the reading's ABSOLUTE stamp)
+    with the R3 wave; on the pre-fix code it returns a 2-tuple.  The
+    pin reads the SHAPE of the return value instead of unpacking it
+    blindly, so a helper that cannot supply the stamp fails the
+    ASSERTION below (never a ValueError).
+    """
+    reading = svc._current_reading()
+    ratio, avail = reading[0], reading[1]
+    stamp = reading[2] if len(reading) > 2 else None
+    return ratio, avail, stamp
+
+
 def _rows(engine):
     with Session(engine) as session:
         return list(session.exec(select(DiskWatchdogAlert)))
@@ -248,18 +332,19 @@ async def test_pin_a_the_measurement_age_survives_the_whole_chain(engine):
 
     # ── HOP 2: the EVALUATOR's verdict carries that stamp ──
     verdict = svc.evaluator.evaluate([sample])
-    assert verdict.sampled_at == sample.ts
+    assert _stamp_of(verdict) == sample.ts
     assert verdict.used_ratio == pytest.approx(RATIO)
     assert verdict.avail_bytes == AVAIL
 
     # ── HOP 3: the SERVICE's own reading helper hands the stamp on ──
-    ratio, avail, sampled_at = svc._current_reading()
+    ratio, avail, sampled_at = _reading(svc)
     assert ratio == pytest.approx(RATIO)
     assert avail == AVAIL
     assert sampled_at == sample.ts
 
     # ── HOP 4: the SERVICE's notice carries it to the alerter ──
-    await svc._alert_once(
+    await _call(
+        svc._alert_once,
         key=("chain_probe",),
         severity="caution",
         state="firing",
@@ -286,7 +371,12 @@ async def test_pin_a_the_measurement_age_survives_the_whole_chain(engine):
             f"Observed: used_ratio={RATIO:.4f}, avail={AVAIL}B "
             "(sampled 37s ago)."
         ) in body
+        assert RE_AGE_FRESH.search(body), _no_age(body)
         assert _carries_age(body)
+        # The shared vocabulary must AGREE with what was rendered
+        # (secondary — the constant does not exist on the pre-fix code).
+        if AGE_FRAGMENT_FRESH is not None:
+            assert AGE_FRAGMENT_FRESH.format(age=37) in body
         # NO hop substituted a bare number, and the age is never
         # UNKNOWN (the plumbing supplied the reading's stamp).
         assert (
@@ -326,9 +416,14 @@ async def test_pin_b_a_stale_reading_through_the_service_says_stale_with_its_age
         f"Observed: used_ratio={RATIO:.4f}, avail={AVAIL}B "
         "(STALE — sampled 4210s ago)."
     ) in body
+    assert RE_AGE_STALE.search(body), _no_age(body)
     assert "STALE" in body
     assert "4210s ago" in body
     assert "age unknown" not in body
+    # The shared vocabulary must AGREE with what was rendered
+    # (secondary — the constant does not exist on the pre-fix code).
+    if AGE_FRAGMENT_STALE is not None:
+        assert AGE_FRAGMENT_STALE.format(age=4210) in body
 
 
 # ── PIN C — the mints carry the SAMPLE's stamp ─────────────────────────
@@ -375,12 +470,12 @@ async def test_pin_c_the_operator_override_mint_carries_the_samples_stamp(
 
     # The mint RECEIVED the sample's absolute stamp …
     assert len(minted) == 1, minted
-    assert minted[0]["sampled_at"] == stamp
+    assert minted[0].get("sampled_at") == stamp
     # … and the MINTED VERDICT carries it (the age's source rides the
     # authorisation, so every downstream notice can say how old the
     # reading is).
     assert len(verdicts) == 1, verdicts
-    assert verdicts[0].sampled_at == stamp
+    assert _stamp_of(verdicts[0]) == stamp
 
 
 @pytest.mark.asyncio
@@ -421,6 +516,6 @@ async def test_pin_c2_the_work_due_mint_carries_the_samples_stamp(
     assert result["verdict"]["avail_bytes"] == AVAIL
 
     assert len(minted) == 1, minted
-    assert minted[0]["sampled_at"] == stamp
+    assert minted[0].get("sampled_at") == stamp
     assert len(verdicts) == 1, verdicts
-    assert verdicts[0].sampled_at == stamp
+    assert _stamp_of(verdicts[0]) == stamp
