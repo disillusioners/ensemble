@@ -55,18 +55,24 @@ The held-out half (`docs/skill-bodies-s3/**`) remains excluded from the tree AND
   contributes two of this unit's ELEVEN PRE-EXISTING reds (see Known risks 12 and the firm-bar table).
 - **Complexity verdict: MEDIUM** — restated in the last section, NOT softened. Module-level flags
   (one `high`, four `medium`, two `low`) are recorded there, not absorbed.
-- **STATUS: PREPARED, NOT PUSHED.** The release cycle is FENCED OFF by the front door for this
-  commission: no tag, no stage, no promote, no daemon restart, no `releases/**`, no CHANGELOG edit, no
-  floor re-pin, no force-push. The push happens only after a FRESH reviewer and a FRESH tester pass on
-  the new tip, with an EXPLICIT BRANCH REFSPEC
+- **STATUS: LANDED ON THE BRANCH — PUSHED, NOT MERGED.** The unit is **PUSHED to the BRANCH ref
+  `refs/heads/feature/skill-load-head-guard-rescue`**, which already carries the reviewer-cleared sha
+  `0e1153a90` and this handoff's own docs-only commit on top of it — the **CODE surface is unchanged
+  from `b1f0288d9` throughout** ✓. **The TRUNK (`origin/latest`) was NOT touched by this commission**:
+  it reads `1c43437e` before and after every push ✓ — and the front door's **merge lane** lands the
+  branch into the trunk ✓. The release cycle remains FENCED OFF: no tag, no stage, no promote, no
+  daemon restart, no `releases/**`, no CHANGELOG edit, no floor re-pin, no force-push ✓. The branch
+  was pushed with an EXPLICIT BRANCH REFSPEC
   (`git push origin feature/skill-load-head-guard-rescue:refs/heads/feature/skill-load-head-guard-rescue`)
-  and the tip re-verified immediately before it. **The destination is the BRANCH ref, NOT `:latest`** —
-  `:latest` is the TRUNK's destination ref, and pushing into it would fast-forward the trunk from this
-  branch instead of handing the branch to the merge lane. **The branch's upstream currently tracks
-  `origin/latest`**, so a bare `git push` would be REFUSED BY ACCIDENT rather than by design — this
-  handoff therefore relies on the EXPLICIT refspec above, never on that accident. **After the push, the
-  upstream is re-pointed** (`git branch --set-upstream-to=origin/feature/skill-load-head-guard-rescue`)
-  so the branch stops tracking the trunk.
+  and the tip re-verified immediately before each push ✓. **The destination is the BRANCH ref, NOT
+  `:latest`** — `:latest` is the TRUNK's destination ref, and pushing into it would fast-forward the
+  trunk from this branch instead of handing the branch to the merge lane ✓. **The branch's upstream
+  WAS `origin/latest` before the push** — so a bare `git push` would have been REFUSED BY ACCIDENT
+  rather than by design — **and it has SINCE been re-pointed** to
+  `origin/feature/skill-load-head-guard-rescue`
+  (`git branch --set-upstream-to=origin/feature/skill-load-head-guard-rescue`), so the branch **no
+  longer tracks the trunk** ✓. **This handoff relies on the EXPLICIT refspec above and NEVER on that
+  accident** — the accident is gone now, and the explicit refspec is what made each push safe ✓.
 
 ## WHAT THIS UNIT IS — stated honestly
 
@@ -750,7 +756,7 @@ tree(s) named, with BOTH trees stated. **No figure in this handoff is stated wit
 | the 60-suite set (the 51-suite set + the two advances' own touched test files), RE-MEASURED | base 43 green / 6 red / 11 absent vs tip 54 green / 6 red; **failing node-id sets IDENTICAL, TIP-only ∅, BASE-only ∅** | `b62368120` vs `d25541e67` | LIVE |
 | the 42-suite extended set (the tester's first run) | the same 26/5/11 and 37/5/0 | `b860158b1` vs `c125de972` | HISTORICAL |
 | the pre-existing reds | **7 suites / 11 node ids** (the tenth and eleventh are PRE-EXISTING reds that sat OUTSIDE the earlier comparison sets — see below) | `1c43437e` vs `3dd5efe5b` | LIVE |
-| the sensitivity mutants | **(a) 3** · **(b) 5** · **(c) 33** newly-red nodes for the IN-PLACE mutants (the predicate flipped, the source strings left intact); **(c) 34** for the tester's REWRITE shape (the rule rewritten, which also removes the source strings the source-inspection guard reads) — the count belongs to the SHAPE, so the shape is stated | mutants applied to production code identical at `c125de972` and `7bf62d6c4` | HISTORICAL |
+| the sensitivity mutants | **(a) 3** — unwrapping ONE `asyncio.to_thread` back to a direct `self._skill_repo.get_by_name(...)`; **(b) 5** — reintroducing the `context_messages` `__all__` plural typo; **(c) 33** — disabling the shared head election with the predicate flipped IN PLACE (the source strings left intact), and **34** for the tester's REWRITE shape of the same mutant (the rule rewritten, which also removes the source strings the source-inspection guard reads) — the count belongs to the SHAPE, so every shape is stated here | mutants applied to production code identical at `c125de972` and `7bf62d6c4` | HISTORICAL |
 | the `__all__` fix's production diff | exactly 2 deleted lines; AST identical outside `__all__` | `acb9e8f3b` -> `b1f0288d9` | LIVE |
 | the round-1 / round-2 tester legs | 929/7/2 and 39-suite set | `35394b773` and `a40e015a1` | HISTORICAL |
 | the self-referential totals | `+13357` stale by 6; `+13401` stale by 89 | `c125de972`->`b8f46b448`; `b8f46b448`->`23d2953b1` | HISTORICAL |
@@ -1138,12 +1144,15 @@ the set is written down. The **61-suite comparison set** is exactly these 61 pat
 - **3** — the pre-existing coverage suites the lane's own set had omitted
   (`test_skill_evolution_lane_gate.py`, `test_skill_metrics_capture_lane_off_seam.py`,
   `test_skill_evolution_non_servable_guard.py`);
-- **19** — the DISTINCT test files the four later trunk advances touched (the sixth advance's nine
-  disk-watchdog files, the seventh advance's nine, the eighth advance's six — two of them new — and the
-  ninth advance's own e2e file `tests/test_chart_image_delivery_e2e.py`; several advances touched the
-  same file, so the DISTINCT count is 19, not their sum);
-- **28** — the PRE-EXISTING suites of the 37-suite C4 scope (that scope's other nine suites are this
-  unit's own, and are counted in the 11 above, not here).
+- **19** — the DISTINCT test files the four later trunk advances touched: the sixth advance's nine
+  disk-watchdog files, the seventh advance's nine, the eighth advance's six (two of them new) and the
+  ninth advance's own e2e file `tests/test_chart_image_delivery_e2e.py` — **25 paths as counted, which
+  DEDUPE to 21 distinct paths**, of which **2 are NOT set members** —
+  `test/packs/sonic_agent_defs_checks.py` and `tests/unit/_prompt_artifact_baseline_prop.py` — leaving
+  **19** as set members ✓;
+- **28** — the PRE-EXISTING suites of the 37-suite C4 scope (the 37-suite set measured on the base
+  `b860158b1` against the tip `c125de972` ✓; that scope's other nine suites are this unit's own, and
+  are counted in the 11 above, not here).
 
 **11 + 3 + 19 + 28 = 61** ✓. **The 11 unit suites are ABSENT on the base** (they are new in this
 unit), so the base runs **61 − 11 = 50** and the tip runs all **61** ✓.
