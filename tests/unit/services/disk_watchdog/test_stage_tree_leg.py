@@ -10,6 +10,8 @@ instrument, not a unit-test fixture).
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,27 @@ from daemon.services.disk_watchdog.stage_tree_census import (
     StageTreeCensus,
     StageTreeMember,
 )
+
+
+#: The pinned "now" — the reading's age is derived AT RENDER TIME, so a
+#: deterministic pin needs a frozen clock (the commission's age fragment).
+NOW = 1_800_000_000.0
+
+
+def _stamp(age_s: float) -> str:
+    """The naive-UTC ISO-8601 stamp of a reading taken ``age_s`` ago."""
+    return (
+        datetime.fromtimestamp(NOW - age_s, tz=timezone.utc)
+        .replace(tzinfo=None)
+        .isoformat()
+    )
+
+
+def _observed_line(text: str) -> str:
+    """The ONE Observed line of a commission."""
+    lines = [ln for ln in text.splitlines() if ln.startswith("Observed:")]
+    assert len(lines) == 1, text
+    return lines[0]
 
 
 def _member(path: str, age_h: float, tip: str = "", tag: str = "") -> StageTreeMember:
@@ -381,29 +404,41 @@ def test_build_commission_for_stage_tree_produces_the_leg_commission(
     assert "/tmp/fixture/wt-stage-old" in message
 
 
-def test_the_existing_kinds_commission_text_is_byte_identical(engine):
-    """THE PIN — the other kinds' commission text is UNCHANGED, byte for byte.
+def test_the_existing_kinds_commission_text_keeps_every_value_and_the_age(
+    engine, monkeypatch
+):
+    """THE PIN — the other kinds' commission text keeps every VALUE, and
+    it now says HOW OLD the reading is.
 
     The expected text is rebuilt from the historical formula (the header +
-    the body + the fence text VERBATIM + the bare typed token). Any edit to
-    the generic path breaks this pin.
+    the body + the fence text VERBATIM + the bare typed token). The age
+    is NEW BY DESIGN (R3 — a measurement's age is part of the fact: a
+    bare ``used_ratio=0.9900`` could be seconds old or hours old), so
+    the Observed line carries the age fragment — every historical value
+    (the ratio, the cap, the avail, the caution, the sustain window) is
+    still there beside it. Any edit to the generic path breaks this pin.
     """
+    from daemon.services.disk_watchdog import actuation as actuation_mod
     from daemon.services.disk_watchdog import fences as fences_mod
     from daemon.services.disk_watchdog.evaluator import (
         KIND_DISK_CLEANUP,
         KIND_WORKTREE_RECLAIM,
     )
 
+    # The age is derived AT RENDER TIME — freeze the clock so the pin is
+    # deterministic (the reading is 37 s old).
+    monkeypatch.setattr(actuation_mod, "_now_epoch", lambda: NOW)
+
     act = _actuator(engine)
-    verdict = _fake_verdict()
     for kind in (KIND_DISK_CLEANUP, KIND_WORKTREE_RECLAIM):
+        verdict = replace(_fake_verdict(), sampled_at=_stamp(37.0))
         expected = (
             f"DISK RECLAIM LANE — {kind}\n"
             f"Population: {act._fences.population()}\n"
             f"Observed: used_ratio={verdict.used_ratio:.4f} "
             f"(cap {verdict.cap_ratio:.4f}), "
             f"avail_bytes={verdict.avail_bytes} "
-            f"(caution {verdict.caution_bytes}B), "
+            f"(caution {verdict.caution_bytes}B) (sampled 37s ago), "
             f"sustain window {verdict.sustain_s}s "
             f"{act._observed_tail(verdict)}.\n"
             "Trigger context: a sweep\n"
@@ -416,6 +451,17 @@ def test_the_existing_kinds_commission_text_is_byte_identical(engine):
         )
         message = act.build_commission(verdict, kind, reason="a sweep")
         assert message == expected, kind
+        # The age is ADDED — every historical value is STILL present.
+        observed = _observed_line(message)
+        for needle in (
+            "used_ratio=0.9900",
+            "(cap 0.8500)",
+            "avail_bytes=1",
+            "(caution 2B)",
+            "sustain window 300s",
+            "(sampled 37s ago)",
+        ):
+            assert needle in observed, needle
         assert fences_mod.FENCE_TEXT in message
         assert message.rstrip().splitlines()[-1] == f"kind={kind}"
 

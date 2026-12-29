@@ -28,10 +28,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from . import storage
+from .alerts import derive_measurement_age
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +86,47 @@ def _human_bytes(value: Any) -> str:
     return f"{size:.1f} TiB"
 
 
+def _now_epoch() -> float:
+    """The wall-clock now (module level so a test can freeze it)."""
+    return time.time()
+
+
+def _reading_age_fragment(verdict: Any, *, cfg: Any = None) -> str:
+    """The reading's AGE fragment — the age travels WITH the reading.
+
+    A measurement's AGE IS PART OF THE FACT (the house rule): a bare
+    ``93.0% used`` could be seconds old or hours old, so the reader
+    must be told HOW OLD the reading is.  The age is derived AT RENDER
+    TIME from the verdict's ABSOLUTE stamp (``sampled_at``) — never
+    from a pre-computed age (an age is stale by definition).
+
+    The fragment is the SHARED vocabulary (``.alerts`` — the module that
+    owns the measurement language), so every surface says the SAME
+    thing about the SAME reading:
+
+    * ``(sampled 37s ago)`` — inside the staleness bound;
+    * ``(STALE — sampled 4210s ago)`` — past the bound;
+    * ``(STALE — sampled age unknown)`` — the age cannot be derived
+      (no stamp / an unparseable stamp / a stamp from the future) or
+      the bound itself is unknown — fail-closed: an unknown age NEVER
+      reads as current.
+
+    A verdict object that carries NO stamp FIELD at all is not a
+    verdict this module can age (it predates the field — a foreign
+    stub, never a verdict the evaluator minted): it renders the
+    historical bytes.  Every REAL verdict carries the field, so every
+    real reading is aged.
+    """
+    if not hasattr(verdict, "sampled_at"):
+        return ""
+    fragment, _stale = derive_measurement_age(
+        getattr(verdict, "sampled_at", None),
+        now_epoch=_now_epoch(),
+        cfg=cfg,
+    )
+    return fragment
+
+
 def _verdict_measurement(verdict: Any) -> tuple[float | None, int | None]:
     """The verdict's MEASURED fields — carried through, NEVER laundered.
 
@@ -111,13 +154,18 @@ def _verdict_measurement(verdict: Any) -> tuple[float | None, int | None]:
 
 
 def _measurement_line(
-    level: str, used_ratio: float | None, avail_bytes: int | None
+    level: str,
+    used_ratio: float | None,
+    avail_bytes: int | None,
+    *,
+    age_fragment: str = "",
 ) -> str:
     """The alert's MEASURED line — the ABSENCE is stated explicitly.
 
     A verdict with NO measurement NEVER prints "0.0% used" nor "0B
     free": it says NOT MEASURED. The MEASURED rendering is the
-    historical one, byte for byte.
+    historical one, byte for byte, PLUS the reading's AGE fragment (the
+    age travels with the reading — a bare number could be hours old).
     """
     if used_ratio is None and avail_bytes is None:
         return (
@@ -134,7 +182,8 @@ def _measurement_line(
         if avail_bytes is not None
         else "avail NOT MEASURED"
     )
-    return f"level: {level} — {ratio_text} ({avail_text})."
+    age_suffix = f" {age_fragment}" if age_fragment else ""
+    return f"level: {level} — {ratio_text} ({avail_text}){age_suffix}."
 
 
 # ── the chat binding (destination resolution) ──────────────────────────
@@ -384,9 +433,21 @@ def _build_content(
     """The alert body: level, rate, what the evaluator did, the ask."""
     used_ratio, avail_bytes = _verdict_measurement(verdict)
     level = str(getattr(verdict, "level", "") or "critical")
+    # THE AGE RIDES THE READING: a measured line says HOW OLD the
+    # reading is (derived at render time from the verdict's ABSOLUTE
+    # stamp).  A verdict with NO stamp renders the loud unknown-age
+    # wording (never a bare number, never "current"); a verdict with NO
+    # MEASUREMENT prints no number at all (nothing to age).
+    age_fragment = ""
+    if used_ratio is not None or avail_bytes is not None:
+        age_fragment = _reading_age_fragment(
+            verdict, cfg=getattr(service, "config", None)
+        )
     lines = [
         "disk CRITICAL — the host filesystem is nearly full.",
-        _measurement_line(level, used_ratio, avail_bytes),
+        _measurement_line(
+            level, used_ratio, avail_bytes, age_fragment=age_fragment
+        ),
         f"what the evaluator did: "
         f"{_evaluator_action(service, verdict, mode_result)}",
     ]
@@ -514,6 +575,10 @@ def _insert_notice(
                 "instance_id": str(chosen.get("instance_id", "") or ""),
                 "level": str(getattr(verdict, "level", "") or ""),
                 "used_ratio": used_ratio,
+                # THE READING'S ABSOLUTE STAMP: the durable ledger keeps
+                # the STAMP (the age is derived from it at render time —
+                # an age is stale by definition).
+                "sampled_at": getattr(verdict, "sampled_at", None),
                 "content": content[:2000],
             },
         )
