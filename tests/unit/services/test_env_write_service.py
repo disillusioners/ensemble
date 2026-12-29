@@ -36,7 +36,7 @@ from pathlib import Path
 
 import pytest
 
-from daemon.services import empress_love
+from daemon.services import empress_lovely_care
 from daemon.services.env_write_service import (
     ALLOWLIST,
     STATUS_APPLIED_CLEANUP_FAILED,
@@ -119,8 +119,8 @@ def _write(root: Path, *, guard: bool = True, **kwargs) -> object:
 class TestAllowList:
     def test_the_allow_list_is_the_policy_constant(self) -> None:
         """The fence reads the POLICY constant — never a second copy."""
-        assert ALLOWLIST == empress_love.ENV_ALLOWLIST
-        assert "Empress_Love" not in ALLOWLIST
+        assert ALLOWLIST == empress_lovely_care.ENV_ALLOWLIST
+        assert "Empress_Lovely_Care" not in ALLOWLIST
 
     @pytest.mark.parametrize(
         "key",
@@ -129,7 +129,7 @@ class TestAllowList:
             "SYSTEM_ENCRYPTION_KEY",
             "DATABASE_URL",
             "POSTGRES_DSN",
-            "Empress_Love",
+            "Empress_Lovely_Care",
             "SYSTEM_ENCRYPTION_KEY_X",
             "PATH",
             "",
@@ -181,14 +181,14 @@ class TestAllowList:
     def test_the_empress_flag_itself_is_never_writable(
         self, install_root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """``Empress_Love`` is OUT of the allow-list (council C2) — and even
+        """``Empress_Lovely_Care`` is OUT of the allow-list (council C2) — and even
         if it were added, the name filter refuses it."""
         from daemon.services import env_write_service
 
         monkeypatch.setattr(
-            env_write_service, "ALLOWLIST", ("Empress_Love", ALLOWED_KEY)
+            env_write_service, "ALLOWLIST", ("Empress_Lovely_Care", ALLOWED_KEY)
         )
-        outcome = _write(install_root, key="Empress_Love", value="true")
+        outcome = _write(install_root, key="Empress_Lovely_Care", value="true")
         assert outcome.ok is False
         assert outcome.status == STATUS_SECRET_SHAPED
         assert not (install_root / ".env").exists()
@@ -534,7 +534,7 @@ class TestFailureAfterTheRename:
         events = [
             h
             for h in data.get("history", [])
-            if h.get("event") == "empress_love_env_write"
+            if h.get("event") == "empress_lovely_care_env_write"
         ]
         assert len(events) == 1
         detail = events[0]["detail"]
@@ -572,7 +572,7 @@ class TestAudit:
 
     def test_the_journal_event_is_written(self, install_root: Path) -> None:
         """The durable audit row — the daemon-side journal (the shell lane's
-        journal carries no ``empress_love`` string)."""
+        journal carries no ``empress_lovely_care`` string)."""
         from daemon.tools import upgrade_journal as uj
 
         uj.journal_init(install_root)
@@ -580,7 +580,7 @@ class TestAudit:
         outcome = _write(install_root, key=ALLOWED_KEY, value="/tmp/new")
         assert outcome.ok is True
         data = uj.journal_read(install_root)
-        events = [h for h in data.get("history", []) if h.get("event") == "empress_love_env_write"]
+        events = [h for h in data.get("history", []) if h.get("event") == "empress_lovely_care_env_write"]
         assert len(events) == 1
         detail = events[0]["detail"]
         assert f"key={ALLOWED_KEY}" in detail

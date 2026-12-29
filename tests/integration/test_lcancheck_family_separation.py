@@ -180,7 +180,7 @@ _WITNESS_DOCSTRING_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 # the SEVENTH supported kind (the closed list grew by exactly one).
 # "supersession_note" + "empress_love" re-point (Empress_Love Part 2):
 # the successor opening-context block (``supersession_note:{instance_id}``)
-# and the Empress_Love block (``empress_love:{instance_id}``) are the
+# and the Empress_Love block (``empress_lovely_care:{instance_id}``) are the
 # EIGHTH and NINTH supported kinds (the closed list grew by two).
 _STABLE_ID_SUPPORTED_KINDS: tuple[str, ...] = (
     "project",
@@ -191,7 +191,7 @@ _STABLE_ID_SUPPORTED_KINDS: tuple[str, ...] = (
     "memoir_refresh",
     "pok",
     "supersession_note",
-    "empress_love",
+    "empress_lovely_care",
 )
 
 

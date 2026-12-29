@@ -1,9 +1,9 @@
-"""Empress_Love — the AUTH-OFF DB-ARM refusal (the operator-only fence).
+"""Empress_Lovely_Care — the AUTH-OFF DB-ARM refusal (the operator-only fence).
 
-``PUT /api/settings/daemon/empress_love.enabled`` arms the flag over the
+``PUT /api/settings/daemon/empress_lovely_care.enabled`` arms the flag over the
 DB tier. With auth OFF there is no authenticated subject, so the ARM is
-REFUSED with a typed 403 (``EMPRESS_LOVE_AUTH_OFF_REFUSED``): under
-auth-off the env file (``Empress_Love=true``) is the ONLY arm path.
+REFUSED with a typed 403 (``EMPRESS_LOVELY_CARE_AUTH_OFF_REFUSED``): under
+auth-off the env file (``Empress_Lovely_Care=true``) is the ONLY arm path.
 
 Contract under test:
 
@@ -46,7 +46,7 @@ from daemon.auth.context import (
 from daemon.auth.scopes import SCOPE_TAXONOMY
 from daemon.routers import settings as routers_settings
 from daemon.routers.settings import router as daemon_settings_router
-from daemon.services.empress_love import MANAGED_KEY
+from daemon.services.empress_lovely_care import MANAGED_KEY
 from tests.helpers.auth_fixture import on_auth_config
 
 KEY = MANAGED_KEY
@@ -170,7 +170,7 @@ def app_on(service: _RecordingService):
 
 @pytest_asyncio.fixture
 async def client_off(app_off, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.delenv("Empress_Love", raising=False)
+    monkeypatch.delenv("Empress_Lovely_Care", raising=False)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app_off), base_url="http://test"
     ) as ac:
@@ -179,7 +179,7 @@ async def client_off(app_off, monkeypatch: pytest.MonkeyPatch):
 
 @pytest_asyncio.fixture
 async def client_on(app_on, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.delenv("Empress_Love", raising=False)
+    monkeypatch.delenv("Empress_Lovely_Care", raising=False)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app_on), base_url="http://test"
     ) as ac:
@@ -194,8 +194,8 @@ class TestAuthOffArmRefused:
         resp = await client_off.put(URL, json={"value": True})
         assert resp.status_code == 403, resp.text
         detail = resp.json()["detail"]
-        assert detail["code"] == "EMPRESS_LOVE_AUTH_OFF_REFUSED"
-        assert detail["key"] == "empress_love.enabled"
+        assert detail["code"] == "EMPRESS_LOVELY_CARE_AUTH_OFF_REFUSED"
+        assert detail["key"] == "empress_lovely_care.enabled"
         assert "auth ON" in detail["message"]
         # The service was NEVER touched.
         assert service.set_calls == []
