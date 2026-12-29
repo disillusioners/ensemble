@@ -41,11 +41,11 @@ import os
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 
 from . import lane_state, liveness, storage
 from .actuation import Actuator
-from .alerts import Alerter
+from .alerts import Alerter, STALE_GAP_FACTOR
 from .config import WatchdogConfig, resolve_watchdog_config
 from .evaluator import KIND_STAGE_TREE, Evaluator, ReclaimVerdict
 from .fences import LANE_STALL_S, LANE_WINDOW_S, POST_VOID_BACKOFF_S, Fences
@@ -151,8 +151,12 @@ FOLLOW_THROUGH_TIMEOUT_S = 60.0
 HANDOFF_DRAIN_TIMEOUT_S = 10.0
 
 #: W7 — a tick gap above this multiple of the interval is a STALL (the
-#: watchdog was blind; say so rather than silently resume).
-STALE_GAP_FACTOR = 3.0
+#: watchdog was blind; say so rather than silently resume).  The FACTOR
+#: itself now lives in ``.alerts`` — that module owns the measurement
+#: vocabulary (the staleness bound, the age fragments) — and it is
+#: RE-EXPORTED here for the callers that import it from this module.
+#: ONE definition, no drift: a second threshold for the same notion of
+#: staleness would be a drift magnet.
 
 #: S1 — sample retention (days) and the prune cadence (ticks). At the
 #: default 60 s interval 1440 ticks ≈ one prune per day.
@@ -206,6 +210,22 @@ def _owner_tap_room_state(entries: list, notices_sent: list, unattributed: list)
     return hashlib.sha1(
         ("|".join(pairs) + "#" + counts).encode("utf-8")
     ).hexdigest()
+
+
+def _sample_stamp(sample: Any) -> str | None:
+    """The sample's OWN absolute stamp (its naive-UTC ISO-8601 ``ts``).
+
+    THE SOURCE OF THE AGE: a reading's age is derived from the reading's
+    ABSOLUTE stamp, never from a pre-computed age (an age describes the
+    moment it was taken, not the moment it is read).  ``None`` when the
+    sample carries no stamp — the absence stays absent (the alerter
+    then renders the explicit unknown-age fragment, never a bare
+    number).
+    """
+    ts = getattr(sample, "ts", None)
+    if not ts:
+        return None
+    return str(ts)
 
 
 class DiskWatchdogService:
@@ -268,6 +288,12 @@ class DiskWatchdogService:
         )
         self.alerter = alerter or Alerter(engine, manager=manager)
         self._ensure_backstop = ensure_backstop
+        # THE SERVICE'S WALL CLOCK — the "now" the service derives a
+        # reading's AGE from (the age is derived AT RENDER TIME from the
+        # reading's ABSOLUTE stamp).  It is the same source the alerter's
+        # default clock uses, so the two renderings of ONE reading agree;
+        # it is a separate attribute so a test can pin it.
+        self._clock: Callable[[], float] = time.time
         self._backstop_source_id: str | None = None
         # Per-KEY last-alert timestamps (fix-round 1): a single key slot
         # let alternating refusal keys alert on EVERY tick. A bounded
@@ -497,7 +523,9 @@ class DiskWatchdogService:
             # (the managed key unset) says itself ONCE at arm time — it
             # is a config state, not a per-tick read failure.
             try:
-                measured_ratio, measured_avail = self._current_reading()
+                measured_ratio, measured_avail, sampled_at = (
+                    self._current_reading()
+                )
                 self._hand_off(
                     self._alert_once(
                         key=("stage_tree_census", str(res.error)),
@@ -514,6 +542,7 @@ class DiskWatchdogService:
                         ),
                         used_ratio=measured_ratio,
                         avail_bytes=measured_avail,
+                        sampled_at=sampled_at,
                         payload={"error": str(res.error)},
                         cfg=self.config,
                         room_key=None,
@@ -529,7 +558,9 @@ class DiskWatchdogService:
             # The gate's verdict was unavailable: the count is 0 (fail
             # closed) and the notice says so — never a silent zero.
             try:
-                measured_ratio, measured_avail = self._current_reading()
+                measured_ratio, measured_avail, sampled_at = (
+                    self._current_reading()
+                )
                 self._hand_off(
                     self._alert_once(
                         key=("stage_tree_eligibility", eligibility_error),
@@ -542,6 +573,7 @@ class DiskWatchdogService:
                         ),
                         used_ratio=measured_ratio,
                         avail_bytes=measured_avail,
+                        sampled_at=sampled_at,
                         payload={"error": eligibility_error},
                         cfg=self.config,
                         room_key=None,
@@ -622,7 +654,9 @@ class DiskWatchdogService:
                 )[: len(self._stage_tree_noticed) - STAGE_TREE_NOTICE_CAP]:
                     self._stage_tree_noticed.pop(stale_path, None)
             try:
-                measured_ratio, measured_avail = self._current_reading()
+                measured_ratio, measured_avail, sampled_at = (
+                    self._current_reading()
+                )
                 self._hand_off(
                     self._alert_once(
                         key=("stage_tree_not_drainable", path, verdict),
@@ -639,6 +673,7 @@ class DiskWatchdogService:
                         ),
                         used_ratio=measured_ratio,
                         avail_bytes=measured_avail,
+                        sampled_at=sampled_at,
                         payload={
                             "path": path,
                             "verdict": verdict,
@@ -679,7 +714,9 @@ class DiskWatchdogService:
             )
             # H8: the identical-outcome sibling (config-degraded) ALERTS —
             # so must this (per-key dedupe bounds the spam).
-            measured_ratio, measured_avail = self._current_reading()
+            measured_ratio, measured_avail, sampled_at = (
+                self._current_reading()
+            )
             self._hand_off(
                 self._alert_once(
                     key=("evaluator_failed",),
@@ -692,6 +729,7 @@ class DiskWatchdogService:
                     ),
                     used_ratio=measured_ratio,
                     avail_bytes=measured_avail,
+                    sampled_at=sampled_at,
                     payload={"mount": self.config.mount},
                     cfg=self.config,
                     room_key=ROOM_KEY_HEALTH,
@@ -781,7 +819,9 @@ class DiskWatchdogService:
 
     def _alert_lane_unknown(self, lane_ref: str, anchor: Any, *, detail: str) -> None:
         """B1/D3: an UNREADABLE lane surface is UNKNOWN — SAY it."""
-        measured_ratio, measured_avail = self._current_reading()
+        measured_ratio, measured_avail, sampled_at = (
+            self._current_reading()
+        )
         self._hand_off(
             self._alert_once(
                 key=("lane_outcome_unknown", lane_ref),
@@ -795,6 +835,7 @@ class DiskWatchdogService:
                 ),
                 used_ratio=measured_ratio,
                 avail_bytes=measured_avail,
+                sampled_at=sampled_at,
                 payload={
                     "lane_ref": lane_ref,
                     "anchor_id": getattr(anchor, "id", None),
@@ -1018,7 +1059,9 @@ class DiskWatchdogService:
         # alert to a silent path.
         if outcome not in ("productive", "no-op"):
             return True
-        measured_ratio, measured_avail = self._current_reading()
+        measured_ratio, measured_avail, sampled_at = (
+            self._current_reading()
+        )
         self._hand_off(
             self._alert_once(
                 key=("lane_settled", lane_ref, outcome),
@@ -1033,6 +1076,7 @@ class DiskWatchdogService:
                 ),
                 used_ratio=measured_ratio,
                 avail_bytes=measured_avail,
+                sampled_at=sampled_at,
                 payload={
                     "lane_ref": lane_ref,
                     "outcome": outcome,
@@ -1213,7 +1257,9 @@ class DiskWatchdogService:
             )
             if part
         )
-        measured_ratio, measured_avail = self._current_reading()
+        measured_ratio, measured_avail, sampled_at = (
+            self._current_reading()
+        )
         self._hand_off(
             self._alert_once(
                 key=("lane_self_check_stop", lane_ref),
@@ -1233,6 +1279,7 @@ class DiskWatchdogService:
                 ),
                 used_ratio=measured_ratio,
                 avail_bytes=measured_avail,
+                sampled_at=sampled_at,
                 payload={
                     "lane_ref": lane_ref,
                     "outcome": "self-check-stop",
@@ -1302,7 +1349,9 @@ class DiskWatchdogService:
             )
         if not fresh:
             return
-        measured_ratio, measured_avail = self._current_reading()
+        measured_ratio, measured_avail, sampled_at = (
+            self._current_reading()
+        )
         self._hand_off(
             self._alert_once(
                 key=("lane_removed_nothing", lane_ref),
@@ -1319,6 +1368,7 @@ class DiskWatchdogService:
                 ),
                 used_ratio=measured_ratio,
                 avail_bytes=measured_avail,
+                sampled_at=sampled_at,
                 payload={
                     "lane_ref": lane_ref,
                     "outcome": "removed-nothing",
@@ -1465,7 +1515,9 @@ class DiskWatchdogService:
             # L3: a lane stuck queued/active beyond the bound will NEVER
             # terminalize on its own — a PRE-EXISTING silence. Say it once.
             if state in ("queued", "active") and age_s > LANE_STALL_S:
-                measured_ratio, measured_avail = self._current_reading()
+                measured_ratio, measured_avail, sampled_at = (
+                    self._current_reading()
+                )
                 self._hand_off(
                     self._alert_once(
                         key=("lane_outcome_stalled", lane_ref),
@@ -1480,6 +1532,7 @@ class DiskWatchdogService:
                         ),
                         used_ratio=measured_ratio,
                         avail_bytes=measured_avail,
+                        sampled_at=sampled_at,
                         payload={
                             "lane_ref": lane_ref,
                             "state": state,
@@ -1521,7 +1574,9 @@ class DiskWatchdogService:
                 "[disk-watchdog] post-void backoff write FAILED — a "
                 "failing lane may re-dispatch each tick"
             )
-        measured_ratio, measured_avail = self._current_reading()
+        measured_ratio, measured_avail, sampled_at = (
+            self._current_reading()
+        )
         self._hand_off(
             self._alert_once(
                 key=("lane_start_failed", lane_ref),
@@ -1537,6 +1592,7 @@ class DiskWatchdogService:
                 ),
                 used_ratio=measured_ratio,
                 avail_bytes=measured_avail,
+                sampled_at=sampled_at,
                 payload={
                     "lane_ref": lane_ref,
                     "state": state,
@@ -1621,6 +1677,7 @@ class DiskWatchdogService:
         payload: dict,
         used_ratio: float | None = None,
         avail_bytes: int | None = None,
+        sampled_at: str | None = None,
     ) -> None:
         """NEW-1: the SAME receipt key as ``follow_through``'s DISPATCHED
         alert — a lane is announced EXACTLY ONCE whichever path fires,
@@ -1629,7 +1686,12 @@ class DiskWatchdogService:
 
         NO MEASUREMENT BY DEFAULT: the receipt carries NO disk reading
         unless the caller hands one in (``None`` renders the explicit
-        no-measurement line — never a fake ``0.0000``/``0B`` pair)."""
+        no-measurement line — never a fake ``0.0000``/``0B`` pair).
+
+        ``sampled_at`` is the ABSOLUTE stamp of the reading the receipt
+        carries (the caller's own stamp): it is what makes the rendered
+        age honest.  It rides the receipt only when the receipt carries
+        a reading — a receipt with no measurement carries no stamp."""
         await self._alert_once(
             key=(
                 tuple(payload["alert_key"])
@@ -1641,6 +1703,7 @@ class DiskWatchdogService:
             text=text,
             used_ratio=used_ratio,
             avail_bytes=avail_bytes,
+            sampled_at=sampled_at,
             payload=payload,
             cfg=self.config,
             room_key=ROOM_KEY_DISPATCH,
@@ -1865,6 +1928,7 @@ class DiskWatchdogService:
             ),
             used_ratio=verdict.used_ratio,
             avail_bytes=verdict.avail_bytes,
+            sampled_at=verdict.sampled_at,
             payload={"human_alert": result},
             cfg=self.config,
             # v2.1: the room hears the NOTICE, not every tick's receipt —
@@ -1977,6 +2041,7 @@ class DiskWatchdogService:
             text=text,
             used_ratio=verdict.used_ratio,
             avail_bytes=verdict.avail_bytes,
+            sampled_at=verdict.sampled_at,
             payload={"deleted_open": result},
             cfg=self.config,
             room_key=room_key,
@@ -2073,6 +2138,7 @@ class DiskWatchdogService:
             ),
             used_ratio=verdict.used_ratio,
             avail_bytes=verdict.avail_bytes,
+            sampled_at=verdict.sampled_at,
             payload={"owner_tap": result},
             cfg=self.config,
             # v2.1: the ROOM state is the FINDINGS — a sent notice or a new
@@ -2164,7 +2230,9 @@ class DiskWatchdogService:
         self._backstop_health_state = health.state
 
         if health.state == "red":
-            measured_ratio, measured_avail = self._current_reading()
+            measured_ratio, measured_avail, sampled_at = (
+                self._current_reading()
+            )
             self._hand_off(
                 self._alert_once(
                     key=("backstop_health", "red"),
@@ -2177,6 +2245,7 @@ class DiskWatchdogService:
                     ),
                     used_ratio=measured_ratio,
                     avail_bytes=measured_avail,
+                    sampled_at=sampled_at,
                     payload={
                         "metric": health.metric,
                         "reason": health.reason,
@@ -2188,7 +2257,9 @@ class DiskWatchdogService:
                 )
             )
         elif prev == "red":
-            measured_ratio, measured_avail = self._current_reading()
+            measured_ratio, measured_avail, sampled_at = (
+                self._current_reading()
+            )
             self._hand_off(
                 self._alert_once(
                     key=("backstop_health", "green"),
@@ -2200,6 +2271,7 @@ class DiskWatchdogService:
                     ),
                     used_ratio=measured_ratio,
                     avail_bytes=measured_avail,
+                    sampled_at=sampled_at,
                     payload={
                         "metric": health.metric,
                         "reason": "resolved",
@@ -2273,6 +2345,7 @@ class DiskWatchdogService:
                 ),
                 used_ratio=verdict.used_ratio,
                 avail_bytes=verdict.avail_bytes,
+                sampled_at=verdict.sampled_at,
                 payload={"reason": verdict.reason},
                 cfg=self.config,
                 room_key=ROOM_KEY_HEALTH,
@@ -2296,6 +2369,7 @@ class DiskWatchdogService:
                 text=refused_text,
                 used_ratio=verdict.used_ratio,
                 avail_bytes=verdict.avail_bytes,
+                sampled_at=verdict.sampled_at,
                 payload={
                     "census": decision.census,
                     "reasons": list(decision.reasons),
@@ -2325,6 +2399,7 @@ class DiskWatchdogService:
                     ),
                     used_ratio=verdict.used_ratio,
                     avail_bytes=verdict.avail_bytes,
+                    sampled_at=verdict.sampled_at,
                     payload={
                         "cap": cap,
                         "population": population,
@@ -2362,6 +2437,7 @@ class DiskWatchdogService:
                 ),
                 used_ratio=verdict.used_ratio,
                 avail_bytes=verdict.avail_bytes,
+                sampled_at=verdict.sampled_at,
                 payload={
                     "lane_ref": result.lane_ref,
                     "agent": result.agent_id,
@@ -2387,6 +2463,7 @@ class DiskWatchdogService:
                 ),
                 used_ratio=verdict.used_ratio,
                 avail_bytes=verdict.avail_bytes,
+                sampled_at=verdict.sampled_at,
                 payload={
                     "reason": result.refused_reason,
                     "mode": mode,
@@ -2595,8 +2672,8 @@ class DiskWatchdogService:
                     # own numbers (the verdict's value is only the
                     # fallback). NEVER None (the mint APIs are
                     # float/int-only) and NEVER a laundered 0.0.
-                    measured_ratio, measured_avail = self._mint_reading(
-                        sample, verdict
+                    measured_ratio, measured_avail, sampled_at = (
+                        self._mint_reading(sample, verdict)
                     )
                     if measured_ratio is None or measured_avail is None:
                         base["dispatched"] = False
@@ -2614,6 +2691,7 @@ class DiskWatchdogService:
                         ),
                         used_ratio=measured_ratio,
                         avail_bytes=measured_avail,
+                        sampled_at=sampled_at,
                     )
                     if work_verdict is None:
                         # REFUSED by the evaluator (aged_trees < 1 can
@@ -2649,8 +2727,8 @@ class DiskWatchdogService:
                 # numbers (the verdict's value is only the fallback).
                 # NEVER None (the override mint is float/int-only) and
                 # NEVER a laundered 0.0.
-                measured_ratio, measured_avail = self._mint_reading(
-                    sample, verdict
+                measured_ratio, measured_avail, sampled_at = (
+                    self._mint_reading(sample, verdict)
                 )
                 if measured_ratio is None or measured_avail is None:
                     base["dispatched"] = False
@@ -2662,6 +2740,7 @@ class DiskWatchdogService:
                 verdict = self.evaluator.mint_operator_override(
                     used_ratio=measured_ratio,
                     avail_bytes=measured_avail,
+                    sampled_at=sampled_at,
                 )
                 base["verdict"] = self._verdict_view(verdict)
                 base["authorised_by"] = str(verdict.authorised_by)
@@ -3086,7 +3165,9 @@ class DiskWatchdogService:
                 "REFUSING to mint a second row (the existing backstop is "
                 "presumed live)"
             )
-            measured_ratio, measured_avail = self._current_reading()
+            measured_ratio, measured_avail, sampled_at = (
+                self._current_reading()
+            )
             await self._alert_once(
                 key=("backstop_scan_unreadable",),
                 severity="critical",
@@ -3099,6 +3180,7 @@ class DiskWatchdogService:
                 ),
                 used_ratio=measured_ratio,
                 avail_bytes=measured_avail,
+                sampled_at=sampled_at,
                 payload={"action": "mint-refused-scan-unreadable"},
                 cfg=self.config,
                 room_key=ROOM_KEY_HEALTH,
@@ -3129,7 +3211,9 @@ class DiskWatchdogService:
             error,
         )
         try:
-            measured_ratio, measured_avail = self._current_reading()
+            measured_ratio, measured_avail, sampled_at = (
+                self._current_reading()
+            )
             await self._alert_once(
                 key=("backstop_start_failed",),
                 severity="caution",
@@ -3143,6 +3227,7 @@ class DiskWatchdogService:
                 ),
                 used_ratio=measured_ratio,
                 avail_bytes=measured_avail,
+                sampled_at=sampled_at,
                 payload={
                     "source_id": source_id,
                     "context": context,
@@ -3191,12 +3276,19 @@ class DiskWatchdogService:
 
     # ── alerts helper ───────────────────────────────────────────────────
 
-    def _current_reading(self) -> tuple[float | None, int | None]:
-        """The sampler's CURRENT REAL READING — ``(ratio, avail)``.
+    def _current_reading(self) -> tuple[float | None, int | None, str | None]:
+        """The sampler's CURRENT REAL READING — ``(ratio, avail, sampled_at)``.
 
         ONE helper for every notice that IS about disk state: it reads
         the sampler's newest sample (``self.sampler.last_sample``) and
-        returns ``(None, None)`` when there is NO sample.
+        returns ``(None, None, None)`` when there is NO sample.
+
+        The THIRD element is the reading's ABSOLUTE stamp (the sample's
+        own ``ts``) — THE SOURCE OF THE AGE: a notice that carries a
+        reading must also carry HOW OLD that reading is (a bare number
+        could be seconds old or hours old).  It is NEVER a computed age
+        (an age describes the moment it was taken, not the moment it is
+        read).
 
         House rule ``watchdog-01-zero-sample-is-no-sample``: a
         ``0.0000``/``0B`` pair is an EMPTY read, NEVER a healthy volume
@@ -3206,42 +3298,78 @@ class DiskWatchdogService:
         """
         sample = getattr(self.sampler, "last_sample", None)
         if sample is None:
-            return None, None
+            return None, None, None
         ratio = getattr(sample, "used_ratio", None)
         avail = getattr(sample, "avail_bytes", None)
         if ratio is None or avail is None:
-            return None, None
+            return None, None, None
         try:
-            return float(ratio), int(avail)
+            return float(ratio), int(avail), _sample_stamp(sample)
         except (TypeError, ValueError):  # noqa: BLE001 — an unreadable
-            return None, None  # reading is NO reading, never a zero
+            return None, None, None  # reading is NO reading, never a zero
+
+    def _now_epoch(self) -> float:
+        """The service's wall clock (the "now" an age is derived from).
+
+        It is the same source the alerter's default clock uses, so the
+        service's own wording and the alerter's rendered body describe
+        ONE reading with ONE age.  It is a separate attribute so a test
+        can pin it.
+        """
+        return float(self._clock())
+
+    def _measurement_age_fragment(self, sampled_at: str | None) -> str:
+        """The measured-age fragment for the service's OWN wording.
+
+        THE SAME vocabulary the alerter renders (one helper, one truth):
+        the age is derived AT RENDER TIME from the reading's ABSOLUTE
+        stamp, so the wording never prints a bare number that could be
+        minutes or hours old.  An unknown age is SAID (never read as
+        current).
+        """
+        from .alerts import derive_measurement_age
+
+        fragment, _stale = derive_measurement_age(
+            sampled_at, now_epoch=self._now_epoch(), cfg=self.config
+        )
+        return fragment
 
     def _mint_reading(
         self, sample: Sample | None, verdict: ReclaimVerdict | None
-    ) -> tuple[float | None, int | None]:
+    ) -> tuple[float | None, int | None, str | None]:
         """The REAL reading a MINT must carry — the fresh SAMPLE first.
 
-        The verdict's value is only the FALLBACK (the verdict may predate
-        the fresh tick).  NEVER a fabricated zero and NEVER a None handed
-        to a float-only mint API: a missing measurement is refused by the
-        caller (fail-closed), not laundered.
+        ``(ratio, avail, sampled_at)``: the verdict's value is only the
+        FALLBACK (the verdict may predate the fresh tick).  NEVER a
+        fabricated zero and NEVER a None handed to a float-only mint API:
+        a missing measurement is refused by the caller (fail-closed),
+        not laundered.
+
+        The stamp is the ABSOLUTE stamp of the reading that is actually
+        carried: the fresh sample's own ``ts`` (the normal case), or the
+        verdict's stamp when the verdict's reading is the fallback.  It
+        is NEVER a computed age.
         """
         if sample is not None:
             ratio = getattr(sample, "used_ratio", None)
             avail = getattr(sample, "avail_bytes", None)
             if ratio is not None and avail is not None:
                 try:
-                    return float(ratio), int(avail)
+                    return float(ratio), int(avail), _sample_stamp(sample)
                 except (TypeError, ValueError):  # noqa: BLE001 — unreadable
-                    return None, None
+                    return None, None, None
         ratio = getattr(verdict, "used_ratio", None)
         avail = getattr(verdict, "avail_bytes", None)
         if ratio is None or avail is None:
-            return None, None
+            return None, None, None
         try:
-            return float(ratio), int(avail)
+            return (
+                float(ratio),
+                int(avail),
+                str(getattr(verdict, "sampled_at", "") or "") or None,
+            )
         except (TypeError, ValueError):  # noqa: BLE001 — an unreadable
-            return None, None  # reading is NO reading, never a zero
+            return None, None, None  # reading is NO reading, never a zero
 
     async def _alert_once(
         self, *, key: tuple, severity: str, state: str, text: str,
@@ -3249,6 +3377,7 @@ class DiskWatchdogService:
         cfg: WatchdogConfig,
         room_key: str | None = None, room_state: str | None = None,
         room_mute: bool = False,
+        sampled_at: str | None = None,
     ) -> None:
         """Emit an alert with a bounded PER-KEY dedupe (repeated
         identical refusals alert once per key per ``REFUSAL_DEDUPE_S``).
@@ -3266,6 +3395,14 @@ class DiskWatchdogService:
         ``avail_bytes`` may be ``None`` — the notice then carries NO disk
         reading and the alerter renders it EXPLICITLY (never a fake
         ``0.0000``/``0B`` pair that would read as a healthy volume).
+
+        ``sampled_at`` is the ABSOLUTE stamp of the reading THIS notice
+        carries (the sample's own naive-UTC ISO-8601 ``ts``): it is what
+        makes the rendered age honest — the age is derived AT RENDER TIME
+        from the stamp, so a notice says how old its reading is instead of
+        printing a bare number that could be minutes or hours old.  A
+        no-measurement notice carries NO stamp (the absence stays
+        absent).
         """
         import time as _time
 
@@ -3291,6 +3428,7 @@ class DiskWatchdogService:
             room_key=room_key,
             room_state=room_state,
             room_mute=room_mute,
+            sampled_at=sampled_at,
         )
 
     def _maybe_alert_level_transition(self, verdict: ReclaimVerdict) -> None:
@@ -3310,8 +3448,11 @@ class DiskWatchdogService:
 
         A NO-MEASUREMENT verdict is a LOUD FAILURE STATE: the measured
         fields render NO number at all (a "0.0% used, 0B avail" reading
-        would read as healthy AND as disk-full). The MEASURED wording is
-        byte-identical to the historical formula.
+        would read as healthy AND as disk-full).  The MEASURED wording
+        keeps the historical formula AND carries the reading's AGE (a
+        bare percentage could be seconds old or hours old — the age is
+        derived AT RENDER TIME from the verdict's ABSOLUTE stamp, through
+        the SAME vocabulary the alerter renders).
         """
         new_level = str(getattr(verdict, "level", "none") or "none")
         old_level = self._last_alert_level
@@ -3326,7 +3467,8 @@ class DiskWatchdogService:
         else:
             measurement_text = (
                 f"{verdict.used_ratio * 100:.1f}% used, "
-                f"{verdict.avail_bytes}B avail"
+                f"{verdict.avail_bytes}B avail "
+                f"{self._measurement_age_fragment(verdict.sampled_at)}"
             )
         try:
             self._hand_off(
@@ -3342,6 +3484,7 @@ class DiskWatchdogService:
                     ),
                     used_ratio=verdict.used_ratio,
                     avail_bytes=verdict.avail_bytes,
+                    sampled_at=verdict.sampled_at,
                     payload={"level_from": old_level, "level_to": new_level},
                     cfg=self.config,
                     room_key=ROOM_KEY_VERDICT,

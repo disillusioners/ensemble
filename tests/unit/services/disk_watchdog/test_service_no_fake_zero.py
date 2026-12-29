@@ -9,6 +9,13 @@ alerter ``used_ratio=0.0`` / ``avail_bytes=0`` at NINETEEN call sites, so
 a notice that carried NO disk measurement rendered as a HEALTHY-LOOKING
 ZERO.
 
+THE AGE RIDES WITH THE READING (R3): a measurement's AGE is part of the
+fact — a bare ``used_ratio=0.6423`` could be seconds old or hours old.
+Every measurement-bearing notice the service emits now carries the
+reading's ABSOLUTE stamp, so the alerter renders HOW OLD the reading is
+(never a bare number, never an unknown age dressed as current).  The
+no-measurement notices carry NO reading AND no age.
+
 PINS
 ----
 * **P1** — no rendered notice body carries a fake zero (no
@@ -19,12 +26,13 @@ PINS
   it still says "census DISABLED", keeps its text / severity / alert key
   / once-per-arm cadence, and now carries the NO-MEASUREMENT line.
 * **P3** — a measurement-bearing notice carries the sampler's REAL
-  reading (the expected line is REBUILT from the historical formula,
-  never copied from today's output).
+  reading AND the reading's AGE (the expected line is REBUILT from the
+  historical formula, never copied from today's output).
 * **P4** — the STALLED notice and the two no-sample notices carry NO
-  measurement.
+  measurement AND no age.
 * **P5** — a no-measurement VERDICT carries None (never 0.0) and reads
-  as a LOUD failure state; the MEASURED transition wording is unchanged.
+  as a LOUD failure state; the MEASURED transition wording is unchanged
+  (and carries the age).
 * **P6** — the run_now path where the statvfs FAILS and the ring is
   empty produces the loud no-measurement verdict and NO dispatch (the
   fail-closed posture survives).
@@ -44,12 +52,18 @@ import io
 import pathlib
 import tokenize
 from dataclasses import replace
+from datetime import datetime, timezone
 
 import pytest
 from sqlmodel import Session, select
 
 from daemon.models.disk_watchdog import DiskWatchdogAlert
-from daemon.services.disk_watchdog.alerts import Alerter
+from daemon.services.disk_watchdog.alerts import (
+    AGE_FRAGMENT_FRESH,
+    AGE_FRAGMENT_STALE,
+    AGE_FRAGMENT_UNKNOWN,
+    Alerter,
+)
 from daemon.services.disk_watchdog.evaluator import (
     KIND_DISK_CLEANUP,
     Evaluator,
@@ -67,26 +81,55 @@ from .test_run_now import _FencesWithProbe, _stub_stage_tree_census
 REAL_RATIO = 0.6423
 REAL_AVAIL = 88298385408
 
+#: The pinned "now" for the age-bearing pins — the alerter's render
+#: clock is pinned to it, so the age derived from a reading's ABSOLUTE
+#: stamp is deterministic.
+NOW = 1_800_000_000.0
+
+#: The rendered age-fragment PREFIXES (the shapes the measurement
+#: vocabulary owns): a notice carries an age iff its body carries one of
+#: these — a no-measurement notice carries NONE.
+_AGE_PREFIXES = (
+    AGE_FRAGMENT_FRESH.split("{", 1)[0],
+    AGE_FRAGMENT_STALE.split("{", 1)[0],
+    AGE_FRAGMENT_UNKNOWN,
+)
+
+
+def _carries_age(body: str) -> bool:
+    """Does this rendered body carry a MEASURED-AGE fragment?"""
+    return any(prefix in body for prefix in _AGE_PREFIXES)
+
 
 # ── the fixtures ────────────────────────────────────────────────────────
 
 
-def _alerter(engine) -> Alerter:
+def _alerter(engine, *, now: float | None = None) -> Alerter:
     """A REAL Alerter with every SURFACE stubbed out — these pins read
     the RENDERED BODY (the persisted row's message), not the room /
-    anomaly / watcher fan-out."""
+    anomaly / watcher fan-out.
+
+    ``now`` PINS the render clock: the age is derived AT RENDER TIME
+    from the reading's ABSOLUTE stamp, so a pinned clock makes the
+    rendered age deterministic.
+    """
+
     async def _noop(*_a, **_k):
         return {"ok": True}
 
+    kwargs = {} if now is None else {"clock": (lambda: now)}
     return Alerter(
         engine,
         anomaly_reporter_provider=lambda: None,
         room_message_provider=lambda: None,
         enqueue_message_provider=_noop,
+        **kwargs,
     )
 
 
-def _service(engine, *, job_service=None, live_rows=None) -> DiskWatchdogService:
+def _service(
+    engine, *, job_service=None, live_rows=None, now: float | None = None
+) -> DiskWatchdogService:
     """A composed service with the REAL alerter (bodies are rendered
     and persisted) and the census seam pinned."""
     from daemon.services.disk_watchdog.actuation import Actuator
@@ -111,7 +154,7 @@ def _service(engine, *, job_service=None, live_rows=None) -> DiskWatchdogService
         evaluator=ev,
         fences=fences,
         actuator=actuator,
-        alerter=_alerter(engine),
+        alerter=_alerter(engine, now=now),
         ensure_backstop=False,
         skill_head_guard_required=False,
     )
@@ -158,6 +201,36 @@ async def _drain(svc) -> None:
 
 def _sample(used_ratio: float, avail_bytes: int) -> Sample:
     return make_sample(used_ratio=used_ratio, avail_bytes=avail_bytes)
+
+
+def _stamp(age_s: float) -> str:
+    """The naive-UTC ISO-8601 stamp of a reading taken ``age_s`` ago.
+
+    The shape mirrors the sampler's own stamp
+    (``datetime.now(timezone.utc).replace(tzinfo=None).isoformat()``).
+    """
+    return (
+        datetime.fromtimestamp(NOW - age_s, tz=timezone.utc)
+        .replace(tzinfo=None)
+        .isoformat()
+    )
+
+
+def _sample_at(age_s: float, used_ratio: float, avail_bytes: int) -> Sample:
+    """A sample stamped ``age_s`` seconds before the pinned NOW.
+
+    The stamp is the reading's ABSOLUTE stamp — the source of the age
+    the alerter derives at render time.
+    """
+    size = 100_000_000_000  # 100 GB (matches make_sample)
+    return Sample(
+        mount="/",
+        ts=_stamp(age_s),
+        size_bytes=size,
+        used_bytes=int(size * used_ratio),
+        avail_bytes=avail_bytes,
+        used_ratio=used_ratio,
+    )
 
 
 def _failing_statvfs(mount, *, clock=None):
@@ -320,6 +393,10 @@ async def test_pin2a_the_census_disabled_notice_is_untouched(engine):
     assert "used_ratio=" not in body
     assert "avail=" not in body
     assert row.payload.get("measurement") == "none"
+    # A notice with NO reading carries NO age either (the absence stays
+    # absent — the census notice is otherwise UNTOUCHED).
+    assert not _carries_age(body)
+    assert row.payload.get("sampled_at") is None
 
     # The ONCE-per-arm cadence survives (a second call says nothing).
     svc._notice_stage_tree_disabled()
@@ -335,21 +412,40 @@ async def test_pin3a_a_measurement_bearing_notice_carries_the_real_reading(
     engine,
 ):
     """A notice that IS about disk state carries the sampler's CURRENT
-    REAL READING — byte-identical to the historical format."""
-    svc = _service(engine)
+    REAL READING AND THE READING'S AGE — the expected line is REBUILT
+    from the historical formula plus the age fragment.
+
+    The age rides WITH the reading: a bare ``used_ratio=0.6423`` could
+    be seconds old or hours old, so the notice says how old it is.  The
+    plumbing supplies the reading's ABSOLUTE stamp, so the age is never
+    UNKNOWN (an unknown age would read as "current" to a reader).
+    """
+    svc = _service(engine, now=NOW)
     svc.bind_loop(asyncio.get_running_loop())
-    svc.sampler.preload([_sample(REAL_RATIO, REAL_AVAIL)])
+    svc.sampler.preload([_sample_at(37.0, REAL_RATIO, REAL_AVAIL)])
 
     svc._alert_lane_unknown("lane-x", None, detail="the row is unreadable")
     await _drain(svc)
 
     body = _body_with(engine, "outcome is UNKNOWN")
-    # The expected line is REBUILT from the historical formula.
-    expected_line = f"Observed: used_ratio={REAL_RATIO:.4f}, avail={REAL_AVAIL}B."
+    # The expected line is REBUILT from the historical formula + the age.
+    expected_line = (
+        f"Observed: used_ratio={REAL_RATIO:.4f}, avail={REAL_AVAIL}B "
+        "(sampled 37s ago)."
+    )
     assert expected_line in body
     assert "used_ratio=0.6423" in body
     assert "avail=88298385408B" in body
     assert "no disk measurement" not in body
+    # The BARE historical line (the reading with no age) is GONE.
+    assert (
+        f"Observed: used_ratio={REAL_RATIO:.4f}, avail={REAL_AVAIL}B."
+        not in body
+    )
+    # The age is KNOWN (the plumbing supplied the reading's stamp) and it
+    # is the RIGHT age (37 s before the pinned now).
+    assert "age unknown" not in body
+    assert _carries_age(body)
 
 
 # ── P4 — the NO-MEASUREMENT notices ─────────────────────────────────────
@@ -358,7 +454,7 @@ async def test_pin3a_a_measurement_bearing_notice_carries_the_real_reading(
 @pytest.mark.asyncio
 async def test_pin4a_the_stalled_notice_carries_no_measurement(engine):
     """The STALLED notice carries NO measurement (its reading is STALE
-    and must not read as current)."""
+    and must not read as current) — and NO age."""
     svc = _service(engine)
     svc.bind_loop(asyncio.get_running_loop())
     svc.sampler.preload([_sample(REAL_RATIO, REAL_AVAIL)])
@@ -369,6 +465,7 @@ async def test_pin4a_the_stalled_notice_carries_no_measurement(engine):
     assert "no disk measurement" in body
     assert "used_ratio=" not in body
     assert "avail=" not in body
+    assert not _carries_age(body)
 
 
 @pytest.mark.usefixtures("gauge_roster_isolated")
@@ -394,6 +491,7 @@ async def test_pin4b_the_boot_blind_notice_carries_no_measurement(
     assert "no disk measurement" in body
     assert "used_ratio=" not in body
     assert "avail=" not in body
+    assert not _carries_age(body)
 
 
 @pytest.mark.asyncio
@@ -410,6 +508,7 @@ async def test_pin4c_the_no_sample_notice_carries_no_measurement(engine):
     assert "no disk measurement" in body
     assert "used_ratio=" not in body
     assert "avail=" not in body
+    assert not _carries_age(body)
 
 
 # ── P5 — a no-measurement VERDICT is a LOUD failure state ───────────────
@@ -435,9 +534,14 @@ async def test_pin5b_the_level_transition_reads_loud_without_a_measurement(
 ):
     """``_maybe_alert_level_transition`` renders the LOUD no-measurement
     wording (NO number) and never crashes on None — while the MEASURED
-    wording stays byte-identical to the historical formula."""
-    svc = _service(engine)
+    wording keeps the historical formula AND carries the reading's age
+    (a bare percentage could be seconds old or hours old)."""
+    svc = _service(engine, now=NOW)
     svc.bind_loop(asyncio.get_running_loop())
+    # The service's own clock is pinned to the same "now" the alerter
+    # renders with — so the transition's wording and the rendered body
+    # describe ONE reading with ONE age.
+    svc._clock = lambda: NOW
 
     blind = replace(_measured_verdict(), used_ratio=None, avail_bytes=None)
     svc._last_alert_level = "none"
@@ -451,10 +555,13 @@ async def test_pin5b_the_level_transition_reads_loud_without_a_measurement(
     assert "0.0% used" not in body
     assert "0B avail" not in body
     assert "no disk measurement" in body
+    # A LOUD no-measurement verdict carries NO age either.
+    assert not _carries_age(body)
 
     # The MEASURED transition keeps the historical bytes (rebuilt from
-    # the historical formula, never copied from today's output).
-    measured = _measured_verdict()
+    # the historical formula, never copied from today's output) and
+    # carries the age.
+    measured = _measured_verdict(sampled_at=_stamp(37.0))
     svc._last_alert_level = "none"
     svc._maybe_alert_level_transition(measured)
     await _drain(svc)
@@ -464,10 +571,11 @@ async def test_pin5b_the_level_transition_reads_loud_without_a_measurement(
     expected = (
         f"disk watchdog verdict none → cap — "
         f"{measured.used_ratio * 100:.1f}% used, "
-        f"{measured.avail_bytes}B avail"
+        f"{measured.avail_bytes}B avail (sampled 37s ago)"
     )
     assert expected in measured_bodies[1]
     assert "NO MEASUREMENT" not in measured_bodies[1]
+    assert _carries_age(measured_bodies[1])
 
 
 # ── P6 — the blind run_now: loud, and NO dispatch ──────────────────────
