@@ -662,10 +662,10 @@ SEAL_C9_NAME = "SEAL_C9_ROW_PATH"
 # through tests/unit/_prompt_artifact_baseline_prop.py — stdlib only, no
 # daemon package import).  A roster add/retire leaves the leg GREEN until
 # the baseline is re-stamped; a DROPPED row (MISSING) or an EXTRA stamped row
-# REDs, naming the path.  The BASELINE count is pinned
-# (EXPECTED_BASELINE_ROWS) because the manifest is a versioned artifact; the
-# seal set carries no count literal because it is cross-checked against an
-# independent partition.
+# REDs, naming the path.  Neither the baseline leg nor the seal leg
+# carries a row-count literal: the baseline is a runtime-derived path-set
+# property and the seal set is cross-checked against an independent
+# partition.
 SONIC_ARTIFACTS = ("soul.md", "rule.md", "workflow.md", "tools_note.md")
 SONIC_BASELINE_PATHS = tuple(
     f"agents/{agent}/{artifact}"
