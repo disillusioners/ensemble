@@ -183,7 +183,7 @@ def statvfs_sample(mount: str, *, clock: Callable[[], str] | None = None) -> Sam
         raise DegenerateStatvfsError(mount, "f_blocks", blocks)
     if size_bytes <= 0:
         raise DegenerateStatvfsError(mount, "size_bytes", size_bytes)
-    used_ratio = used_bytes / size_bytes if size_bytes > 0 else 0.0
+    used_ratio = used_bytes / size_bytes
     ts = clock() if clock is not None else storage.now_iso()
     return Sample(
         mount=mount,
