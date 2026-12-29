@@ -1,23 +1,24 @@
-"""Empress_Love — the Emperor's arming flag (managed key + L5 cache + policy).
+"""Empress_Lovely_Care — the Emperor's arming flag (managed key + L5 cache + policy).
 
-``Empress_Love`` is a SWITCH, not a persona: while it is OFF the Empress
+``Empress_Lovely_Care`` is a SWITCH, not a persona: while it is OFF the Empress
 holds none of the authorizations, and while it is ON it holds exactly the
 authorizations the policy text spells out (see :func:`render_on_text`).
 
-THE FLAG IS A MANAGED KEY (``empress_love.enabled``) WITH A DB TIER. The
+THE FLAG IS A MANAGED KEY (``empress_lovely_care.enabled``) WITH A DB TIER. The
 trust boundary is the point: the DB settings tier is AGENT-WRITABLE, so
 the two operator-only fences carry the weight —
 
 * the agent ``settings_set`` / ``settings_clear`` TOOLS refuse the key
-  (``EMPRESS_LOVE_OPERATOR_ONLY``) before they touch the service, and
-* with auth OFF the ``PUT /daemon/empress_love.enabled`` ARM route is
-  refused (``EMPRESS_LOVE_AUTH_OFF_REFUSED``), so under auth-off the
+  (``EMPRESS_LOVELY_CARE_OPERATOR_ONLY``) before they touch the service, and
+* with auth OFF the ``PUT /daemon/empress_lovely_care.enabled`` ARM route is
+  refused (``EMPRESS_LOVELY_CARE_AUTH_OFF_REFUSED``), so under auth-off the
   env file is the ONLY arm path.
 
-The env tier is the EXACT mixed-case name ``Empress_Love`` — the
-resolver reads ``os.environ`` VERBATIM, so there is NO ``EMPRESS_LOVE``
-alias and NO upper-casing: an upper-snake spelling is simply an absent
-variable (⇒ the default tier, OFF).
+The env tier is the EXACT mixed-case name ``Empress_Lovely_Care`` — the
+resolver reads ``os.environ`` VERBATIM, so there is NO ``EMPRESS_LOVELY_CARE``
+alias, NO legacy alias for the pre-rename spelling and NO upper-casing:
+any other spelling (an upper-snake one, or the name this flag carried
+before the rename) is simply an absent variable (⇒ the default tier, OFF).
 
 THE RESOLVED-STATE CACHE (L5). "Read per consult" must NOT be a
 synchronous DB read per consult (``SettingsService.get_overrides`` opens
@@ -27,7 +28,7 @@ state is cached in-process and invalidated by the settings WRITE path
 synchronously inside ``set_override`` / ``clear_override`` AFTER the
 commit — i.e. on the WRITER's thread):
 
-* a write to ``empress_love.enabled`` takes effect on the NEXT consult —
+* a write to ``empress_lovely_care.enabled`` takes effect on the NEXT consult —
   no restart, no deploy;
 * the flag SURVIVES a restart — the boot re-verify re-reads the tiers
   and never overwrites a stored value.
@@ -70,11 +71,11 @@ logger = logging.getLogger(__name__)
 
 #: The EXACT mixed-case env var — the operator's arm switch. The
 #: settings resolver reads ``os.environ`` VERBATIM: there is NO
-#: upper-snake alias and NO case folding.
-ENV_VAR = "Empress_Love"
+#: upper-snake alias, NO legacy alias and NO case folding.
+ENV_VAR = "Empress_Lovely_Care"
 
 #: The managed key — the DB tier and the env tier live under it.
-MANAGED_KEY = "empress_love.enabled"
+MANAGED_KEY = "empress_lovely_care.enabled"
 
 # ── the source vocabulary (a closed set) ─────────────────────────────────
 SOURCE_DB = "db"
@@ -142,9 +143,9 @@ def _times_word(count: int) -> str:
 #: The ON-state policy prose, block by block — the text the context
 #: builder renders (wave 2 consumes :func:`render_on_text`).
 POLICY_BLOCKS: tuple[str, ...] = (
-    "## Empress_Love",
+    "## Empress_Lovely_Care",
     (
-        "Empress_Love is ON — my Emperor armed it. While it is on I am the "
+        "Empress_Lovely_Care is ON — my Emperor armed it. While it is on I am the "
         "Empress: I keep caring for Empyrea's development while the Emperor "
         "wanders or sleeps."
     ),
@@ -155,7 +156,7 @@ POLICY_BLOCKS: tuple[str, ...] = (
         f"most {_times_word(PROMOTE_MAX_PER_6H)} in {PROMOTE_WINDOW_SHORT_H} "
         f"hours and {_times_word(PROMOTE_MAX_PER_24H)} in "
         f"{PROMOTE_WINDOW_LONG_H} hours. The receipt says: authorized by "
-        "Empress_Love=true (operator-set)."
+        "Empress_Lovely_Care=true (operator-set)."
     ),
     (
         "- Change one allow-listed operational environment key (today only "
@@ -176,7 +177,7 @@ POLICY_BLOCKS: tuple[str, ...] = (
         "- demolishing schemas or running destructive migrations;\n"
         "- any high-cost or high-blast-radius action."
     ),
-    "I never arm Empress_Love myself; arming is the Emperor's act.",
+    "I never arm Empress_Lovely_Care myself; arming is the Emperor's act.",
 )
 
 
@@ -193,7 +194,7 @@ def render_on_text() -> str:
 def render_off_text() -> str:
     """The OFF-state policy text — one line, no trailing newline."""
     return (
-        "Empress_Love is OFF — the operator disarmed it; none of its "
+        "Empress_Lovely_Care is OFF — the operator disarmed it; none of its "
         "authorizations apply."
     )
 
@@ -208,7 +209,7 @@ def render_unreadable_text() -> str:
     consumer must be able to tell them apart.
     """
     return (
-        "Empress_Love could not be read — treated as OFF until it "
+        "Empress_Lovely_Care could not be read — treated as OFF until it "
         "resolves; none of its authorizations apply."
     )
 
@@ -252,7 +253,7 @@ async def _resolve_state() -> FlagState:
         # config_path=None key) — fail CLOSED rather than report a tier
         # this module does not model.
         logger.warning(
-            "[Empress_Love] unexpected resolve source=%s — failing closed",
+            "[Empress_Lovely_Care] unexpected resolve source=%s — failing closed",
             raw_source,
         )
         return FlagState(False, SOURCE_UNREADABLE, f"unexpected-source:{raw_source}")
@@ -269,7 +270,7 @@ def _log_unreadable(detail: str) -> None:
     if _unreadable_latched:
         return
     _unreadable_latched = True
-    logger.warning("[Empress_Love] switch_unreadable %s", detail)
+    logger.warning("[Empress_Lovely_Care] switch_unreadable %s", detail)
 
 
 def _record_observation(
@@ -322,13 +323,13 @@ def _record_observation(
     _pending_subject = None
     if previous is None:
         if arm_at_boot and state.enabled:
-            logger.warning("[Empress_Love] ARMED source=%s subject=%s", state.source, who)
+            logger.warning("[Empress_Lovely_Care] ARMED source=%s subject=%s", state.source, who)
         return was_transition
     if previous.enabled == state.enabled:
         # A no-op re-read is NOT an arm/disarm.
         return was_transition
     logger.warning(
-        "[Empress_Love] %s source=%s subject=%s",
+        "[Empress_Lovely_Care] %s source=%s subject=%s",
         "ARMED" if state.enabled else "DISARMED",
         state.source,
         who,
@@ -343,7 +344,7 @@ def _notify_state_callbacks(state: FlagState) -> None:
             callback(state)
         except Exception as exc:  # noqa: BLE001 — a subscriber never breaks the read
             logger.warning(
-                "[Empress_Love] state callback failed (%s)",
+                "[Empress_Lovely_Care] state callback failed (%s)",
                 type(exc).__name__,
             )
 
@@ -351,8 +352,8 @@ def _notify_state_callbacks(state: FlagState) -> None:
 # ── the public surface ───────────────────────────────────────────────────
 
 
-async def is_empress_love_enabled() -> FlagState:
-    """Whether Empress_Love is armed — PER CONSULT (L5 cache).
+async def is_empress_lovely_care_enabled() -> FlagState:
+    """Whether Empress_Lovely_Care is armed — PER CONSULT (L5 cache).
 
     A warm cache is served as-is; a cold (or invalidated) cache is
     populated by ONE off-loop resolve. Never raises: an unreadable state
@@ -458,7 +459,7 @@ def _on_override_changed(key: str) -> None:
     invalidate_cache()
     _pending_subject = _read_row_subject() or "override-write"
     logger.info(
-        "[Empress_Love] override changed for %s — the cache is invalidated "
+        "[Empress_Lovely_Care] override changed for %s — the cache is invalidated "
         "(the next consult re-resolves)",
         MANAGED_KEY,
     )
@@ -493,7 +494,7 @@ def bind_settings_service(service: Any) -> None:
     if not callable(register):
         _cache_disabled = True
         logger.warning(
-            "[Empress_Love] the settings service exposes no "
+            "[Empress_Lovely_Care] the settings service exposes no "
             "register_override_changed_callback — the CACHE IS DISABLED: "
             "the flag is re-resolved on EVERY consult (no stale bound, no "
             "restart needed)"
@@ -504,7 +505,7 @@ def bind_settings_service(service: Any) -> None:
     except Exception as exc:  # noqa: BLE001 — defensive wiring
         _cache_disabled = True
         logger.warning(
-            "[Empress_Love] override-changed callback registration failed "
+            "[Empress_Lovely_Care] override-changed callback registration failed "
             "(%s) — the CACHE IS DISABLED: the flag is re-resolved on EVERY "
             "consult (no stale bound, no restart needed)",
             type(exc).__name__,
@@ -566,7 +567,7 @@ async def reverify_at_boot() -> FlagState:
     _cache = state
     _unreadable_latched = False
     logger.info(
-        "[Empress_Love] boot resolve source=%s enabled=%s",
+        "[Empress_Lovely_Care] boot resolve source=%s enabled=%s",
         source,
         enabled,
     )
@@ -610,7 +611,7 @@ __all__ = [
     "bind_settings_service",
     "cached_flag_state",
     "invalidate_cache",
-    "is_empress_love_enabled",
+    "is_empress_lovely_care_enabled",
     "register_state_callback",
     "render_off_text",
     "render_on_text",
