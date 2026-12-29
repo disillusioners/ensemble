@@ -220,8 +220,10 @@ No CHANGELOG entry was written for this rename — that is the CUT lane's job.
   subject; and 46 dated historical citations ("Empress_Love wave 3 Part 4 lane, 2026-12-26",
   "cherry-pick ac03d41e5", the old worktree path). The dated citations were TRUE THEN — renaming
   them would make history false. A blind find/replace would have flattened all of these.
-  RE-DERIVED (fix round): `git grep -nP '(?i)empress[_-]love(?!ly)' -- . ':!.agents' ':!CHANGELOG.md'`
-  = 87 lines. TWO MEASUREMENT NOTES, both load-bearing: (i) the negative lookahead is REQUIRED —
+  RE-DERIVED (fix round): `git grep -nP '(?i)empress[_-]love(?!ly)' -- . ':!.agents' ':!CHANGELOG.md' ':!docs'`
+  = 87 CODE lines. DOCS ARE EXCLUDED ON PURPOSE: the runbook's R2 dual-spelling warning necessarily
+  names the three old event names, so the DOC-INCLUSIVE count at the tip is 91 = 87 (code) + 4 (docs).
+  TWO MEASUREMENT NOTES, both load-bearing: (i) the negative lookahead is REQUIRED —
   the NEW name CONTAINS the old one as a substring ("Empress_Lovely_Care" begins with "Empress_Love",
   "empress_lovely_care" with "empress_love"), so a plain substring count over-reports; (ii) the
   pattern is case-insensitive and covers `empress_love`/`empress-love` only — it does NOT match the
@@ -293,11 +295,15 @@ interpreter = the shared checkout's venv used read-only, environment scrubbed of
    and assert that `is_empress_arm` is True for a PendingOp carrying EITHER basis (and False for
    `nonce`).
 4. The rename's surface, re-measured at the tip (a NEW name contains the old one as a substring, so
-   the old-name count MUST exclude the `ly` continuation):
-     git grep -oP 'Empress_Love(?!ly)' -- . ':!.agents' ':!CHANGELOG.md' | wc -l   # 52
-     git grep -oP 'empress_love(?!ly)' -- . ':!.agents' ':!CHANGELOG.md' | wc -l   # 29
-     git grep -oP 'EMPRESS_LOVE(?!LY)' -- . ':!.agents' ':!CHANGELOG.md' | wc -l   # 0
-     git grep -oP 'empress-love(?!ly)' -- . ':!.agents' ':!CHANGELOG.md' | wc -l   # 8
+   the old-name count MUST exclude the `ly` continuation). DOCS ARE EXCLUDED (`:!docs`) so these
+   recipes are DRIFT-PROOF against future doc edits — the runbook's R2 dual-spelling warning
+   necessarily names the old spellings, so a doc-inclusive count would move for a
+   documentation-only reason:
+     git grep -oP 'Empress_Love(?!ly)' -- . ':!.agents' ':!CHANGELOG.md' ':!docs' | wc -l   # 52
+     git grep -oP 'empress_love(?!ly)' -- . ':!.agents' ':!CHANGELOG.md' ':!docs' | wc -l   # 29
+     git grep -oP 'EMPRESS_LOVE(?!LY)' -- . ':!.agents' ':!CHANGELOG.md' ':!docs' | wc -l   # 0
+     git grep -oP 'empress-love(?!ly)' -- . ':!.agents' ':!CHANGELOG.md' ':!docs' | wc -l   # 8
+   RE-VERIFIED at the tip with the corrected recipes: they reproduce 52 / 29 / 0 / 8 exactly.
    Every remaining hit is classified in Known risks.
 5. The three lockstep context-kind sites must agree:
      git grep -n 'empress_lovely_care' -- daemon/persistence.py daemon/services/context_block.py
@@ -314,8 +320,23 @@ interpreter = the shared checkout's venv used read-only, environment scrubbed of
    `limits.disk_watchdog_`); the registry carries exactly 15 such keys at BOTH base (1c43437ef) and
    tip, and the test's LOCKED literal (tests/unit/services/test_system_locked_settings_unit.py:49-65)
    holds the same 15 entries. So the pin is 15 -> 15 and NEVER MOVED — only the prose number was
-   wrong (and the test's NAME still says "fourteen", a stale label the assertion does not use).
+   wrong. The stale "fourteen" is in TWO places, and BOTH PRE-EXIST AT BASE (the base file already
+   said "fourteen" over a 15-entry `LOCKED` literal): the module docstring at
+   tests/unit/services/test_system_locked_settings_unit.py:5 AND the function name
+   `test_locked_set_is_exactly_the_fourteen_disk_watchdog_keys` at :73. The commission neither
+   introduced nor moved them, and the guarded assertion is byte-unchanged. NOT renamed here — that
+   is a code change this text-only round is not authorised to make.
    Re-derive: `.venv/bin/python -c "import re;print(len(re.findall(r'ManagedKeySpec\(\s*key=\"', open('daemon/services/settings_service.py').read())))"`.
+8. THE INDEPENDENT RE-VERIFY (sonic-tester, fresh instance) — the test evidence of record:
+   - BASE `1c43437ef` pack `test/packs/empress_love_unit_test.sh`: 8 failed / 891 passed / 1 skipped (154.42s), exit 1, `RESULT: FAIL`.
+   - TIP `5a9b59cd` pack `test/packs/empress_lovely_care_unit_test.sh`: 7 failed / 893 passed / 1 skipped (129.04s), exit 1, `RESULT: FAIL`.
+   - NET-NEW REDS = tip − base = EMPTY.
+   - The registered "KNOWN BASE REDS = 7" UNDER-COUNTS AT THIS BASE (8). The extra is `tests/unit/tools/test_upgrade_journal.py::TestExecutorSpawn::test_real_spawn_env_and_process_group_independence` — a BASE-ONLY red that is GONE at the tip, so it is never a net-new red. The PACKS.md registry row update is a CURATOR ACTION and was deliberately NOT done in this commission — disclose that, do not edit the registry.
+   - MUTATION SENSITIVITY (proven): planting the documented counter-mutation — an `Empress_Love` alias in the resolver's env tier (`daemon/services/settings_service.py:1774`) — turned the arms-nothing test RED: `AssertionError: FlagState(enabled=True, source='env', detail='resolved')` / `assert 'env' != 'env'`. The mutated file was restored byte-identical (cmp-verified).
+   - POSITIVE CONTROL (proven): the same node passes at the unmutated tip (1 passed, rc=0); with the OLD names only the resolver returns `FlagState(enabled=False, source='default')`, and with `Empress_Lovely_Care=true` it returns `FlagState(enabled=True, source='env')`.
+   - BASE-PACK OPERATIONAL TRAP (for whoever re-runs the base comparison): the BASE commit's pack greps for `/home/nea/ensemble-src-wt-empress-love`, a worktree that NO LONGER EXISTS on this host, so any fresh scratch checkout fails its import proof BEFORE a single test runs; the tester re-pinned that ONE path and left every other byte identical. The TIP pack has NO such path.
+   The tester's evidence file is committed on this branch at
+   `.agents/tester/RESULTS/sonic-empress-lovely-care-rename-reverify-results.md`.
 
 ## Bash-raises used
 
