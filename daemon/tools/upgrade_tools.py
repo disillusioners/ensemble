@@ -2406,35 +2406,35 @@ async def _empress_restart_flag_verdict() -> tuple[Any, bool, str, str]:
 
     Returns ``(state, ok, token, detail)``: ``ok`` False means the verdict
     REFUSES, and ``token`` is the machine-readable refusal token
-    (``empress-love-unreadable`` / ``empress-love-off``).
+    (``empress-lovely-care-unreadable`` / ``empress-lovely-care-off``).
 
     The verdict REPLACES the provenance verdict on this basis (council C5):
     the operator-set flag is the authorization, so the provenance gate
     neither applies nor runs.
     """
-    from daemon.services import empress_love
+    from daemon.services import empress_lovely_care
 
-    state = empress_love.cached_flag_state()
+    state = empress_lovely_care.cached_flag_state()
     if state.detail == "cold":
-        state = await empress_love.is_empress_love_enabled()
-    if state.source == empress_love.SOURCE_UNREADABLE:
+        state = await empress_lovely_care.is_empress_lovely_care_enabled()
+    if state.source == empress_lovely_care.SOURCE_UNREADABLE:
         return (
             state,
             False,
-            "empress-love-unreadable",
-            "the Empress_Love flag could not be resolved — refusing "
+            "empress-lovely-care-unreadable",
+            "the Empress_Lovely_Care flag could not be resolved — refusing "
             "fail-closed (the restart needs an ARMED flag)",
         )
     if not state.enabled:
         return (
             state,
             False,
-            "empress-love-off",
-            "Empress_Love is not armed — the restart is authorized by the "
+            "empress-lovely-care-off",
+            "Empress_Lovely_Care is not armed — the restart is authorized by the "
             "operator's flag only (arm it in the env file with "
-            "Empress_Love=true or over the operator route)",
+            "Empress_Lovely_Care=true or over the operator route)",
         )
-    return (state, True, "empress-love-flag", f"flag source={state.source}")
+    return (state, True, "empress-lovely-care-flag", f"flag source={state.source}")
 
 
 def _empress_restart_subcap(install_dir: Path) -> tuple[bool, str]:
@@ -2446,20 +2446,20 @@ def _empress_restart_subcap(install_dir: Path) -> tuple[bool, str]:
     restart budget (<=3/24h) remains the OUTER brake — a promote's own
     restart counts against it too.
     """
-    from daemon.services import empress_love
+    from daemon.services import empress_lovely_care
 
-    short_s = empress_love.PROMOTE_WINDOW_SHORT_H * 3600
-    long_s = empress_love.PROMOTE_WINDOW_LONG_H * 3600
-    count_short = uj.empress_love_budget_count(install_dir, "restart", short_s)
-    count_long = uj.empress_love_budget_count(install_dir, "restart", long_s)
+    short_s = empress_lovely_care.PROMOTE_WINDOW_SHORT_H * 3600
+    long_s = empress_lovely_care.PROMOTE_WINDOW_LONG_H * 3600
+    count_short = uj.empress_lovely_care_budget_count(install_dir, "restart", short_s)
+    count_long = uj.empress_lovely_care_budget_count(install_dir, "restart", long_s)
     ok = (
-        count_short < empress_love.RESTART_MAX_PER_6H
-        and count_long < empress_love.RESTART_MAX_PER_24H
+        count_short < empress_lovely_care.RESTART_MAX_PER_6H
+        and count_long < empress_lovely_care.RESTART_MAX_PER_24H
     )
     return ok, (
         f"empress restarts_window=6h:{count_short}/"
-        f"{empress_love.RESTART_MAX_PER_6H} "
-        f"24h:{count_long}/{empress_love.RESTART_MAX_PER_24H}"
+        f"{empress_lovely_care.RESTART_MAX_PER_6H} "
+        f"24h:{count_long}/{empress_lovely_care.RESTART_MAX_PER_24H}"
     )
 
 
@@ -2497,25 +2497,25 @@ async def _empress_promote_gate(
     the in-flight txn, the rollback-24h cap) binds ON TOP of this gate,
     unchanged, for every basis.
     """
-    from daemon.services import empress_love
+    from daemon.services import empress_lovely_care
 
-    state = empress_love.cached_flag_state()
+    state = empress_lovely_care.cached_flag_state()
     if state.detail == "cold":
-        state = await empress_love.is_empress_love_enabled()
-    if state.source == empress_love.SOURCE_UNREADABLE:
+        state = await empress_lovely_care.is_empress_lovely_care_enabled()
+    if state.source == empress_lovely_care.SOURCE_UNREADABLE:
         return None, _refusal(
             label,
-            "empress-love-unreadable",
-            "the Empress_Love flag could not be resolved — refusing "
+            "empress-lovely-care-unreadable",
+            "the Empress_Lovely_Care flag could not be resolved — refusing "
             "fail-closed (the arm needs an ARMED flag).",
         )
     if not state.enabled:
         return None, _refusal(
             label,
-            "empress-love-off",
-            "Empress_Love is not armed — the promote arm is authorized by "
+            "empress-lovely-care-off",
+            "Empress_Lovely_Care is not armed — the promote arm is authorized by "
             "the operator's flag only (arm it in the env file with "
-            "Empress_Love=true or over the operator route).",
+            "Empress_Lovely_Care=true or over the operator route).",
         )
     # TARGET RULE (C1-cond-3): the newest staged-not-current release ONLY.
     staged_versions = [
@@ -2526,7 +2526,7 @@ async def _empress_promote_gate(
     if not staged_versions:
         return None, _refusal(
             label,
-            "empress-love-target-not-staged",
+            "empress-lovely-care-target-not-staged",
             "no staged-but-not-current release resolves — there is nothing "
             "for the Empress basis to promote.",
         )
@@ -2534,7 +2534,7 @@ async def _empress_promote_gate(
     if version != newest:
         return None, _refusal(
             label,
-            "empress-love-explicit-target-refused",
+            "empress-lovely-care-explicit-target-refused",
             f"the Empress basis promotes the NEWEST staged-not-current "
             f"release only ({newest}); this call named {version!r}"
             + (
@@ -2549,25 +2549,25 @@ async def _empress_promote_gate(
     if tstate != "ok":
         return None, _refusal(
             label,
-            "empress-love-target-not-staged",
+            "empress-lovely-care-target-not-staged",
             f"the target release state is {tstate!r} — the Empress basis "
             "promotes a staged, manifest-safe, rollback-safe release only.",
         )
     # BOUNDS (C1-cond-4): journal-durable, over Empress-basis arms ONLY.
-    short_s = empress_love.PROMOTE_WINDOW_SHORT_H * 3600
-    long_s = empress_love.PROMOTE_WINDOW_LONG_H * 3600
-    count_short = uj.empress_love_budget_count(install_dir, "promote", short_s)
-    count_long = uj.empress_love_budget_count(install_dir, "promote", long_s)
+    short_s = empress_lovely_care.PROMOTE_WINDOW_SHORT_H * 3600
+    long_s = empress_lovely_care.PROMOTE_WINDOW_LONG_H * 3600
+    count_short = uj.empress_lovely_care_budget_count(install_dir, "promote", short_s)
+    count_long = uj.empress_lovely_care_budget_count(install_dir, "promote", long_s)
     if (
-        count_short >= empress_love.PROMOTE_MAX_PER_6H
-        or count_long >= empress_love.PROMOTE_MAX_PER_24H
+        count_short >= empress_lovely_care.PROMOTE_MAX_PER_6H
+        or count_long >= empress_lovely_care.PROMOTE_MAX_PER_24H
     ):
         return None, _refusal(
             label,
-            "empress-love-budget-exhausted",
+            "empress-lovely-care-budget-exhausted",
             f"the Empress promote allowance is exhausted "
-            f"(6h: {count_short}/{empress_love.PROMOTE_MAX_PER_6H}, "
-            f"24h: {count_long}/{empress_love.PROMOTE_MAX_PER_24H}) — the "
+            f"(6h: {count_short}/{empress_lovely_care.PROMOTE_MAX_PER_6H}, "
+            f"24h: {count_long}/{empress_lovely_care.PROMOTE_MAX_PER_24H}) — the "
             "bound is journal-durable and counts Empress-basis arms only.",
         )
     return state, None
@@ -3222,7 +3222,7 @@ Returns:
         mode: str = "graceful-now",
         nonce: str | None = None,
         dry_run: bool = True,
-        authorize_by: Literal["provenance", "empress_love"] = "provenance",
+        authorize_by: Literal["provenance", "empress_lovely_care"] = "provenance",
     ) -> str:
         """Schedule an intentional restart of THIS daemon's environment (end-of-turn, health-gated). Use tool_help("system_restart") for details."""
         try:
@@ -3238,22 +3238,22 @@ Returns:
             # The authorization basis (schema-additive; the DEFAULT path
             # stays byte-identical — the provenance gate remains the only
             # gate unless the flag's basis is explicitly requested).
-            if authorize_by not in ("provenance", "empress_love"):
+            if authorize_by not in ("provenance", "empress_lovely_care"):
                 return _refusal(
                     label,
                     "invalid-authorize-by",
-                    f"authorize_by must be one of 'provenance'|'empress_love' "
+                    f"authorize_by must be one of 'provenance'|'empress_lovely_care' "
                     f"(got {authorize_by!r}).",
                 )
-            empress_basis = authorize_by == "empress_love"
+            empress_basis = authorize_by == "empress_lovely_care"
             if empress_basis and self_env != "live":
                 # No silent basis downgrade: the flag basis exists for the
                 # LIVE target only (council C5-cond-1) — demo/dev/sandbox
                 # stay free on their own terms.
                 return _refusal(
                     label,
-                    "empress-love-live-only",
-                    f"authorize_by='empress_love' applies to the LIVE target "
+                    "empress-lovely-care-live-only",
+                    f"authorize_by='empress_lovely_care' applies to the LIVE target "
                     f"only (this daemon's env is {self_env!r}) — no silent "
                     "basis downgrade.",
                 )
@@ -3384,7 +3384,7 @@ Returns:
                     (
                         flag_ok,
                         flag_token,
-                        "Empress_Love flag (replaces the provenance gate)",
+                        "Empress_Lovely_Care flag (replaces the provenance gate)",
                         flag_detail,
                     )
                 )
@@ -3440,7 +3440,7 @@ Returns:
                     verdicts.append(
                         (
                             sub_ok,
-                            "empress-love-restart-budget-exhausted",
+                            "empress-lovely-care-restart-budget-exhausted",
                             "Empress restart sub-cap (empress-basis restarts, "
                             "sliding 6h/24h)",
                             sub_detail,
@@ -3617,7 +3617,7 @@ Returns:
                             journal_lock_release(install_dir)
                             return _refusal(
                                 label,
-                                "empress-love-restart-budget-exhausted",
+                                "empress-lovely-care-restart-budget-exhausted",
                                 f"arm-time re-check under the lock: "
                                 f"{sub_detail} — the restart was NOT "
                                 "scheduled (the global budget was already "
@@ -3639,14 +3639,14 @@ Returns:
                     # consumed the allowance (over-count = safe). Under the
                     # caller-held lock, so the read-modify-write is
                     # race-free.
-                    uj.empress_love_window_append(
+                    uj.empress_lovely_care_window_append(
                         install_dir, "restart", run_id
                     )
                     uj.journal_history_append(
                         install_dir,
-                        "empress_love_restart",
+                        "empress_lovely_care_restart",
                         f"run_id={run_id} reason={reason} "
-                        f"source={empress_state.source} basis=empress_love",
+                        f"source={empress_state.source} basis=empress_lovely_care",
                     )
                 op = PendingOp(
                     run_id=run_id,
@@ -3664,12 +3664,12 @@ Returns:
                     # basis the confirmed source NAMES the flag.
                     confirmed_by_human=False,
                     confirmed_source=(
-                        f"empress_love:{empress_state.source}:operator-set"
+                        f"empress_lovely_care:{empress_state.source}:operator-set"
                         if empress_basis
                         else None
                     ),
                     authorization_basis=(
-                        "empress_love" if empress_basis else "provenance"
+                        "empress_lovely_care" if empress_basis else "provenance"
                     ),
                 )
                 # The restart txn (D2): kind=restart is NEVER adopted/swept by
@@ -3715,10 +3715,10 @@ Returns:
                         # row says WHICH basis armed the restart — the
                         # provenance gate or the operator-set flag.
                         "authorization_basis": (
-                            "empress_love" if empress_basis else "provenance"
+                            "empress_lovely_care" if empress_basis else "provenance"
                         ),
                         "confirmed_source": (
-                            f"empress_love:{empress_state.source}:operator-set"
+                            f"empress_lovely_care:{empress_state.source}:operator-set"
                             if empress_basis
                             else None
                         ),
@@ -3814,7 +3814,7 @@ Returns:
                     **(
                         # The marker means "the LIVE authorization gate
                         # PASSED" — the provenance gate on the default
-                        # basis, the Empress_Love flag gate on the empress
+                        # basis, the Empress_Lovely_Care flag gate on the empress
                         # basis. The drain mints ENSEMBLE_RESTART_LIVE=1
                         # iff the marker is present; absent => restart.sh's
                         # live guard exits 78 fail-closed.
@@ -3823,7 +3823,7 @@ Returns:
                         else {}
                     ),
                     **(
-                        {"authorization_basis": "empress_love"}
+                        {"authorization_basis": "empress_lovely_care"}
                         if empress_basis
                         else {}
                     ),
@@ -3846,8 +3846,8 @@ Returns:
                 )
                 if empress_basis:
                     receipt.append(
-                        "authorization: Empress_Love "
-                        f"(basis=empress_love source={empress_state.source} "
+                        "authorization: Empress_Lovely_Care "
+                        f"(basis=empress_lovely_care source={empress_state.source} "
                         "nonce=none — the operator-set flag, not a user turn)"
                     )
                 else:
@@ -3916,11 +3916,11 @@ Args:
     authorize_by: WHICH AUTHORIZATION BASIS arms this restart. DEFAULT
         "provenance" — the genuine-user-provenance gate, byte-identical
         to before (the default NEVER silently degrades to the flag
-        basis). "empress_love" — the operator-set Empress_Love FLAG is
+        basis). "empress_lovely_care" — the operator-set Empress_Lovely_Care FLAG is
         the authorization: the provenance verdict is REPLACED (not
         supplemented) by the flag verdict, and the flag basis is
         LIVE-only (a non-live target refuses with
-        empress-love-live-only). The live rails are UNCHANGED (the
+        empress-lovely-care-live-only). The live rails are UNCHANGED (the
         cooldown, the min-uptime rail, the /readyz gate) and the GLOBAL
         restart budget (<=3/24h) stays the outer brake; the Empress
         sub-cap adds <=1 per 6h and <=2 per 24h over the journal-durable
@@ -3968,7 +3968,7 @@ never decides go/rollback).
         dry_run: bool = True,
         nonce: str | None = None,
         db_preflight: str | None = None,
-        authorize_by: Literal["nonce", "empress_love"] = "nonce",
+        authorize_by: Literal["nonce", "empress_lovely_care"] = "nonce",
     ) -> str:
         """Run the P2.1 promote pipeline for THIS daemon's environment (armed → poll via upgrade_status). Use tool_help("system_upgrade") for details."""
         try:
@@ -3979,14 +3979,14 @@ never decides go/rollback).
             # The authorization basis (schema-additive; the DEFAULT path
             # stays byte-identical — a failed human ceremony never
             # silently degrades to the flag basis).
-            if authorize_by not in ("nonce", "empress_love"):
+            if authorize_by not in ("nonce", "empress_lovely_care"):
                 return _refusal(
                     label,
                     "invalid-authorize-by",
-                    f"authorize_by must be one of 'nonce'|'empress_love' "
+                    f"authorize_by must be one of 'nonce'|'empress_lovely_care' "
                     f"(got {authorize_by!r}).",
                 )
-            empress_basis = authorize_by == "empress_love"
+            empress_basis = authorize_by == "empress_lovely_care"
             if empress_basis and self_env != "live":
                 # No silent basis downgrade: the flag basis exists for the
                 # LIVE target only. The non-live lanes stay free on their
@@ -3994,8 +3994,8 @@ never decides go/rollback).
                 # for.
                 return _refusal(
                     label,
-                    "empress-love-live-only",
-                    f"authorize_by='empress_love' applies to the LIVE target "
+                    "empress-lovely-care-live-only",
+                    f"authorize_by='empress_lovely_care' applies to the LIVE target "
                     f"only (this daemon's env is {self_env!r}) — no silent "
                     "basis downgrade.",
                 )
@@ -4177,7 +4177,7 @@ never decides go/rollback).
                         )
                     )
                     lines.append(
-                        "EMPRESS_LOVE BASIS (live): NO nonce is minted — the "
+                        "EMPRESS_LOVELY_CARE BASIS (live): NO nonce is minted — the "
                         "operator's flag is the authorization. The flag "
                         "verdict and the journal-durable bounds are re-read "
                         "under the journal lock at arm time."
@@ -4240,7 +4240,7 @@ never decides go/rollback).
                 # the operator-set flag is the authorization. NO nonce is
                 # minted, none is consumed, and the receipt is TRUTHFUL
                 # (confirmed_by_human=False, nonce_consumed=False,
-                # nonce=None, authorization_basis="empress_love").
+                # nonce=None, authorization_basis="empress_lovely_care").
                 empress_state, empress_refusal = await _empress_promote_gate(
                     label=label,
                     install_dir=install_dir,
@@ -4253,7 +4253,7 @@ never decides go/rollback).
                 if empress_refusal is not None:
                     return empress_refusal
                 confirmed_source = (
-                    f"empress_love:{empress_state.source}:operator-set"
+                    f"empress_lovely_care:{empress_state.source}:operator-set"
                 )
                 confirmed_action = None
             elif self_env == "live":
@@ -4516,12 +4516,12 @@ never decides go/rollback).
                 # The BOUNDS are re-read UNDER the lock — the gate's count
                 # was taken before the lock was ours, and a concurrent arm
                 # must not slip past it (the house arm-side re-check).
-                from daemon.services import empress_love as _el
+                from daemon.services import empress_lovely_care as _el
 
-                _c_short = uj.empress_love_budget_count(
+                _c_short = uj.empress_lovely_care_budget_count(
                     install_dir, "promote", _el.PROMOTE_WINDOW_SHORT_H * 3600
                 )
-                _c_long = uj.empress_love_budget_count(
+                _c_long = uj.empress_lovely_care_budget_count(
                     install_dir, "promote", _el.PROMOTE_WINDOW_LONG_H * 3600
                 )
                 if (
@@ -4531,7 +4531,7 @@ never decides go/rollback).
                     journal_lock_release(install_dir)
                     return _refusal(
                         label,
-                        "empress-love-budget-exhausted",
+                        "empress-lovely-care-budget-exhausted",
                         f"the Empress promote allowance is exhausted "
                         f"(6h: {_c_short}/{_el.PROMOTE_MAX_PER_6H}, "
                         f"24h: {_c_long}/{_el.PROMOTE_MAX_PER_24H}) — "
@@ -4635,7 +4635,7 @@ never decides go/rollback).
                     ),
                     confirmed_source=confirmed_source,
                     authorization_basis=(
-                        "empress_love" if empress_basis else "nonce"
+                        "empress_lovely_care" if empress_basis else "nonce"
                     ),
                 )
                 if uj.is_verified_arm(probe_op):
@@ -5202,14 +5202,14 @@ never decides go/rollback).
                     # still consumed the budget (over-count = safe). Under
                     # the caller-held lock, so the read-modify-write is
                     # race-free.
-                    uj.empress_love_window_append(
+                    uj.empress_lovely_care_window_append(
                         install_dir, "promote", run_id
                     )
                     uj.journal_history_append(
                         install_dir,
-                        "empress_love_arm",
+                        "empress_lovely_care_arm",
                         f"kind=promote run_id={run_id} target={version} "
-                        f"source={empress_state.source} basis=empress_love",
+                        f"source={empress_state.source} basis=empress_lovely_care",
                     )
                 op = PendingOp(
                     run_id=run_id,
@@ -5231,7 +5231,7 @@ never decides go/rollback).
                     ),
                     confirmed_source=confirmed_source,
                     authorization_basis=(
-                        "empress_love" if empress_basis else "nonce"
+                        "empress_lovely_care" if empress_basis else "nonce"
                     ),
                     db_preflight=db_preflight,
                 )
@@ -5274,10 +5274,10 @@ never decides go/rollback).
                         f"live-confirmation: nonce consumed (confirmed_source={confirmed_source})"
                         if confirmed_action is not None
                         else (
-                            f"confirmation: Empress_Love authorization "
-                            f"(basis=empress_love source={empress_state.source} "
+                            f"confirmation: Empress_Lovely_Care authorization "
+                            f"(basis={op.authorization_basis} source={empress_state.source} "
                             f"run_id={run_id} nonce=none)"
-                            if op.authorization_basis == "empress_love"
+                            if op.authorization_basis in uj.EMPRESS_AUTHORIZATION_BASES
                             else "confirmation: none required (non-live target)"
                         )
                     ),
@@ -5330,14 +5330,14 @@ Args:
     authorize_by: WHICH AUTHORIZATION BASIS arms this call. DEFAULT
         "nonce" — the 3-factor human ceremony, byte-identical to before
         (the default NEVER silently degrades to the flag basis).
-        "empress_love" — the operator-set Empress_Love FLAG is the
+        "empress_lovely_care" — the operator-set Empress_Lovely_Care FLAG is the
         authorization: NO nonce is minted, none is consumed, and the
         receipt says so truthfully (confirmed_by_human=false,
-        nonce_consumed=false, nonce=none, basis=empress_love). The
+        nonce_consumed=false, nonce=none, basis=empress_lovely_care). The
         flag basis is LIVE-only (a non-live target refuses with
-        empress-love-live-only), promotes the NEWEST staged-not-current
+        empress-lovely-care-live-only), promotes the NEWEST staged-not-current
         release only (an explicit older version refuses with
-        empress-love-explicit-target-refused), requires a staged +
+        empress-lovely-care-explicit-target-refused), requires a staged +
         manifest-safe + rollback-safe target, and is bounded by the
         journal-durable allowance (<=1 per 6h, <=2 per 24h). The arm
         carries promote.sh's EXISTING honest attestation lane

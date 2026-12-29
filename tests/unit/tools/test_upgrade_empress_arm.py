@@ -3,7 +3,7 @@ flag basis on a live promote.
 
 THE TRUTHFUL RECEIPT (plan R2): the WRITTEN ``PendingOp`` must carry
 ``confirmed_by_human is False``, ``nonce_consumed is False``, ``nonce is
-None`` and ``authorization_basis == "empress_love"`` — the journal must
+None`` and ``authorization_basis == "empress_lovely_care"`` — the journal must
 never claim a human confirmation or a nonce that never happened.
 
 THE ATTESTATION CARRIER (council C1): the arm passes ``--operator-attested``
@@ -32,7 +32,7 @@ import pytest
 
 import daemon.tools.upgrade_db_preflight as udp
 import daemon.tools.upgrade_tools as ut
-from daemon.services import empress_love
+from daemon.services import empress_lovely_care
 from daemon.tools import upgrade_journal as uj
 from daemon.tools.upgrade_tools import create_upgrade_tools
 
@@ -123,9 +123,9 @@ def live_harness(install: Path, monkeypatch: pytest.MonkeyPatch):
 
 def _arm_flag(monkeypatch: pytest.MonkeyPatch, source: str = "db") -> None:
     monkeypatch.setattr(
-        empress_love,
+        empress_lovely_care,
         "cached_flag_state",
-        lambda: empress_love.FlagState(True, source, "resolved"),
+        lambda: empress_lovely_care.FlagState(True, source, "resolved"),
     )
 
 
@@ -146,21 +146,21 @@ async def _upgrade(harness, **kwargs) -> str:
 class TestFlagGate:
     async def test_the_flag_off_refuses_even_with_the_param(self, live_harness) -> None:
         live_harness["monkeypatch"].setattr(
-            empress_love,
+            empress_lovely_care,
             "cached_flag_state",
-            lambda: empress_love.FlagState(False, "default", "resolved"),
+            lambda: empress_lovely_care.FlagState(False, "default", "resolved"),
         )
-        out = await _upgrade(live_harness, authorize_by="empress_love")
-        assert _refusal_reason(out) == "empress-love-off"
+        out = await _upgrade(live_harness, authorize_by="empress_lovely_care")
+        assert _refusal_reason(out) == "empress-lovely-care-off"
 
     async def test_an_unreadable_flag_refuses(self, live_harness) -> None:
         live_harness["monkeypatch"].setattr(
-            empress_love,
+            empress_lovely_care,
             "cached_flag_state",
-            lambda: empress_love.FlagState(False, "unreadable", "RuntimeError"),
+            lambda: empress_lovely_care.FlagState(False, "unreadable", "RuntimeError"),
         )
-        out = await _upgrade(live_harness, authorize_by="empress_love")
-        assert _refusal_reason(out) == "empress-love-unreadable"
+        out = await _upgrade(live_harness, authorize_by="empress_lovely_care")
+        assert _refusal_reason(out) == "empress-lovely-care-unreadable"
 
     async def test_the_flag_does_not_unlock_the_nonce_path(
         self, live_harness
@@ -182,16 +182,16 @@ class TestFlagGate:
             ut, "_resolve_install_dir", lambda self_env: live_harness["install"]
         )
         out = await _upgrade(
-            live_harness, authorize_by="empress_love", target_env="demo"
+            live_harness, authorize_by="empress_lovely_care", target_env="demo"
         )
-        assert _refusal_reason(out) == "empress-love-live-only"
+        assert _refusal_reason(out) == "empress-lovely-care-live-only"
 
     async def test_a_cross_env_target_still_refuses_env_self_match(
         self, live_harness
     ) -> None:
         """The env-self-match gate keeps its precedence."""
         live_harness["monkeypatch"].setenv("ENSEMBLE_SELF_ENV", "demo")
-        out = await _upgrade(live_harness, authorize_by="empress_love")
+        out = await _upgrade(live_harness, authorize_by="empress_lovely_care")
         assert _refusal_reason(out) == "env-self-match"
 
 
@@ -201,7 +201,7 @@ class TestFlagGate:
 class TestTargetRule:
     async def test_the_newest_staged_release_is_armed(self, live_harness) -> None:
         _arm_flag(live_harness["monkeypatch"])
-        out = await _upgrade(live_harness, authorize_by="empress_love")
+        out = await _upgrade(live_harness, authorize_by="empress_lovely_care")
         assert "UPGRADE ARMED" in out, out
         assert "target=1.2.4" in out, out
 
@@ -210,30 +210,30 @@ class TestTargetRule:
         staged-not-current refuses — no autonomous downgrade."""
         _arm_flag(live_harness["monkeypatch"])
         out = await _upgrade(
-            live_harness, authorize_by="empress_love", version="1.2.3"
+            live_harness, authorize_by="empress_lovely_care", version="1.2.3"
         )
-        assert _refusal_reason(out) == "empress-love-explicit-target-refused"
+        assert _refusal_reason(out) == "empress-lovely-care-explicit-target-refused"
 
     async def test_an_explicit_newest_version_is_armed(self, live_harness) -> None:
         _arm_flag(live_harness["monkeypatch"])
         out = await _upgrade(
-            live_harness, authorize_by="empress_love", version="1.2.4"
+            live_harness, authorize_by="empress_lovely_care", version="1.2.4"
         )
         assert "UPGRADE ARMED" in out, out
 
     async def test_a_manifest_unsafe_target_is_refused(self, live_harness) -> None:
         _write_manifest(live_harness["install"], "1.2.4", rollback_safe=False)
         _arm_flag(live_harness["monkeypatch"])
-        out = await _upgrade(live_harness, authorize_by="empress_love")
+        out = await _upgrade(live_harness, authorize_by="empress_lovely_care")
         assert _refusal_reason(out) in (
             "manifest-unsafe",
-            "empress-love-target-not-staged",
+            "empress-lovely-care-target-not-staged",
         )
 
     async def test_a_non_staged_target_is_refused(self, live_harness) -> None:
         _arm_flag(live_harness["monkeypatch"])
         out = await _upgrade(
-            live_harness, authorize_by="empress_love", version="9.9.9"
+            live_harness, authorize_by="empress_lovely_care", version="9.9.9"
         )
         assert _refusal_reason(out) == "target-not-staged"
 
@@ -244,10 +244,10 @@ class TestTargetRule:
 class TestBounds:
     async def test_the_second_arm_inside_6h_is_refused(self, live_harness) -> None:
         _arm_flag(live_harness["monkeypatch"])
-        first = await _upgrade(live_harness, authorize_by="empress_love")
+        first = await _upgrade(live_harness, authorize_by="empress_lovely_care")
         assert "UPGRADE ARMED" in first, first
-        second = await _upgrade(live_harness, authorize_by="empress_love")
-        assert _refusal_reason(second) == "empress-love-budget-exhausted"
+        second = await _upgrade(live_harness, authorize_by="empress_lovely_care")
+        assert _refusal_reason(second) == "empress-lovely-care-budget-exhausted"
 
     async def test_a_seeded_window_event_refuses(self, live_harness) -> None:
         """The bound is JOURNAL-DURABLE — a seeded event (as if a previous
@@ -264,8 +264,8 @@ class TestBounds:
         )
         uj.journal_write(install, data)
         _arm_flag(live_harness["monkeypatch"])
-        out = await _upgrade(live_harness, authorize_by="empress_love")
-        assert _refusal_reason(out) == "empress-love-budget-exhausted"
+        out = await _upgrade(live_harness, authorize_by="empress_lovely_care")
+        assert _refusal_reason(out) == "empress-lovely-care-budget-exhausted"
 
     async def test_a_restart_event_does_not_consume_the_promote_budget(
         self, live_harness
@@ -279,7 +279,7 @@ class TestBounds:
         )
         uj.journal_write(install, data)
         _arm_flag(live_harness["monkeypatch"])
-        out = await _upgrade(live_harness, authorize_by="empress_love")
+        out = await _upgrade(live_harness, authorize_by="empress_lovely_care")
         assert "UPGRADE ARMED" in out, out
 
     async def test_the_window_is_pruned_to_the_24h_horizon(self, live_harness) -> None:
@@ -292,7 +292,7 @@ class TestBounds:
         )
         uj.journal_write(install, data)
         _arm_flag(live_harness["monkeypatch"])
-        out = await _upgrade(live_harness, authorize_by="empress_love")
+        out = await _upgrade(live_harness, authorize_by="empress_lovely_care")
         assert "UPGRADE ARMED" in out, out
         data = uj.journal_read(install)
         events = data["empress_love_window"]["events"]
@@ -305,7 +305,7 @@ class TestBounds:
 class TestTruthfulReceipt:
     async def test_the_written_pending_op_is_truthful(self, live_harness) -> None:
         _arm_flag(live_harness["monkeypatch"], source="env")
-        out = await _upgrade(live_harness, authorize_by="empress_love")
+        out = await _upgrade(live_harness, authorize_by="empress_lovely_care")
         assert "UPGRADE ARMED" in out, out
         data = uj.journal_read(live_harness["install"])
         op = data["pending_op"]
@@ -314,16 +314,16 @@ class TestTruthfulReceipt:
         assert op["confirmed_by_human"] is False
         assert op["nonce_consumed"] is False
         assert op["nonce"] is None
-        assert op["authorization_basis"] == "empress_love"
-        assert op["confirmed_source"] == "empress_love:env:operator-set"
+        assert op["authorization_basis"] == "empress_lovely_care"
+        assert op["confirmed_source"] == "empress_lovely_care:env:operator-set"
 
     async def test_the_render_line_names_the_empress_authorization(
         self, live_harness
     ) -> None:
         _arm_flag(live_harness["monkeypatch"], source="db")
-        out = await _upgrade(live_harness, authorize_by="empress_love")
-        assert "confirmation: Empress_Love authorization" in out, out
-        assert "basis=empress_love" in out
+        out = await _upgrade(live_harness, authorize_by="empress_lovely_care")
+        assert "confirmation: Empress_Lovely_Care authorization" in out, out
+        assert "basis=empress_lovely_care" in out
         assert "source=db" in out
         assert "nonce=none" in out
         # NEVER the non-live wording on a live Empress arm.
@@ -333,15 +333,15 @@ class TestTruthfulReceipt:
         self, live_harness
     ) -> None:
         _arm_flag(live_harness["monkeypatch"])
-        out = await _upgrade(live_harness, authorize_by="empress_love")
+        out = await _upgrade(live_harness, authorize_by="empress_lovely_care")
         assert "UPGRADE ARMED" in out, out
         data = uj.journal_read(live_harness["install"])
         events = [
-            h for h in data.get("history", []) if h.get("event") == "empress_love_arm"
+            h for h in data.get("history", []) if h.get("event") == "empress_lovely_care_arm"
         ]
         assert len(events) == 1
         assert "kind=promote" in events[0]["detail"]
-        assert "basis=empress_love" in events[0]["detail"]
+        assert "basis=empress_lovely_care" in events[0]["detail"]
         window = data["empress_love_window"]["events"]
         assert len(window) == 1
         assert window[0]["kind"] == "promote"
@@ -356,24 +356,24 @@ class TestDryRun:
     async def test_the_dry_run_mints_no_nonce(self, live_harness) -> None:
         _arm_flag(live_harness["monkeypatch"])
         out = await _upgrade(
-            live_harness, authorize_by="empress_love", dry_run=True
+            live_harness, authorize_by="empress_lovely_care", dry_run=True
         )
         assert "CONFIRMATION REQUIRED" not in out, out
-        assert "EMPRESS_LOVE BASIS" in out, out
+        assert "EMPRESS_LOVELY_CARE BASIS" in out, out
         data = uj.journal_read(live_harness["install"])
         assert not data.get("pending_actions"), data.get("pending_actions")
 
     async def test_the_dry_run_refuses_when_the_flag_is_off(self, live_harness) -> None:
         live_harness["monkeypatch"].setattr(
-            empress_love,
+            empress_lovely_care,
             "cached_flag_state",
-            lambda: empress_love.FlagState(False, "default", "resolved"),
+            lambda: empress_lovely_care.FlagState(False, "default", "resolved"),
         )
         out = await _upgrade(
-            live_harness, authorize_by="empress_love", dry_run=True
+            live_harness, authorize_by="empress_lovely_care", dry_run=True
         )
         assert "would REFUSE" in out, out
-        assert "empress-love-off" in out, out
+        assert "empress-lovely-care-off" in out, out
 
 
 # ── the attestation carrier ───────────────────────────────────────────────
@@ -385,8 +385,8 @@ class TestAttestationCarrier:
             run_id="r-empress-1",
             kind="promote",
             env="live",
-            authorization_basis="empress_love",
-            confirmed_source="empress_love:db:operator-set",
+            authorization_basis="empress_lovely_care",
+            confirmed_source="empress_lovely_care:db:operator-set",
         )
 
     def test_the_extras_are_exactly_the_attested_carrier(self) -> None:
@@ -441,8 +441,8 @@ class TestIsEmpressArmTruthTable:
             "run_id": "r-1",
             "kind": "promote",
             "env": "live",
-            "authorization_basis": "empress_love",
-            "confirmed_source": "empress_love:db:operator-set",
+            "authorization_basis": "empress_lovely_care",
+            "confirmed_source": "empress_lovely_care:db:operator-set",
         }
         base.update(overrides)
         return uj.PendingOp(**base)
@@ -511,8 +511,8 @@ class TestExecutorSiblingBranch:
                 kind="promote",
                 env="live",
                 target="1.2.3",
-                authorization_basis="empress_love",
-                confirmed_source="empress_love:db:operator-set",
+                authorization_basis="empress_lovely_care",
+                confirmed_source="empress_lovely_care:db:operator-set",
             ),
         )
         mgr.set_pending_system_execution(
