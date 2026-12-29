@@ -47,8 +47,8 @@ are dropped, and a missing key is appended.
 
 THE AUDIT is durable: one log line plus a ``journal_history_append``
 event in the daemon-side journal (the shell lane's journal carries no
-``empress_love`` string, so the daemon-side journal is the audit
-trail). The audit NEVER raises — a lost audit row must not undo or
+``empress_lovely_care_env_write`` string, so the daemon-side journal is the
+audit trail). The audit NEVER raises — a lost audit row must not undo or
 fail a completed write.
 """
 
@@ -73,7 +73,8 @@ ALLOWLIST: tuple[str, ...] = tuple(empress_lovely_care.ENV_ALLOWLIST)
 
 #: Defense in depth: a key whose NAME looks secret-shaped is refused even
 #: if it were allow-listed. Matched against the KEY NAME (never the
-#: value). ``(?i)`` — case-insensitive, so ``empress_love`` is caught too.
+#: value). ``(?i)`` — case-insensitive, so ``empress_lovely_care`` is caught
+#: too.
 SECRET_NAME_RE = re.compile(
     r"(?i)(SECRET|TOKEN|KEY|PASSWORD|DSN|DATABASE_URL|Empress_Lovely_Care)"
 )
@@ -274,9 +275,9 @@ def _journal_audit(
 ) -> None:
     """Append the durable audit event — NEVER raises.
 
-    The shell lane's journal carries no ``empress_love`` string (the
-    attestation note there is hardcoded), so the DAEMON-side journal is
-    the audit trail for an env write.
+    The shell lane's journal carries no ``empress_lovely_care_env_write``
+    string (the attestation note there is hardcoded), so the DAEMON-side
+    journal is the audit trail for an env write.
     """
     detail = (
         f"key={key} before={before if before is not None else '<absent>'} "

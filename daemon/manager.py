@@ -5004,7 +5004,7 @@ class InstanceManager:
             from daemon.services.system_schedules import registry as _sysreg
             from daemon.services.system_schedules import seeder as _sysseeder
 
-            definition = _sysreg.EMPRESS_LOVE_SWEEP
+            definition = _sysreg.EMPRESS_LOVELY_CARE_SWEEP
             state = await empress_lovely_care.is_empress_lovely_care_enabled()
             want = bool(state.enabled)
             acted = (want, state.source)
