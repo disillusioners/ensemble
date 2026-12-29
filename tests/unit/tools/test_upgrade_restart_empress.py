@@ -25,7 +25,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import daemon.tools.upgrade_tools as ut
-from daemon.services import empress_love
+from daemon.services import empress_lovely_care
 from daemon.tools import upgrade_journal as uj
 from daemon.tools.upgrade_tools import create_upgrade_tools
 
@@ -84,9 +84,9 @@ def live_harness(install: Path, monkeypatch: pytest.MonkeyPatch):
 
 def _arm(monkeypatch: pytest.MonkeyPatch, source: str = "db") -> None:
     monkeypatch.setattr(
-        empress_love,
+        empress_lovely_care,
         "cached_flag_state",
-        lambda: empress_love.FlagState(True, source, "resolved"),
+        lambda: empress_lovely_care.FlagState(True, source, "resolved"),
     )
 
 
@@ -149,9 +149,9 @@ class TestLiveOnlyBasis:
         live_harness["monkeypatch"].setenv("ENSEMBLE_SELF_ENV", "demo")
         _arm(live_harness["monkeypatch"])
         out = await _restart(
-            live_harness, target_env="demo", authorize_by="empress_love"
+            live_harness, target_env="demo", authorize_by="empress_lovely_care"
         )
-        assert _refusal_reason(out) == "empress-love-live-only"
+        assert _refusal_reason(out) == "empress-lovely-care-live-only"
 
     async def test_an_invalid_basis_is_refused_by_the_schema(
         self, live_harness
@@ -174,7 +174,7 @@ class TestLiveOnlyBasis:
                 for entry in prop.get("anyOf", [])
                 if "const" in entry
             ]
-        assert set(values) == {"provenance", "empress_love"}
+        assert set(values) == {"provenance", "empress_lovely_care"}
         assert prop.get("default") == "provenance"
 
 
@@ -184,21 +184,21 @@ class TestLiveOnlyBasis:
 class TestFlagGate:
     async def test_the_flag_off_refuses(self, live_harness) -> None:
         live_harness["monkeypatch"].setattr(
-            empress_love,
+            empress_lovely_care,
             "cached_flag_state",
-            lambda: empress_love.FlagState(False, "default", "resolved"),
+            lambda: empress_lovely_care.FlagState(False, "default", "resolved"),
         )
-        out = await _restart(live_harness, authorize_by="empress_love")
-        assert _refusal_reason(out) == "empress-love-off"
+        out = await _restart(live_harness, authorize_by="empress_lovely_care")
+        assert _refusal_reason(out) == "empress-lovely-care-off"
 
     async def test_an_unreadable_flag_refuses(self, live_harness) -> None:
         live_harness["monkeypatch"].setattr(
-            empress_love,
+            empress_lovely_care,
             "cached_flag_state",
-            lambda: empress_love.FlagState(False, "unreadable", "RuntimeError"),
+            lambda: empress_lovely_care.FlagState(False, "unreadable", "RuntimeError"),
         )
-        out = await _restart(live_harness, authorize_by="empress_love")
-        assert _refusal_reason(out) == "empress-love-unreadable"
+        out = await _restart(live_harness, authorize_by="empress_lovely_care")
+        assert _refusal_reason(out) == "empress-lovely-care-unreadable"
 
     async def test_the_flag_replaces_the_provenance_verdict(
         self, live_harness
@@ -206,7 +206,7 @@ class TestFlagGate:
         """On the flag basis the provenance gate does NOT apply: an
         autonomous call (no user-origin window) arms."""
         _arm(live_harness["monkeypatch"])
-        out = await _restart(live_harness, authorize_by="empress_love")
+        out = await _restart(live_harness, authorize_by="empress_lovely_care")
         assert "RESTART SCHEDULED" in out, out
         assert "no-user-provenance" not in out
 
@@ -217,7 +217,7 @@ class TestFlagGate:
 class TestRails:
     async def test_the_reason_is_still_required(self, live_harness) -> None:
         _arm(live_harness["monkeypatch"])
-        out = await _restart(live_harness, reason="ab", authorize_by="empress_love")
+        out = await _restart(live_harness, reason="ab", authorize_by="empress_lovely_care")
         assert _refusal_reason(out) == "reason-required"
 
     async def test_the_global_rail_refuses_before_the_empress_subcap(
@@ -234,7 +234,7 @@ class TestRails:
         data["restart_window"] = window
         uj.journal_write(install, data)
         _arm(live_harness["monkeypatch"])
-        out = await _restart(live_harness, authorize_by="empress_love")
+        out = await _restart(live_harness, authorize_by="empress_lovely_care")
         assert _refusal_reason(out) == "restart-budget-exceeded"
 
     async def test_the_empress_subcap_refuses_at_the_second_arm_in_6h(
@@ -250,8 +250,8 @@ class TestRails:
         )
         uj.journal_write(install, data)
         _arm(live_harness["monkeypatch"])
-        out = await _restart(live_harness, authorize_by="empress_love")
-        assert _refusal_reason(out) == "empress-love-restart-budget-exhausted"
+        out = await _restart(live_harness, authorize_by="empress_lovely_care")
+        assert _refusal_reason(out) == "empress-lovely-care-restart-budget-exhausted"
 
     async def test_the_empress_subcap_refuses_at_the_third_arm_in_24h(
         self, live_harness
@@ -270,8 +270,8 @@ class TestRails:
             )
         uj.journal_write(install, data)
         _arm(live_harness["monkeypatch"])
-        out = await _restart(live_harness, authorize_by="empress_love")
-        assert _refusal_reason(out) == "empress-love-restart-budget-exhausted"
+        out = await _restart(live_harness, authorize_by="empress_lovely_care")
+        assert _refusal_reason(out) == "empress-lovely-care-restart-budget-exhausted"
 
     async def test_a_promote_event_does_not_consume_the_restart_budget(
         self, live_harness
@@ -285,7 +285,7 @@ class TestRails:
         )
         uj.journal_write(install, data)
         _arm(live_harness["monkeypatch"])
-        out = await _restart(live_harness, authorize_by="empress_love")
+        out = await _restart(live_harness, authorize_by="empress_lovely_care")
         assert "RESTART SCHEDULED" in out, out
 
 
@@ -295,38 +295,38 @@ class TestRails:
 class TestReceipt:
     async def test_the_pending_op_carries_the_basis(self, live_harness) -> None:
         _arm(live_harness["monkeypatch"], source="env")
-        out = await _restart(live_harness, authorize_by="empress_love")
+        out = await _restart(live_harness, authorize_by="empress_lovely_care")
         assert "RESTART SCHEDULED" in out, out
         data = uj.journal_read(live_harness["install"])
         op = data["pending_op"]
         assert op["kind"] == "restart"
         assert op["env"] == "live"
-        assert op["authorization_basis"] == "empress_love"
-        assert op["confirmed_source"] == "empress_love:env:operator-set"
+        assert op["authorization_basis"] == "empress_lovely_care"
+        assert op["confirmed_source"] == "empress_lovely_care:env:operator-set"
         assert op["confirmed_by_human"] is False
         assert op["nonce"] is None
 
     async def test_the_audit_row_carries_the_basis(self, live_harness) -> None:
         _arm(live_harness["monkeypatch"])
-        out = await _restart(live_harness, authorize_by="empress_love")
+        out = await _restart(live_harness, authorize_by="empress_lovely_care")
         assert "RESTART SCHEDULED" in out, out
         data = uj.journal_read(live_harness["install"])
         run_id = re.search(r"run_id=(r-\S+)", out).group(1)
         row = data["restart_audits"][run_id]
-        assert row["authorization_basis"] == "empress_love"
-        assert row["confirmed_source"] == "empress_love:db:operator-set"
+        assert row["authorization_basis"] == "empress_lovely_care"
+        assert row["confirmed_source"] == "empress_lovely_care:db:operator-set"
         assert row["outcome"] == "pending"
 
     async def test_the_journal_events_are_written(self, live_harness) -> None:
         _arm(live_harness["monkeypatch"])
-        out = await _restart(live_harness, authorize_by="empress_love")
+        out = await _restart(live_harness, authorize_by="empress_lovely_care")
         assert "RESTART SCHEDULED" in out, out
         data = uj.journal_read(live_harness["install"])
         events = [
-            h for h in data.get("history", []) if h.get("event") == "empress_love_restart"
+            h for h in data.get("history", []) if h.get("event") == "empress_lovely_care_restart"
         ]
         assert len(events) == 1
-        assert "basis=empress_love" in events[0]["detail"]
+        assert "basis=empress_lovely_care" in events[0]["detail"]
         window = data["empress_love_window"]["events"]
         assert len(window) == 1
         assert window[0]["kind"] == "restart"
@@ -335,7 +335,7 @@ class TestReceipt:
         """The PendingWake leg is RETAINED on the flag basis (C5-cond-4) —
         it MUST be test-pinned, not assumed."""
         _arm(live_harness["monkeypatch"])
-        out = await _restart(live_harness, authorize_by="empress_love")
+        out = await _restart(live_harness, authorize_by="empress_lovely_care")
         assert "RESTART SCHEDULED" in out, out
         data = uj.journal_read(live_harness["install"])
         wakes = data.get("pending_wakes") or {}
@@ -351,12 +351,12 @@ class TestReceipt:
         mints ENSEMBLE_RESTART_LIVE=1 iff it is present (absent =>
         restart.sh's live guard exits 78)."""
         _arm(live_harness["monkeypatch"])
-        out = await _restart(live_harness, authorize_by="empress_love")
+        out = await _restart(live_harness, authorize_by="empress_lovely_care")
         assert "RESTART SCHEDULED" in out, out
         markers = live_harness["manager"]._markers
         assert markers, "no execution marker was set"
         assert markers[0].get("provenance_ok") is True
-        assert markers[0].get("authorization_basis") == "empress_love"
+        assert markers[0].get("authorization_basis") == "empress_lovely_care"
 
 
 # ── the dry run ───────────────────────────────────────────────────────────
@@ -368,20 +368,20 @@ class TestDryRun:
         before = (install / "releases" / "state.json").read_bytes()
         _arm(live_harness["monkeypatch"])
         out = await _restart(
-            live_harness, authorize_by="empress_love", dry_run=True
+            live_harness, authorize_by="empress_lovely_care", dry_run=True
         )
         assert "RESTART VERDICT" in out, out
-        assert "Empress_Love flag" in out, out
+        assert "Empress_Lovely_Care flag" in out, out
         assert (install / "releases" / "state.json").read_bytes() == before
 
     async def test_the_dry_run_renders_the_flag_refusal(self, live_harness) -> None:
         live_harness["monkeypatch"].setattr(
-            empress_love,
+            empress_lovely_care,
             "cached_flag_state",
-            lambda: empress_love.FlagState(False, "default", "resolved"),
+            lambda: empress_lovely_care.FlagState(False, "default", "resolved"),
         )
         out = await _restart(
-            live_harness, authorize_by="empress_love", dry_run=True
+            live_harness, authorize_by="empress_lovely_care", dry_run=True
         )
-        assert "REFUSE reason=empress-love-off" in out, out
+        assert "REFUSE reason=empress-lovely-care-off" in out, out
         assert "would_arm: NO" in out, out
