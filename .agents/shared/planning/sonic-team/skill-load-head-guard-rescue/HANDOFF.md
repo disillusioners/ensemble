@@ -12,8 +12,9 @@ The held-out half (`docs/skill-bodies-s3/**`) remains excluded from the tree AND
   skill-load head guard", project 83da04de. Lane: sonic-developer (STANDARD path). 10 modules across
   5 phases, 10 `merge --no-ff` merges, 3 bounces, 1 defect the unit introduced (found at integration,
   fixed before the tip was frozen).
-- **Base:** `origin/latest` moved FIVE times during the commission — `d2a657f5` (the brief's base)
-  -> `a93e52b25` -> `cffc72735` -> `5a7290ed` -> `b860158b1` -> **`328524e1`** (final). All FIVE
+- **Base:** `origin/latest` moved SIX times during the commission — `d2a657f5` (the brief's base)
+  -> `a93e52b25` -> `cffc72735` -> `5a7290ed` -> `b860158b1` -> `328524e1` -> **`511a6e77`** (final).
+  All SIX
   advances are absorbed by `--no-ff` merge (no rebase, no history rewrite). Measured: none of them
   touches any file of this unit — the fourth advance touched only the baseline-pin-properties lane's
   own files (a handoff doc, `test/packs/sonic_agent_defs_checks.py`, a new test helper
@@ -28,11 +29,13 @@ The held-out half (`docs/skill-bodies-s3/**`) remains excluded from the tree AND
   on top and touch ONLY this file, so the code surface under test is `b1f0288d9` whatever the branch
   tip becomes.
 - **Integration worktree:** `/home/nea/ensemble-src-wt-skill-head-guard-rescue`
-- **Net delta vs the final base `328524e1`:** **24 files changed, +12672 / -11**, EXCLUDING this
-  HANDOFF (this HANDOFF is the 25th file). The base moved a FIFTH time after this unit's code was
-  written; because that advance was disjoint, the unit's own file set is UNCHANGED at 24 files — only
-  this lane's own two files (the `__all__` fix and the guard extension) moved the total, from
-  +12626 to +12672. **Every LIVE figure in this handoff excludes this
+- **Net delta vs the final base `511a6e77`:** **24 files changed, +12672 / -11**, EXCLUDING this
+  HANDOFF (this HANDOFF is the 25th file). **The base has now moved SIX times and the unit's own
+  delta has stayed EXACTLY the same since the `__all__` fix landed: 24 files, +12672 / -11, against
+  every one of those bases.** The last two advances were DISJOINT from the unit's 24 files (empty set
+  intersection, measured three ways) and the unit's files are **byte-identical** across them
+  (`git diff b1f0288d9..b80402771` over the unit's 24 paths is EMPTY) — which is precisely the fact
+  that makes every carry-forward below valid. **Every LIVE figure in this handoff excludes this
   handoff's own length** — a total that includes the file quoting it moves the moment it is written.
   The two HISTORICAL self-referential totals quoted in earlier revisions are named in M12 below, each
   with BOTH trees it spans; neither is a live figure.
@@ -119,7 +122,7 @@ every docstring stripped).
 **R6 `sghr-r6-alltypo`** (`b61fd710b` -> `6522593ac`): `daemon/services/context_messages.py` (1 word),
 `tests/unit/services/test_context_messages_all_agreement.py` (NEW).
 
-**THE UNION — 24 files, +12672 / -11 vs the final base `328524e1`** (EXCLUDING this handoff,
+**THE UNION — 24 files, +12672 / -11 vs the final base `511a6e77`** (EXCLUDING this handoff,
 which is the 25th row below):
 
 | file | delta |
@@ -151,8 +154,8 @@ which is the 25th row below):
 | `.agents/shared/planning/sonic-team/skill-load-head-guard-rescue/HANDOFF.md` | A (this file) |
 
 **The 24 numeric rows above sum to exactly `+12672 / -11` — the caption's figure — re-derived
-against `git diff --numstat 328524e1 b1f0288d9` with this handoff excluded. The caption and these
-rows cannot disagree: both are stated against the same base (`328524e1`) and the same exclusion
+against `git diff --numstat 511a6e77 b80402771` with this handoff excluded. The caption and these
+rows cannot disagree: both are stated against the same base (`511a6e77`) and the same exclusion
 (this file), so neither moves when this handoff is edited.**
 
 **NOT touched, deliberately:** `docs/skill-bodies-s3/**` (12 files, held out) · any `agents/**` prompt
@@ -188,9 +191,10 @@ round-3 handoff commit (`b8f46b448`), the **FIRST** trunk-advance merge (`c125de
 handoff (`0b66c7095`) — so the identity is not an accident of adjacent commits. **The M14/M15 merge
 `8defeef5c` is NOT among the five but carries the SAME `daemon` hash `43cfe884…`** (it touched one
 test file only). **The SECOND trunk-advance merge `acb9e8f3b` (base `328524e1`) carries `daemon`
-`89c8ef15…`** — it brought the disk-watchdog lane's files in — and **the LIVE code tip `b1f0288d9`
-carries `daemon` `8a06b530…`** (the `__all__` fix's two deleted lines), with `scripts/` still
-`3c0dd19d…` on every one of those trees. *(The reviewer's own push-gate leg reached the same
+`89c8ef15…`** — it brought the disk-watchdog lane's files in — and **the THIRD, `b80402771` (base
+`511a6e77`), carries `daemon` `e4ec5124…`** (the R1/R3 wave's own daemon files). **The unit's OWN
+code tip `b1f0288d9` still carries `daemon` `8a06b530…`** (the `__all__` fix's two deleted lines) and
+that commit is UNTOUCHED, with `scripts/` still `3c0dd19d…` on every one of those trees. *(The reviewer's own push-gate leg reached the same
 hashes independently; the developer's reproduction is the table above.)*
 
 **NOT VERIFIABLE (h) — and now re-verified.** That review did **not** fetch `origin/latest`; it took
@@ -200,7 +204,12 @@ same base this handoff used at that time, and it **IS** an ancestor of both `ori
 code tip `7bf62d6c4`. **The trunk has since moved ONCE MORE, to `328524e1`** (the disk-watchdog "no
 fake zero" lane, 15 files / +2820/-104), re-checked and absorbed by the developer — who COULD reach
 the remote, which that review could not — and every base-bound figure below is re-derived against
-`328524e1` and the code tip `b1f0288d9`.
+`328524e1` and the code tip `b1f0288d9`. **The trunk has moved ONE MORE TIME SINCE, to
+`511a6e77`** (the disk-watchdog R1/R3 fix wave: 18 files / +2960/-284 — `daemon/models/disk_watchdog.py`,
+seven `daemon/services/disk_watchdog/*` files, nine tests under `tests/unit/services/disk_watchdog/`
+(four of them new), and an AMENDED handoff for that lane), re-checked and absorbed by the developer.
+**Every base-bound figure below is re-derived against `511a6e77`** — and the unit's own 24 files are
+byte-identical across it, so the unit's figures are unchanged.
 
 ### What the guard does
 
@@ -357,7 +366,7 @@ written — so no LIVE figure in this handoff is stated that way.
 **M13 — the stale size figures. CLOSED.** The complexity section quoted the ROUND-2 figures —
 **23 files, +12271/-11, measured on `a40e015a1` vs base `cffc72735`** — a total that INCLUDED this
 handoff, and it put that tree's `tests/` delta at "~5,700" lines when the measured value there was
-**+7,116**. The tree actually carries **24 files, +12672 / -11** vs the final base `328524e1`
+**+7,116**. The tree actually carries **24 files, +12672 / -11** vs the final base `511a6e77`
 (excluding this handoff) with **`tests/` at +8,029 lines**. The stale figures UNDERSTATED the size, so the MEDIUM verdict now
 rests on a bigger unit than the earlier text claimed — the correction makes the call MORE conservative,
 not less. The verdict is unchanged and NOT softened.
@@ -643,10 +652,10 @@ archived copy is the earlier, minimal 5-field sidecar and was deliberately NOT u
   production consumer" rests on a repo-wide grep at a point in time, not on a mechanism that would fail
   loudly if a consumer were added later.
 - **The whole-directory comparison is anchored to a named base**, not to a moving target; the trunk
-  moved FIVE times during the commission. The whole-directory sweep below was measured on the round-2
+  moved SIX times during the commission. The whole-directory sweep below was measured on the round-2
   code tip `a40e015a1` against the then-trunk `cffc72735` — a HISTORICAL pair, both trees named.
   **The tip-vs-base SET comparison is RE-MEASURED by the developer on the FINAL code tip
-  `b1f0288d9` against the FINAL base `328524e1`** (the 42-suite set, base and tip — see "How to
+  `b80402771` against the FINAL base `511a6e77`** (the 51-suite set, base and tip — see "How to
   verify"), so the decisive comparison needs no carry-forward at all: it was run on the tree that is
   being prepared for the push. The earlier tester leg's comparison (`c125de972` vs `b860158b1`) is
   recorded as HISTORICAL, and the developer's 42-suite superset reproduces its 9 node ids exactly.
@@ -684,8 +693,8 @@ tree(s) named, with BOTH trees stated. **No figure in this handoff is stated wit
 
 | figure | value | measured on | kind |
 |---|---|---|---|
-| the unit's code delta vs the base | 24 files, +12672/-11 | `328524e1` -> `b1f0288d9`, handoff excluded | LIVE |
-| the union table's 24 rows | sum +12672/-11 | `git diff --numstat 328524e1 b1f0288d9` | LIVE |
+| the unit's code delta vs the base | 24 files, +12672/-11 | `511a6e77` -> `b80402771`, handoff excluded | LIVE |
+| the union table's 24 rows | sum +12672/-11 | `git diff --numstat 511a6e77 b80402771` | LIVE |
 | the 11 unit suites | 228 passed, 1 skipped, 0 failed | `b1f0288d9` (re-measured) | LIVE |
 | the guard test file | 636 lines | `b1f0288d9` (574 at `b497e1586`) | LIVE |
 | `skill_load_head_guard.py` / `skill_head_selection.py` | 2,086 / 1,412 lines | `b1f0288d9` | LIVE |
@@ -697,16 +706,17 @@ tree(s) named, with BOTH trees stated. **No figure in this handoff is stated wit
 | the same module's `__all__` BEFORE the fix | 60 entries, 0 duplicates, **2 ABSENT** | `acb9e8f3b` | HISTORICAL |
 | the `daemon` / `scripts` tree ids on the FIVE PRE-ABSORB TREES | `43cfe884...` / `3c0dd19d...` | identical on `b8f46b448`, `c125de972`, `23d2953b1`, `7bf62d6c4`, `0b66c7095` | HISTORICAL |
 | the `daemon` / `scripts` tree ids at the LIVE code tip | `8a06b530...` / `3c0dd19d...` | `b1f0288d9` | LIVE |
-| the `daemon` tree id at the base | `8df4b7bb...` | `328524e1` | LIVE |
-| the test paths | 13, all `A` | `328524e1` -> `b1f0288d9` | LIVE |
+| the `daemon` tree id at the base | `f86ba49d...` | `511a6e77` | LIVE |
+| the `daemon` tree id at the BRANCH tip after the sixth absorb | `e4ec5124...` | `b80402771` | LIVE |
+| the test paths | 13, all `A` | `511a6e77` -> `b80402771` | LIVE |
 | the held-out half | 0 in tree, 0 blobs in history, 12 on the held ref | `b1f0288d9` + `refs/heads/fix/skill-load-active-head-guard` @ `6351ce9b6` | LIVE |
 | the 31 pre-existing suites' rows | 812 passed / 7 failed / 1 skipped (27 of 31 rows shown) | `b497e1586` | HISTORICAL |
 | the 31-suite caption total | 949 / 7 / 2 = 812/7/1 + 137/0/1 | `b497e1586` + `b1f0288d9` | HISTORICAL |
 | the whole-directory sweep | 102 failed / 8,518 passed / 24 skipped / 5 errors | `a40e015a1` vs `cffc72735` | HISTORICAL |
 | the tip-vs-base set identity | base 24 green / 4 red / 9 absent vs tip 33 green / 4 red | `b860158b1` vs `c125de972` | HISTORICAL |
-| the 42-suite extended set (RE-MEASURED) | base 26 green / 5 red / 11 absent vs tip 37 green / 5 red; **failing node-id sets IDENTICAL, TIP-only ∅, BASE-only ∅** | `328524e1` vs `b1f0288d9` | LIVE |
+| the 51-suite set (the 42-suite set + the advance's 9 disk_watchdog files), RE-MEASURED | base 35 green / 5 red / 11 absent vs tip 46 green / 5 red; **failing node-id sets IDENTICAL, TIP-only ∅, BASE-only ∅** | `511a6e77` vs `b80402771` | LIVE |
 | the 42-suite extended set (the tester's first run) | the same 26/5/11 and 37/5/0 | `b860158b1` vs `c125de972` | HISTORICAL |
-| the nine pre-existing reds | 5 suites / 9 node ids, membership UNCHANGED across the fifth advance | `328524e1` vs `b1f0288d9` (and `b860158b1` vs `c125de972`) | LIVE |
+| the nine pre-existing reds | 5 suites / 9 node ids, membership UNCHANGED across the fifth AND sixth advances | `511a6e77` vs `b80402771` (and `328524e1` vs `b1f0288d9`) | LIVE |
 | the sensitivity mutants | 3 / 5 / 33 newly-red nodes | mutants applied to production code identical at `c125de972` and `7bf62d6c4` | HISTORICAL |
 | the `__all__` fix's production diff | exactly 2 deleted lines; AST identical outside `__all__` | `acb9e8f3b` -> `b1f0288d9` | LIVE |
 | the round-1 / round-2 tester legs | 929/7/2 and 39-suite set | `35394b773` and `a40e015a1` | HISTORICAL |
@@ -805,8 +815,9 @@ that module.
       `disk_class_budget.py` but leaves `EXPECTED_POLICY_VERSION` **unchanged**, and the fence forbids a
       floor re-pin.
     - `tests/unit/test_blueprint_scope.py` — **2 failed, 44 passed**: derived 60 receivers, expected 56.
-13. **The trunk moved FIVE times under this commission** (`d2a657f5` -> `a93e52b25` -> `cffc72735`
-    -> `5a7290ed` -> `b860158b1` -> `328524e1`). The prepared tip is a descendant of `328524e1`, but
+13. **The trunk moved SIX times under this commission** (`d2a657f5` -> `a93e52b25` -> `cffc72735`
+    -> `5a7290ed` -> `b860158b1` -> `328524e1` -> `511a6e77`). The prepared tip is a descendant of
+    `511a6e77`, but
     the tip MUST be re-verified immediately before the push; if it moved again, merge and re-run the
     suites — never force. The trunk is landing commits roughly every half hour, so this is a live
     re-verification, not a formality. **The fifth advance was absorbed and every base-bound figure
@@ -825,7 +836,7 @@ that module.
     SET and COUNT. The 5 errors are the postgres legs gated on `PG_TEST_PASSWORD`.
 15. **`skill_head_selection.py` (1,412 lines) and `skill_load_head_guard.py` (2,086 lines) are new
     hot-path modules** landing alongside **+8,029 lines of tests** (13 test files, all `A`). That
-    figure is the `tests/` delta vs the final base `328524e1` at the code tip `b1f0288d9`; this
+    figure is the `tests/` delta vs the final base `511a6e77` at the code tip `b1f0288d9`; this
     handoff is not under `tests/`, so editing this file cannot change the number. The reviewer should
     read them as new code,
     not as a modification.
@@ -846,8 +857,9 @@ that module.
 Run from the integration worktree (`/home/nea/ensemble-src-wt-skill-head-guard-rescue`) at code tip
 **`b1f0288d9`** (the `__all__`-fix merge — its code commit is `74b09c40f`; this handoff's commits on
 top are docs-only), using the canonical venv (`/home/nea/ensemble-src/.venv/bin/python` — the
-worktree has no `.venv` of its own). The base is **`328524e1`**; the CODE diff range is
-**`328524e1..b1f0288d9`**. **Check out `b1f0288d9` to verify the code surface** — every tip named in
+worktree has no `.venv` of its own). The base is **`511a6e77`**; the CODE diff range is
+**`511a6e77..b1f0288d9`**. **Check out `b1f0288d9` to verify the code surface** — or the branch tip
+`b80402771`, in which the unit's 24 files are byte-identical. Every tip named in
 an earlier revision of this handoff (`7bf62d6c4`, `c125de972`) is behind it and would have
 exercised a tree WITHOUT the `__all__` fix, re-opening the defect this round closes.
 
@@ -1022,14 +1034,30 @@ on **BOTH** trees:
 
 | tree | green | red | absent |
 |---|---|---|---|
-| base `328524e1` | 26 | 5 | 11 (the unit's own suites are absent on base, as expected) |
-| tip `b1f0288d9` | 37 | 5 | 0 |
+| base `511a6e77` | 35 | 5 | 11 (the unit's own suites are absent on base, as expected) |
+| tip `b80402771` | 46 | 5 | 0 |
 
-**RE-MEASURED by the developer** on the new base and the FINAL code tip (the earlier tester leg's
-run was on `b860158b1` vs `c125de972` and gave the SAME 26 / 5 / 11 and 37 / 5 / 0 ✓).
+**The comparison set is the 42-suite set PLUS the ninth disk-watchdog file the sixth advance touched
+— 51 suites in all** — so the tip side runs 11 more suites than the base side (the unit's own 11 are
+absent on the base). **RE-MEASURED by the developer** on the new base and the tip after the sixth
+absorb (the earlier tester leg's run was on `b860158b1` vs `c125de972` and on `328524e1` vs
+`b1f0288d9`; both gave the SAME red membership ✓).
 
 **The failing NODE-ID sets are IDENTICAL across both trees — TIP-only = EMPTY and BASE-only = EMPTY.**
 The unit therefore **introduces ZERO failures and fixes NONE**: every red below is pre-existing.
+
+**THE RED MEMBERSHIP ACROSS THE SIXTH ADVANCE — STATED EXPLICITLY, NOT ABSORBED.** The advance rewrote
+`daemon/services/disk_watchdog/actuation.py` (and six sibling modules in that package), which is the
+module the `test_actuator_hook_no_spend` node exercises; it did **not** touch
+`daemon/services/disk_watchdog/skill_head_guard.py` nor
+`tests/unit/services/disk_watchdog/test_skill_head_guard.py`, the module and file the two nodes live
+in. **Re-established on BOTH sides against the new base `511a6e77`, the membership is UNCHANGED: the
+same nine node ids, in the same five suites, red on the base AND red on the tip.** **The advance's
+NINE disk-watchdog test files add NO red** — all nine are GREEN on both trees (`test_alert_no_measurement`
+10 passed, `test_measurement_age` 16, `test_measurement_age_chain` 4, `test_owner_tap_golden` 2,
+`test_sampler_dead_branch_gone` 13, `test_service_no_fake_zero` 13, `test_stage_tree_leg` 19,
+`test_verdict_none_consumers` 10, `test_verdict_reading_age` 16). **NO new red, and none fixed: the
+nine-red set is exactly the set this handoff has always listed.**
 
 **The NINE pre-existing reds (node ids; identical on base and tip):**
 1. `tests/unit/services/disk_watchdog/test_skill_head_guard.py::test_actuator_hook_no_spend`
@@ -1084,7 +1112,7 @@ from an export list and touches no guard logic.
 
 **THE TIP-vs-BASE FAILURE-SET IDENTITY (HISTORICAL — this table is the tester's measurement, on the
 base `b860158b1` against the tip `c125de972`; the DECISIVE comparison is now the developer's
-42-suite RE-MEASUREMENT on the base `328524e1` against the tip `b1f0288d9`, which is a SUPERSET of
+51-suite RE-MEASUREMENT on the base `511a6e77` against the tip `b80402771`, which is a SUPERSET of
 this 37-suite set and reproduces the same nine node ids with TIP-only ∅ and BASE-only ∅ — see the
 firm-bar table above).** The 37-suite relevant set was run on BOTH trees and the failing node IDs
 compared:
@@ -1187,7 +1215,7 @@ use `git -C <worktree> grep`.)*
 **MEDIUM** — the commission's verdict, unchanged from the pre-dispatch assessment and NOT softened.
 
 Why it was MEDIUM and not LOW: the unit is large — **24 files, +12672 / -11** vs the final base
-`328524e1` (excluding this handoff, which is the 25th file), broken down exactly as
+`511a6e77` (excluding this handoff, which is the 25th file), broken down exactly as
 **`daemon/` 10 files +4557/-11**, **`tests/` 13 files +8029/-0**, and
 **`scripts/` 1 file +86/-0**: two new hot-path modules
 (`skill_head_selection.py` 1,412 and `skill_load_head_guard.py` 2,086) landing alongside **+8,029
