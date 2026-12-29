@@ -111,14 +111,11 @@ def _reading_age_fragment(verdict: Any, *, cfg: Any = None) -> str:
       the bound itself is unknown — fail-closed: an unknown age NEVER
       reads as current.
 
-    A verdict object that carries NO stamp FIELD at all is not a
-    verdict this module can age (it predates the field — a foreign
-    stub, never a verdict the evaluator minted): it renders the
-    historical bytes.  Every REAL verdict carries the field, so every
-    real reading is aged.
+    A verdict object that carries NO stamp FIELD at all (a fieldless
+    stub) is simply a verdict with an UNKNOWN age: the fragment is the
+    loud unknown-age wording — never a bare number, never "current".
+    There is NO path that prints a reading without an age beside it.
     """
-    if not hasattr(verdict, "sampled_at"):
-        return ""
     fragment, _stale = derive_measurement_age(
         getattr(verdict, "sampled_at", None),
         now_epoch=_now_epoch(),

@@ -139,6 +139,34 @@ def _emitter_recorder():
     return calls, _emit
 
 
+def _fieldless_verdict() -> SimpleNamespace:
+    """A verdict-shaped object with NO ``sampled_at`` FIELD at all.
+
+    It carries every field the renderers read EXCEPT the stamp — the
+    shape a pre-field stub has.  Its age is UNKNOWN (there is no stamp
+    to derive it from), and an unknown age must be SAID.
+    """
+    return SimpleNamespace(
+        issued_at_epoch=0.0,
+        kind=KIND_DISK_CLEANUP,
+        population="host:/",
+        sustained=True,
+        ratio_breach=True,
+        avail_breach=False,
+        relay=False,
+        used_ratio=0.93,
+        avail_bytes=1 << 30,
+        cap_ratio=0.91,
+        relay_ratio=0.95,
+        caution_bytes=100,
+        sustain_s=300,
+        config_valid=True,
+        reason="sustained cap breach",
+        token="t",
+        level="critical",
+    )
+
+
 def _observed_line(text: str) -> str:
     """The ONE Observed line of a commission."""
     lines = [ln for ln in text.splitlines() if ln.startswith("Observed:")]
@@ -233,6 +261,67 @@ def test_c2_the_no_measurement_commission_prints_no_number_at_all(
     assert "avail_bytes=not-measured" in line
     assert "used_ratio=0.0000" not in line
     assert "avail_bytes=0" not in line
+
+
+# ── PIN (c3) — a verdict with NO stamp FIELD renders the UNKNOWN age ──
+
+
+def test_c3_a_verdict_without_the_stamp_field_renders_the_unknown_age(
+    engine, frozen_clock
+):
+    """A verdict object with NO ``sampled_at`` ATTRIBUTE at all has an
+    UNKNOWN age — it renders the loud unknown-age fragment, NEVER a bare
+    number and NEVER "current".
+
+    This is the fail-closed direction: there is no stamp, so the age
+    cannot be certified.  A renderer that printed the reading without
+    the age would let a number that could be minutes or hours old read
+    as current.
+    """
+    verdict = _fieldless_verdict()
+    assert not hasattr(verdict, "sampled_at")
+    act = _actuator(engine)
+
+    line = _observed_line(
+        act.build_commission(verdict, KIND_DISK_CLEANUP, reason="a sweep")
+    )
+
+    assert AGE_FRAGMENT_UNKNOWN in line
+    assert "age unknown" in line
+    # NEVER a bare number beside the reading.
+    assert "(caution 100B)," not in line
+    assert "(caution 100B) " in line
+
+
+def test_c4_the_human_alert_says_the_age_is_unknown_for_a_fieldless_verdict(
+    engine, frozen_clock
+):
+    """The human-alert line says the age is UNKNOWN — it never prints a
+    bare percentage that could be hours old."""
+    service = _service_stub(engine)
+    verdict = _fieldless_verdict()
+
+    content = human_alert._build_content(
+        service, verdict, {"dispatched": True}
+    )
+
+    assert AGE_FRAGMENT_UNKNOWN in content
+    assert "93.0% used" in content
+    assert "age unknown" in content
+
+
+def test_c5_the_owner_tap_board_says_the_age_is_unknown_for_a_fieldless_verdict(
+    engine, frozen_clock
+):
+    """The owner-tap board line says the age is UNKNOWN — it never prints
+    a bare percentage that could be hours old."""
+    verdict = _fieldless_verdict()
+
+    body = owner_tap._board_body({}, verdict, cfg=watchdog_config())
+
+    assert AGE_FRAGMENT_UNKNOWN in body
+    assert "93.0% used" in body
+    assert "age unknown" in body
 
 
 # ── PIN (d) — the two receipts pass the STAMP to the emitter ──────────
