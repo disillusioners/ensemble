@@ -132,6 +132,16 @@ class ReclaimVerdict:
     #: not by an operator override. The field is the explicit leg the
     #: ``authorised`` property reads (the marker alone is never enough).
     work_due: bool = False
+    #: The ABSOLUTE stamp (the sample's own naive-UTC ISO-8601 ``ts``)
+    #: of the reading THIS VERDICT CARRIES — never a pre-computed age
+    #: (an age is stale by definition: it describes the moment it was
+    #: taken, not the moment the verdict is read).  ``None`` means the
+    #: verdict carries NO reading (the no-measurement state).  A
+    #: measurement's AGE IS PART OF THE FACT: a consumer that prints
+    #: the reading MUST derive the age from this stamp at render time
+    #: (see ``disk_watchdog.alerts.derive_measurement_age``) — never a
+    #: bare number that could be minutes or hours old.
+    sampled_at: str | None = None
 
     @property
     def authorised(self) -> bool:
@@ -224,6 +234,15 @@ class Evaluator:
         volume) and a reason that says the watchdog is BLIND. The
         fail-closed dispatch posture is UNCHANGED: no samples ⇒ no
         breach ⇒ no token ⇒ no dispatch.
+
+        THE VERDICT CARRIES THE READING'S ABSOLUTE STAMP
+        (``sampled_at`` — the newest sample's own naive-UTC ISO-8601
+        ``ts``; no samples ⇒ None): a measurement's AGE is part of the
+        fact, so the consumer that PRINTS the reading derives the age
+        from this stamp at render time (never a pre-computed age — an
+        age is stale by definition).  The stamp is NOT part of the
+        token's digest: a measured mint stays byte-identical to the
+        historical formula.
         """
         cfg = self._config
         if not cfg.valid:
@@ -244,6 +263,9 @@ class Evaluator:
                 config_valid=False,
                 critical=False,
                 level="none",
+                # The ABSOLUTE stamp of the reading this verdict carries
+                # (the newest sample's own ``ts``) — no samples ⇒ None.
+                sampled_at=(samples[-1].ts if samples else None),
                 reason=(
                     "config degraded (NEUTRAL): destructive trigger "
                     "fail-closed; alert fail-open — "
@@ -343,6 +365,9 @@ class Evaluator:
             samples_considered=tuple(samples[-8:]),
             critical=bool(critical),
             level=level,
+            # The ABSOLUTE stamp of the reading this verdict carries (the
+            # newest sample's own ``ts``) — no samples ⇒ None.
+            sampled_at=(last.ts if last else None),
         )
         self._last_verdict = verdict
         return verdict
@@ -353,6 +378,7 @@ class Evaluator:
         used_ratio: float,
         avail_bytes: int,
         issued_at: float | None = None,
+        sampled_at: str | None = None,
     ) -> ReclaimVerdict:
         """Mint the MANUAL trigger's operator-override authorisation.
 
@@ -376,6 +402,13 @@ class Evaluator:
         for a missing measurement and NEVER crashes the caller — a
         blind override must read as a blind override, never as a
         healthy zero and never as an authorisation.
+
+        ``sampled_at`` is the ABSOLUTE stamp of the reading the caller
+        hands in (the sample's own naive-UTC ISO-8601 ``ts``): it rides
+        the minted verdict so a consumer can say HOW OLD the reading is
+        (the age is derived at render time — never a snapshot age).  It
+        is NOT part of the token's digest — a measured mint stays
+        byte-identical to the historical formula.
         """
         cfg = self._config
         if used_ratio is None or avail_bytes is None:
@@ -403,6 +436,7 @@ class Evaluator:
                 critical=False,
                 level="none",
                 authorised_by="evaluator",
+                sampled_at=sampled_at,
             )
         return ReclaimVerdict(
             issued_at_epoch=self._clock(),
@@ -433,6 +467,7 @@ class Evaluator:
             critical=False,
             level="below-cap",
             authorised_by="operator-override",
+            sampled_at=sampled_at,
         )
 
     def mint_work_due(
@@ -444,6 +479,7 @@ class Evaluator:
         census_error: str = "",
         used_ratio: float | None = None,
         avail_bytes: int | None = None,
+        sampled_at: str | None = None,
     ) -> ReclaimVerdict | None:
         """Mint the TIMER path's WORK-DUE authorisation (URGENT#6, M3b).
 
@@ -478,6 +514,13 @@ class Evaluator:
         The verdict is NOT recorded as ``last_verdict``: a work-due
         authorisation is a per-request authorisation, not an evaluation
         outcome (the same posture as the operator override).
+
+        ``sampled_at`` is the ABSOLUTE stamp of the reading this mint
+        carries (the sample's own naive-UTC ISO-8601 ``ts``): it rides
+        the minted verdict so a consumer can say HOW OLD the reading is
+        (the age is derived at render time — never a snapshot age).  It
+        is NOT part of the token's digest — a measured mint stays
+        byte-identical to the historical formula.
         """
         try:
             aged = int(aged_trees)
@@ -547,6 +590,7 @@ class Evaluator:
             level="work-due",
             authorised_by="work-due",
             work_due=True,
+            sampled_at=sampled_at,
         )
 
     def _mint(self, *, kind: str, population: str,
