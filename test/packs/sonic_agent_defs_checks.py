@@ -646,6 +646,10 @@ _BACKING_NOTE_TOKEN = "backed by Plane"
 BASELINE_FILE = "agents/.prompt-artifacts.sha256"
 SEAL_FILE = "tests/test_chart_image_delivery_e2e.py"
 SEAL_DICT_NAME = "SEALED_SHA_BASELINES"
+DUTY_PROMPTS_FILE = "tests/unit/test_anomaly_report_duty_prompts.py"
+SEAL_REPINNED_NAME = "SEAL_REPINNED_BASE_VALUES"
+SEAL_UNTOUCHED_NAME = "SEAL_UNTOUCHED_BASE_VALUES"
+SEAL_C9_NAME = "SEAL_C9_ROW_PATH"
 # The baseline ROW COUNT is deliberately NOT pinned in this file.  The count
 # was a ROSTER artifact: every prompt-artifact add/retire moved it, and the
 # pin went RED when the tree grew by four rows with NO behavioural change
@@ -658,9 +662,10 @@ SEAL_DICT_NAME = "SEALED_SHA_BASELINES"
 # through tests/unit/_prompt_artifact_baseline_prop.py — stdlib only, no
 # daemon package import).  A roster add/retire leaves the leg GREEN until
 # the baseline is re-stamped; a DROPPED row (MISSING) or an EXTRA stamped row
-# REDs, naming the path.  NO row-count literal lives in this file — the count
-# is a property of the tree, never a hand-written roster number.
-EXPECTED_SEAL_ROWS = 35
+# REDs, naming the path.  The BASELINE count is pinned
+# (EXPECTED_BASELINE_ROWS) because the manifest is a versioned artifact; the
+# seal set carries no count literal because it is cross-checked against an
+# independent partition.
 SONIC_ARTIFACTS = ("soul.md", "rule.md", "workflow.md", "tools_note.md")
 SONIC_BASELINE_PATHS = tuple(
     f"agents/{agent}/{artifact}"
@@ -1036,6 +1041,53 @@ def extract_seal_dict(path: Path) -> dict:
         raise CheckFailure("A8", f"{SEAL_DICT_NAME} literal_eval failed: {exc}")
 
 
+def extract_seal_partition(path: Path) -> set:
+    """AST-extract the independent partition set from the duty prompts file.
+
+    Reads SEAL_REPINNED_BASE_VALUES and SEAL_UNTOUCHED_BASE_VALUES (dicts)
+    and SEAL_C9_ROW_PATH (str) by name; returns the set of paths (dict keys
+    union the C9 path).  Stdlib only.
+    """
+    if not path.is_file():
+        raise CheckFailure("A8", f"partition source file not found: {path}")
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError) as exc:
+        raise CheckFailure("A8", f"partition source unreadable: {path}: {exc}")
+    found: dict[str, object] = {}
+    for wanted in (SEAL_REPINNED_NAME, SEAL_UNTOUCHED_NAME, SEAL_C9_NAME):
+        for node in tree.body:
+            if isinstance(node, ast.AnnAssign):
+                if isinstance(node.target, ast.Name) and node.target.id == wanted and node.value is not None:
+                    try:
+                        found[wanted] = ast.literal_eval(node.value)
+                    except (ValueError, SyntaxError) as exc:
+                        raise CheckFailure("A8", f"{wanted} literal_eval failed: {exc}")
+                    break
+            elif isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id == wanted:
+                        try:
+                            found[wanted] = ast.literal_eval(node.value)
+                        except (ValueError, SyntaxError) as exc:
+                            raise CheckFailure("A8", f"{wanted} literal_eval failed: {exc}")
+                        break
+                if wanted in found:
+                    break
+        if wanted not in found:
+            raise CheckFailure("A8", f"{wanted} not found in {path}")
+    repinned = found[SEAL_REPINNED_NAME]
+    untouched = found[SEAL_UNTOUCHED_NAME]
+    c9 = found[SEAL_C9_NAME]
+    if not isinstance(repinned, dict):
+        raise CheckFailure("A8", f"{SEAL_REPINNED_NAME} is not a dict in {path}")
+    if not isinstance(untouched, dict):
+        raise CheckFailure("A8", f"{SEAL_UNTOUCHED_NAME} is not a dict in {path}")
+    if not isinstance(c9, str):
+        raise CheckFailure("A8", f"{SEAL_C9_NAME} is not a str in {path}")
+    return set(repinned) | set(untouched) | {c9}
+
+
 # ---------------------------------------------------------------------------
 # The assertion functions.  Each raises CheckFailure on drift.
 # ---------------------------------------------------------------------------
@@ -1195,15 +1247,21 @@ def a8_ari_pins(fx: Fixture, run_generator_check: bool = False) -> None:
     for rel in ("agents/ari/workflow.md", "agents/ari/soul.md"):
         if _count_token(fx.texts[rel], "plane") != 0:
             raise CheckFailure("A8", f"{rel} plane count must be 0")
-    # (b) seal consistency — the seal table is a hand-adjudicated
-    #     content-pin table, NOT a roster-derived set; its row count is
-    #     pinned as a tripwire against a silent shrink/grow of the table;
-    #     the count is deliberately NOT re-derived from the table (that
-    #     would compare the table's length with itself and measure
-    #     nothing); no second enumeration of the set exists in the tree,
-    #     so a literal decomposition would be strictly worse.
-    if len(fx.seal) != EXPECTED_SEAL_ROWS:
-        raise CheckFailure("A8", f"seal map rows={len(fx.seal)} expected {EXPECTED_SEAL_ROWS}")
+    # (b) seal consistency — the seal set IS cross-checked against an
+    #     INDEPENDENT partition (the two base-value dicts plus the C9 row
+    #     in tests/unit/test_anomaly_report_duty_prompts.py); there is no
+    #     row-count literal; the partition IS the derivation (re-deriving
+    #     from the table itself would measure nothing).
+    partition = extract_seal_partition(ROOT / DUTY_PROMPTS_FILE)
+    seal_keys = set(fx.seal)
+    missing = partition - seal_keys
+    extra = seal_keys - partition
+    if missing or extra:
+        raise CheckFailure(
+            "A8",
+            f"seal partition mismatch: missing={sorted(missing)} "
+            f"extra={sorted(extra)}",
+        )
     want = fx.seal.get(ARI_RULE)
     actual = fx.sha(ARI_RULE)
     if want is None:
@@ -2059,10 +2117,16 @@ def build_good_fixture(extra_rows: int = 0) -> Fixture:
     for rel in SONIC_BASELINE_PATHS:
         if rel not in fixture.texts:
             fixture.texts[rel] = f"# {rel} (fixture)\n\nfixture body.\n"
-    # Seal: 35 rows, ari/rule.md pinned to the sha of the fixture bytes.
-    seal = {ARI_RULE: fixture.sha(ARI_RULE)}
-    for i in range(EXPECTED_SEAL_ROWS - 1):
-        seal[f"agents/filler-{i}/rule.md"] = f"{i:064x}"
+    # Seal: built FROM THE PARTITION (the independent derivation) — one row
+    # per partition path; the ari/rule.md row pinned to the fixture's own sha
+    # so the ari-digest leg still fires.
+    partition = extract_seal_partition(ROOT / DUTY_PROMPTS_FILE)
+    seal = {}
+    for rel in partition:
+        if rel == ARI_RULE:
+            seal[rel] = fixture.sha(ARI_RULE)
+        else:
+            seal[rel] = "0" * 64
     fixture.seal = seal
     # Baseline: the fixture's OWN synthetic roster — the 20 sonic rows (with
     # bytes matching this fixture) + ari/rule.md + ONE filler per sonic

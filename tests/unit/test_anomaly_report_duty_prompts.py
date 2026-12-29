@@ -250,6 +250,11 @@ SEAL_UNTOUCHED_BASE_VALUES: dict[str, str] = {
     "daemon/sources/dispatcher.py": "4282ddc0396f9103ff7e14af9077c721d29e5329fac702ad3dfbfafd7083e53a",
 }
 
+#: The C9 grant ceremony re-pins that file, so it is in NEITHER base-value
+#: dict (it has no C8 base value); its PATH is part of the sealed set and
+#: the grant pack owns its digest.
+SEAL_C9_ROW_PATH: str = "agents/charter/meta.json"
+
 #: The baseline manifest (h) — the committed versioned-artifact anchor.
 #:
 #: The manifest's row COUNT is NOT pinned here: it was a ROSTER artifact,
@@ -620,12 +625,9 @@ class TestTheDutyAddsNoCardinalEntry:
 class TestTheSealRePin:
     """0 stale, and the re-pin touched EXACTLY the rows that moved."""
 
-    def test_the_seal_map_has_35_rows(self) -> None:
-        seal = _seal_map()
-        assert len(seal) == 35, (
-            f"the sealed set has {len(seal)} rows, expected 35 — the "
-            "membership must not change"
-        )
+    # The seal set IS cross-checked against an INDEPENDENT partition (the
+    # two base-value dicts plus the C9 row), so no row-count literal is
+    # needed here; the partition test below IS the membership check.
 
     def test_every_sealed_row_matches_the_real_bytes(self) -> None:
         """0 stale — the tripwire's own invariant, re-asserted here."""
@@ -672,7 +674,7 @@ class TestTheSealRePin:
             SEAL_UNTOUCHED_BASE_VALUES
         )
         # ``agents/charter/meta.json`` is the C9 row (the grant touches it).
-        assert covered | {"agents/charter/meta.json"} == set(seal), (
+        assert covered | {SEAL_C9_ROW_PATH} == set(seal), (
             "the re-pinned + untouched sets must cover the whole seal map "
             "(plus the C9 row)"
         )
