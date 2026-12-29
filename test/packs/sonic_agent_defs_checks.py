@@ -748,9 +748,10 @@ class CheckFailure(AssertionError):
 # — so this pack keeps running on a bare python3 with NO daemon package
 # import (``import daemon...`` executes daemon/__init__.py, which drags the
 # langchain stack).  REGISTER the module in sys.modules BEFORE exec_module:
-# it declares @dataclass classes under ``from __future__ import annotations``
-# and dataclass string-annotation resolution looks up sys.modules[cls.
-# __module__] — without the registration exec_module raises AttributeError.
+# REGISTRATION-RATIONALE-POINTER: the true reason for registering THIS helper
+# in sys.modules is stated ONCE, in tests/unit/_prompt_artifact_baseline_prop.py
+# (the REGISTRATION-RATIONALE-CANONICAL block in that file's module docstring).
+# Do not restate it here: a copy is how the false version spread.
 #
 # MERGE DEPENDENCY: the helper file is owned by module bpp-helper — merge
 # that module FIRST (this module's merge order is 2).  A missing helper is a
@@ -908,6 +909,7 @@ class Fixture:
     # fixture's OWN synthetic roster for the self-test fixture.  Never a
     # hand-written list, never a row COUNT.
     derived_paths: tuple = ()
+    baseline_text: str = ""  # raw baseline file text (carries malformed lines)
 
     def bytes(self, relpath: str) -> bytes:
         return self.texts[relpath].encode("utf-8")
@@ -978,7 +980,8 @@ def build_real_fixture(root: Path = ROOT) -> Fixture:
         rp = root / "agents" / agent / "rule.md"
         texts[f"agents/{agent}/rule.md"] = rp.read_text(encoding="utf-8") if rp.is_file() else ""
     baseline = {}
-    for line in (root / BASELINE_FILE).read_text(encoding="utf-8").splitlines():
+    _baseline_text = (root / BASELINE_FILE).read_text(encoding="utf-8")
+    for line in _baseline_text.splitlines():
         m = re.match(r"^([0-9a-f]{64})  (agents/.+)$", line)
         if m:
             baseline[m.group(2)] = m.group(1)
@@ -999,6 +1002,7 @@ def build_real_fixture(root: Path = ROOT) -> Fixture:
         metas=metas,
         texts=texts,
         baseline=baseline,
+        baseline_text=_baseline_text,
         seal=seal,
         agents_changed=_git_changed_agents(root),
         tool_required_agents=extract_tool_required_agents(root),
@@ -1191,7 +1195,13 @@ def a8_ari_pins(fx: Fixture, run_generator_check: bool = False) -> None:
     for rel in ("agents/ari/workflow.md", "agents/ari/soul.md"):
         if _count_token(fx.texts[rel], "plane") != 0:
             raise CheckFailure("A8", f"{rel} plane count must be 0")
-    # (b) seal consistency — compute, never hardcode.
+    # (b) seal consistency — the seal table is a hand-adjudicated
+    #     content-pin table, NOT a roster-derived set; its row count is
+    #     pinned as a tripwire against a silent shrink/grow of the table;
+    #     the count is deliberately NOT re-derived from the table (that
+    #     would compare the table's length with itself and measure
+    #     nothing); no second enumeration of the set exists in the tree,
+    #     so a literal decomposition would be strictly worse.
     if len(fx.seal) != EXPECTED_SEAL_ROWS:
         raise CheckFailure("A8", f"seal map rows={len(fx.seal)} expected {EXPECTED_SEAL_ROWS}")
     want = fx.seal.get(ARI_RULE)
@@ -1210,15 +1220,19 @@ def a8_ari_pins(fx: Fixture, run_generator_check: bool = False) -> None:
     #     roster add/retire leaves this GREEN until the baseline is
     #     re-stamped.
     helper = _baseline_prop_helper()
-    diff = helper.compare_baseline_paths(fx.baseline, fx.derived_paths)
-    if diff.missing or diff.extra:
+    diff = helper.compare_baseline_text(fx.baseline_text, fx.derived_paths)
+    if diff.missing or diff.extra or diff.malformed or diff.misordered:
         raise CheckFailure(
             "A8",
             "baseline path set != derived versioned-artifact path set — "
             "MISSING from baseline (in tree, not stamped): "
             f"{sorted(diff.missing) or '∅'}; "
             "EXTRA in baseline (stamped, not in tree): "
-            f"{sorted(diff.extra) or '∅'}",
+            f"{sorted(diff.extra) or '∅'}; "
+            "MALFORMED baseline lines: "
+            f"{list(diff.malformed) or '∅'}; "
+            "MISORDERED paths: "
+            f"{list(diff.misordered) or '∅'}",
         )
     # (d) baseline CONTENT pin: the 20 sonic rows carry LIVE digests.
     for rel in SONIC_BASELINE_PATHS:
@@ -1931,7 +1945,7 @@ def _good_tester_rule() -> str:
     )
 
 
-def build_good_fixture() -> Fixture:
+def build_good_fixture(extra_rows: int = 0) -> Fixture:
     metas = {
         "sonic-leader": {
             "id": "sonic-leader", "name": "Sonic Leader", "version": "1.1.1",
@@ -2062,11 +2076,18 @@ def build_good_fixture() -> Fixture:
     roster[ARI_RULE] = fixture.sha(ARI_RULE)
     for i in range(filler_count):
         roster[f"agents/filler-{i}/rule.md"] = f"{i:064x}"
+    # Growable synthetic corpus: extra roster rows added to BOTH sides so the
+    # path-set property stays GREEN on the grown corpus.
+    for i in range(extra_rows):
+        roster[f"agents/_grown-{i}/rule.md"] = f"{1000 + i:064x}"
     # The baseline rows and the DERIVED side carry the SAME roster in the
     # SAME (sorted) order — A8 compares the two PATH SETS.
     ordered_roster = sorted(roster)
     fixture.baseline = {rel: roster[rel] for rel in ordered_roster}
     fixture.derived_paths = tuple(ordered_roster)
+    fixture.baseline_text = "".join(
+        f"{roster[rel]}  {rel}\n" for rel in ordered_roster
+    )
     # Synthetic TWIN copies for the self-test good fixture.
     for agent in TWIN_AGENTS:
         fixture.metas[agent] = _meta_text({
@@ -2280,7 +2301,9 @@ def _mutation_legs():
     def a8_baseline_delete_row(fixture):
         # A dropped baseline row now trips the DERIVED path-set property's
         # MISSING leg (in the tree, not stamped) — NOT a row count.
-        fixture.baseline.pop(SONIC_BASELINE_PATHS[0])
+        lines = fixture.baseline_text.splitlines()
+        if lines:
+            fixture.baseline_text = "\n".join(lines[1:]) + ("\n" if len(lines) > 1 else "")
 
     def a8_baseline_derived_drop_row(fixture):
         # Drop a row from the fixture's DERIVED side: the baseline then
@@ -2290,6 +2313,25 @@ def _mutation_legs():
         fixture.derived_paths = tuple(
             p for p in fixture.derived_paths if p != SONIC_BASELINE_PATHS[0]
         )
+
+    def a8_seal_drop_row(fixture):
+        # Drop one row from the fixture's seal => seal-count leg RED.
+        if fixture.seal:
+            fixture.seal.pop(next(iter(fixture.seal)))
+
+    def a8_seal_add_stray(fixture):
+        # Add a stray row to the fixture's seal => seal-count leg RED.
+        fixture.seal["agents/_stray/rule.md"] = "0" * 64
+
+    def a8_baseline_malformed(fixture):
+        # A malformed baseline line => MALFORMED leg RED.
+        fixture.baseline_text = fixture.baseline_text + "this is not a valid baseline line\n"
+
+    def a8_baseline_misordered(fixture):
+        # Reordered baseline rows => ORDER (misordered) leg RED.
+        lines = fixture.baseline_text.splitlines()
+        if len(lines) >= 2:
+            fixture.baseline_text = "\n".join([lines[-1]] + lines[:-1]) + "\n"
 
     def a9_extra_steady_path(fixture):
         fixture.agents_changed = fixture.agents_changed + ["agents/leader/rule.md"]
@@ -2583,6 +2625,10 @@ def _mutation_legs():
         ("A8-seal-revert", a8_seal_revert),
         ("A8-baseline-delete-row", a8_baseline_delete_row),
         ("A8-baseline-derived-drop-row", a8_baseline_derived_drop_row),
+        ("A8-seal-drop-row", a8_seal_drop_row),
+        ("A8-seal-add-stray", a8_seal_add_stray),
+        ("A8-baseline-malformed", a8_baseline_malformed),
+        ("A8-baseline-misordered", a8_baseline_misordered),
         ("A9-extra-steady-path", a9_extra_steady_path),
         ("A10-pause-corrupt", a10_pause_corrupt),
         ("A10-handover-line-corrupt", a10_handover_line_corrupt),
@@ -2643,7 +2689,7 @@ def _mutation_legs():
 
 
 def run_self_test() -> bool:
-    good = build_good_fixture()
+    good = build_good_fixture(extra_rows=5)
     ok = True
     print("--- self-test: good fixture must PASS every assertion ---")
     for ac_id, fn, desc in ASSERTIONS:
@@ -2660,6 +2706,7 @@ def run_self_test() -> bool:
             metas=dict(good.metas),
             texts=dict(good.texts),
             baseline=dict(good.baseline),
+            baseline_text=good.baseline_text,
             seal=dict(good.seal),
             agents_changed=list(good.agents_changed),
             tool_required_agents=dict(good.tool_required_agents),
