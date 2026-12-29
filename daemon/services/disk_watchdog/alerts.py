@@ -187,6 +187,27 @@ def _sample_age_seconds(
     return age
 
 
+def measurement_age_seconds(
+    sampled_at: str | None, *, now_epoch: float
+) -> float | None:
+    """The reading's age in seconds — the PUBLIC form of the parse.
+
+    The SAME number the private ``_sample_age_seconds`` derives: that
+    helper is REUSED (never re-implemented — one parse, one answer, no
+    drift between the two surfaces), so the age a consumer SHOWS and
+    the age the alerter RENDERS are the same age.
+
+    ``None`` means the age is UNKNOWN (no stamp, an unparseable stamp,
+    a stamp from the future) — an unknown age is SAID, never read as
+    current.
+
+    A consumer that needs the STALENESS flag as well uses the
+    vocabulary helper ``derive_measurement_age`` (the same bound, the
+    same wording); this helper is the machine-readable NUMBER.
+    """
+    return _sample_age_seconds(sampled_at, now_epoch)
+
+
 def _stale_bound_s(cfg: WatchdogConfig | None) -> float | None:
     """The staleness bound in seconds, or ``None`` when it is UNKNOWN.
 
