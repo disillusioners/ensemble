@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test Pack: empress_love_unit_test
+# Test Pack: empress_lovely_care_unit_test
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -22,7 +22,7 @@ export PYTHONDONTWRITEBYTECODE=1
 export ENSEMBLE_PYTEST_SCRATCH_ROOT="${ENSEMBLE_PYTEST_SCRATCH_ROOT:-/home/nea/ensemble-scratch/pytest-empress-love}"
 
 "$PYTHON_BIN" -c 'import daemon; print(daemon.__file__)' >/tmp/emp_import_proof.txt 2>&1
-if ! grep -q "/home/nea/ensemble-src-wt-empress-love" /tmp/emp_import_proof.txt; then
+if ! grep -Fq "$PROJECT_DIR" /tmp/emp_import_proof.txt; then
   echo "IMPORT PROOF FAILED:"; cat /tmp/emp_import_proof.txt
   echo "RESULT: FAIL"
   exit 1
@@ -34,14 +34,14 @@ if [ $? -ne 0 ]; then
   exit 1
 fi
 
-echo "=== Test Pack: empress_love_unit_test ==="
+echo "=== Test Pack: empress_lovely_care_unit_test ==="
 
 if [ ! -x "scripts/run_tests_scrubbed.sh" ]; then
   echo "RESULT: FAIL (no scripts/run_tests_scrubbed.sh)"
   exit 1
 fi
 
-TARGETS="tests/unit/agents/test_front_door_resolved_surface.py tests/unit/services/test_empress_love_flag.py tests/unit/services/test_empress_love_context_block.py tests/unit/test_persistence_context_kind_empress_love.py tests/unit/routers/test_settings_empress_auth_off.py tests/unit/routers/test_ari_managing_empyrea.py tests/unit/tools/test_settings_tools.py tests/unit/tools/test_upgrade_empress_arm.py tests/unit/tools/test_upgrade_restart_empress.py tests/unit/tools/test_upgrade_journal.py tests/unit/services/test_env_write_service.py tests/unit/tools/test_settings_env_set_tool.py tests/unit/services/test_empress_love_schedule.py tests/unit/metrics/test_workers_busy_published_at_boot.py tests/unit/services/futurer_sweep/ tests/unit/agents/test_futurer_consult_profile.py tests/unit/agents/test_futurer_agent.py tests/unit/agents/test_ba_agent.py tests/unit/services/test_system_locked_settings_unit.py tests/test_settings_resolution.py tests/unit/test_board_registration.py tests/unit/tools/test_supersession_census.py tests/unit/tools/test_tool_category_artifact.py tests/unit/test_pok_grant_pins.py tests/unit/metrics/test_metrics_vocabulary_amendment.py tests/unit/metrics/test_metrics_family_adjudication.py tests/test_prompt_artifact_baseline.py"
+TARGETS="tests/unit/agents/test_front_door_resolved_surface.py tests/unit/services/test_empress_lovely_care_flag.py tests/unit/services/test_empress_lovely_care_context_block.py tests/unit/test_persistence_context_kind_empress_lovely_care.py tests/unit/routers/test_settings_empress_auth_off.py tests/unit/routers/test_ari_managing_empyrea.py tests/unit/tools/test_settings_tools.py tests/unit/tools/test_upgrade_empress_arm.py tests/unit/tools/test_upgrade_restart_empress.py tests/unit/tools/test_upgrade_journal.py tests/unit/services/test_env_write_service.py tests/unit/tools/test_settings_env_set_tool.py tests/unit/services/test_empress_lovely_care_schedule.py tests/unit/metrics/test_workers_busy_published_at_boot.py tests/unit/services/futurer_sweep/ tests/unit/agents/test_futurer_consult_profile.py tests/unit/agents/test_futurer_agent.py tests/unit/agents/test_ba_agent.py tests/unit/services/test_system_locked_settings_unit.py tests/test_settings_resolution.py tests/unit/test_board_registration.py tests/unit/tools/test_supersession_census.py tests/unit/tools/test_tool_category_artifact.py tests/unit/test_pok_grant_pins.py tests/unit/metrics/test_metrics_vocabulary_amendment.py tests/unit/metrics/test_metrics_family_adjudication.py tests/test_prompt_artifact_baseline.py"
 
 for t in $TARGETS; do
   if [ ! -e "$t" ]; then
@@ -51,10 +51,10 @@ for t in $TARGETS; do
   fi
 done
 
-LOG="$(mktemp -t empress_love.XXXXXX)"
+LOG="$(mktemp -t empress_lovely_care.XXXXXX)"
 set +e
 # Inner timeout 280 under the house outer cap 300 (PACKS.md rows: "inner timeout 280 on the pytest leg"); -p no:cacheprovider keeps .pytest_cache out of the worktree (run_tests_scrubbed.sh forwards args verbatim).
-env -u Empress_Love -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT \
+env -u Empress_Lovely_Care -u Empress_Love -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT \
   timeout 280s ./scripts/run_tests_scrubbed.sh \
   $TARGETS \
   -q --tb=short -rs -p no:cacheprovider >"$LOG" 2>&1
