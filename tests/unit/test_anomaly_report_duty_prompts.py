@@ -226,13 +226,23 @@ SEAL_REPINNED_BASE_VALUES: dict[str, str] = {
     # charter-mermaid-posix-probe 2026-12-09: POSIX probe fix + Step 5.0 warm branch.
     "agents/charter/workflow.md": "2a5078f93bd2dcfe427900e85c075ee9671b8aedae17d07c7ef6abb6df4603ab",
     "agents/charter/skills-template/install-mermaid-cli.lib.sh": "fcd6f4612d6077a81fe521341e6e2332d1f5da31880d3fc710decbc0579fedbf",
+    # agents/charter/meta.json — the C8-era BASE value. This is the
+    # 2026-10-04 content ("feat(charter): render PNG + persist + emit
+    # image-ref marker", commit 91bb33ed015db9fee10ce38186529055c734e066).
+    # The row moved under the duty lane: the 2026-11-05 nest-report grant
+    # (commit e9d79d62510afbe34a670a0aaee802d2f8252f49) produced
+    # b71c45c4…, then the 2026-11-07 pok B4 sweep (commit
+    # 16b4e70b21c4522babb01d5dc3ebe5ff4cbf0fc8) produced the current
+    # f624efb9…. Classified as a DELIBERATE RE-PIN (its bytes moved), so
+    # it lives in this set, not in SEAL_UNTOUCHED_BASE_VALUES.
+    "agents/charter/meta.json": "e1034e1d92e7bb30f2d39ab0a625a661287251cf5ca961cbeba3e1893dcfd492",
 }
 
 #: The rows the C8 re-pin did NOT touch — they must keep their base value
 #: VERBATIM (a blanket re-stamp that silently legalised a change to a
 #: sealed segment fails here).  ``agents/charter/meta.json`` is NOT here:
-#: the C9 grant ceremony re-pins it (the grant touches that file), and
-#: the grant pack owns that row.  ``daemon/sources/adapters/discord/
+#: because its bytes MOVED, so it is a DELIBERATE RE-PIN and now lives in
+#: ``SEAL_REPINNED_BASE_VALUES`` above.  ``daemon/sources/adapters/discord/
 #: adapter.py`` is NOT here either: its bytes MOVED by the prompt-assent
 #: P1 K-3 re-pin, so it is a DELIBERATE RE-PIN and lives in
 #: ``SEAL_REPINNED_BASE_VALUES`` above (a row must appear in EXACTLY ONE
@@ -249,11 +259,6 @@ SEAL_UNTOUCHED_BASE_VALUES: dict[str, str] = {
     "daemon/sources/base.py": "ca2762ac8840bd8f7050955744af25f16325ed6806d09ba1fe3d020383581f3a",
     "daemon/sources/dispatcher.py": "4282ddc0396f9103ff7e14af9077c721d29e5329fac702ad3dfbfafd7083e53a",
 }
-
-#: The C9 grant ceremony re-pins that file, so it is in NEITHER base-value
-#: dict (it has no C8 base value); its PATH is part of the sealed set and
-#: the grant pack owns its digest.
-SEAL_C9_ROW_PATH: str = "agents/charter/meta.json"
 
 #: The baseline manifest (h) — the committed versioned-artifact anchor.
 #:
@@ -673,10 +678,8 @@ class TestTheSealRePin:
         covered = set(SEAL_REPINNED_BASE_VALUES) | set(
             SEAL_UNTOUCHED_BASE_VALUES
         )
-        # ``agents/charter/meta.json`` is the C9 row (the grant touches it).
-        assert covered | {SEAL_C9_ROW_PATH} == set(seal), (
-            "the re-pinned + untouched sets must cover the whole seal map "
-            "(plus the C9 row)"
+        assert covered == set(seal), (
+            "the re-pinned + untouched sets must cover the whole seal map"
         )
 
 

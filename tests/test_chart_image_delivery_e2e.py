@@ -1457,13 +1457,13 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # a0f5a382f6683c921e059ebde791363847ab824a20b2795ce5dd33b18f3a542b.
     # docs-review trim 2026-12-03: removed unauthorized "durable marker" sentence.
     # Prior value e2480351b6bd9d281ccef1618fba2f6433ff9b9bf3701067399556754404c0ea.
-    # The other 33 rows keep their values.
+    # The other 34 rows keep their values.
     # agents/ari/workflow.md re-pinned 2026-12-04 (cross-tree-ari-room, Phase 5 / D5):
     # the ONE predefined Ari Room for the whole fleet (the room is not tree-scoped);
     # every Ari in every tree shares it), plus the D8 "a `to:` is a ROUTE, not a
     # delivery" rule and the S7 "never address the `system` row" sentence. Prior value
     # 2ca3cd3179bad0404ac8cc814d5343ebc9f0a58c881a6cebe0a92068eccc52e4.
-    # The other 33 rows keep their values.
+    # The other 34 rows keep their values.
     # agents/ari/workflow.md re-pinned 2026-12-21 (ba-agent lane, board wi-25d0d3c5): BA triage row added to the Triage Decision Matrix (front-door routing for agent id ba). Prior value d36bb90aa4e010c0e2b773310bb999a6e304d865cb871f5d71f606f9584af07a.
     # agents/ari/workflow.md re-pinned 2026-12-22 (futurer-agent lane, agents-only+ari-prompt): Non-trivial open-choice consult bullets added to both TrueAuto dispatch paths (consult the futurer first). Prior value 641c5db63e433033960cd9466aa7adc6592158c8791c0e7a496c470f3e3438bd.
     # agents/ari/workflow.md re-pinned 2026-12-23 (futurer-agent lane, round 2): the futurer triage row added to the Triage Decision Matrix and the Mode 2 / Mode 3 consult bullets REDUCED to the pointer form (the "skip when quick/simple" clause now lives ONLY in the rule section, which is the policy home). Prior value af61b8b43f10dea4b1adf7ee766d755e8210a9d30b61bb615fe092019a5ede9d (futurer-lane re-pin 2026-12-22); base value 641c5db63e433033960cd9466aa7adc6592158c8791c0e7a496c470f3e3438bd.
@@ -1557,12 +1557,12 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # added "### Ari Room as a Standing Duty" to ## Must and the room-post carve-out
     # in the "Never Use instance Tools" exception paragraph. Prior value
     # 0a26133766e1d2208ba980a4eb7027ca106b06d22420baa91409803fdf0c509d.
-    # The other 33 rows keep their values.
+    # The other 34 rows keep their values.
     # agents/ari/rule.md re-pinned 2026-12-04 (cross-tree-ari-room, Phase 5 / D5):
     # the "ONE system room" sentence now reads "in the whole fleet" (the room is
     # not tree-scoped). Prior value
     # e906eebcfbb24bf64f4e73d0220b4127fd5cc4227c576893c4828d10f37f8c29.
-    # The other 33 rows keep their values.
+    # The other 34 rows keep their values.
     # agents/ari/rule.md re-pinned 2026-12-21 (ba-agent lane, board wi-25d0d3c5): BA delegation row added to Default Delegation Targets (front-door routing for agent id ba). Prior value 4831aeaea442cec793e06744d7da1488f96099c1cbc4e128b188c9386508319b.
     # agents/ari/rule.md re-pinned 2026-12-22 (futurer-agent lane, agents-only+ari-prompt): Consult Futurer section added (non-trivial autonomous decisions consult the futurer). Prior value dd557bf9816bbad3453e0653a01c9078afffe5192afd4015932f66690a72f8fc.
     # agents/ari/rule.md re-pinned 2026-12-23 (futurer-agent lane, round 2): the futurer delegation row added to Default Delegation Targets (the front-door routing surface for agent id futurer), pointing at the Consult Futurer section. Prior value 662274f7cd142dc66e5f3e43004f73ba5e2c6d0c3159a23599f88cfb98aace1d (futurer-lane re-pin 2026-12-22); base value dd557bf9816bbad3453e0653a01c9078afffe5192afd4015932f66690a72f8fc.
