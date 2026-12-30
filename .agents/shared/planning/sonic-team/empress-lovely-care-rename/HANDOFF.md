@@ -141,7 +141,7 @@ No CHANGELOG entry was written for this rename — that is the CUT lane's job.
 - The API response-shape change (`empress_love` -> `empress_lovely_care` on
   `GET /api/settings/ari-managing-empyrea`) was exercised at the router/schema unit level only; no
   live HTTP call was made and NO frontend consumer was checked (out of this commission's scope).
-- The pack was executed once per run on this tree; the tester's independent gate run is still due.
+- The pack was executed once per run on this tree; the tester's independent gate run was still due at this handoff; it has since PASSED - 2026-12-30, fresh tester `1c3c4ab6` (rule-12 re-verify), `TEST: PASS`: both packs green on the MERGED tree, net-new reds EMPTY, base-only reds EMPTY. The 7 known in-scope base reds (6x `test_metrics_family_adjudication` + `test_pok_grant_pins...test_ari_tail_is_preserved_after_the_grant`) REMAIN OPEN upstream - the pack's own `RESULT: FAIL` / exit 1 is BY DESIGN while they exist (the RED SET is the signal, not the exit code).
 - No boot-time reconcile was exercised end to end against a real schedule row.
 - The M1 module's own runs were against a SIMULATED M2/M3 landing (reverted); the authoritative
   evidence is the merged-tree pack run below, not the module-level runs.
