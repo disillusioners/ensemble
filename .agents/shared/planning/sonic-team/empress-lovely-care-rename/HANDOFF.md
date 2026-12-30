@@ -221,7 +221,7 @@ No CHANGELOG entry was written for this rename — that is the CUT lane's job.
   "cherry-pick ac03d41e5", the old worktree path). The dated citations were TRUE THEN — renaming
   them would make history false. A blind find/replace would have flattened all of these.
   RE-DERIVED (fix round): `git grep -nP '(?i)empress[_-]love(?!ly)' -- . ':!.agents' ':!CHANGELOG.md' ':!docs'`
-  = 87 CODE lines. DOCS ARE EXCLUDED ON PURPOSE: the runbook's R2 dual-spelling warning necessarily
+  = 87 CODE lines. DOCS ARE EXCLUDED ON PURPOSE: the runbook's §7 dual-spelling warning (docs/runbooks/empress-lovely-care.md:142-149) necessarily
   names the three old event names, so the DOC-INCLUSIVE count at the tip is 91 = 87 (code) + 4 (docs).
   TWO MEASUREMENT NOTES, both load-bearing: (i) the negative lookahead is REQUIRED —
   the NEW name CONTAINS the old one as a substring ("Empress_Lovely_Care" begins with "Empress_Love",
@@ -296,7 +296,7 @@ interpreter = the shared checkout's venv used read-only, environment scrubbed of
    `nonce`).
 4. The rename's surface, re-measured at the tip (a NEW name contains the old one as a substring, so
    the old-name count MUST exclude the `ly` continuation). DOCS ARE EXCLUDED (`:!docs`) so these
-   recipes are DRIFT-PROOF against future doc edits — the runbook's R2 dual-spelling warning
+   recipes are DRIFT-PROOF against future doc edits — the runbook's §7 dual-spelling warning (docs/runbooks/empress-lovely-care.md:142-149)
    necessarily names the old spellings, so a doc-inclusive count would move for a
    documentation-only reason:
      git grep -oP 'Empress_Love(?!ly)' -- . ':!.agents' ':!CHANGELOG.md' ':!docs' | wc -l   # 52
