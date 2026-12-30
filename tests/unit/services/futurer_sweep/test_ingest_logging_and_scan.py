@@ -21,7 +21,7 @@ from sqlmodel import Session
 import daemon.services.futurer_sweep.sweep as sweep_mod
 from daemon.repositories.job_queue.models import AdmissionState, JobItem
 from daemon.repositories.job_queue.repository import JobRepository
-from daemon.services.empress_love import SOURCE_ENV, FlagState
+from daemon.services.empress_lovely_care import SOURCE_ENV, FlagState
 from daemon.services.futurer_sweep.consult import CONSULT_TRIGGER
 from daemon.services.futurer_sweep.sweep import run_tick
 from daemon.services.futurer_sweep.writer import (
@@ -37,7 +37,7 @@ SWEEP_LOGGER = "daemon.services.futurer_sweep.sweep"
 @pytest.fixture(autouse=True)
 def _armed_tick(monkeypatch: pytest.MonkeyPatch) -> None:
     """Arm the flag and force the busy-evaluator to FIRE (scratch-only)."""
-    monkeypatch.delenv("Empress_Love", raising=False)
+    monkeypatch.delenv("Empress_Lovely_Care", raising=False)
     monkeypatch.setattr(
         "daemon.services.futurer_sweep.sweep.cached_flag_state",
         lambda: FlagState(True, SOURCE_ENV, "on"),

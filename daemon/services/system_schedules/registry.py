@@ -310,11 +310,11 @@ def _disk_watchdog_service() -> Any:
     return get_disk_watchdog()
 
 
-def _empress_love_enabled_cached() -> bool:
-    """The Empress_Love flag — SYNC, CACHE-ONLY (the seeder's seam).
+def _empress_lovely_care_enabled_cached() -> bool:
+    """The Empress_Lovely_Care flag — SYNC, CACHE-ONLY (the seeder's seam).
 
     The seeder's drift check is SYNC, so the ASYNC resolve
-    (``empress_love.is_empress_love_enabled()``) CANNOT be used here: a
+    (``empress_lovely_care.is_empress_lovely_care_enabled()``) CANNOT be used here: a
     coroutine's ``.enabled`` would raise ``AttributeError`` inside the
     fail-soft boot block and the row would silently never converge.
     This reads the L5 cache (``cached_flag_state()``) instead — the boot
@@ -325,21 +325,21 @@ def _empress_love_enabled_cached() -> bool:
     is DISABLED — never an exception out of the boot path.
     """
     try:
-        from daemon.services import empress_love
+        from daemon.services import empress_lovely_care
 
-        return bool(empress_love.cached_flag_state().enabled)
+        return bool(empress_lovely_care.cached_flag_state().enabled)
     except Exception:  # noqa: BLE001 — fail-closed: the row stays disabled
         return False
 
 
-def _empress_love_sweep_member() -> SystemScheduleDef:
-    """MEMBER #2 — the Empress_Love hourly futurer sweep.
+def _empress_lovely_care_sweep_member() -> SystemScheduleDef:
+    """MEMBER #2 — the Empress_Lovely_Care hourly futurer sweep.
 
     The row fires the Ari ONCE an hour while the ensemble is NOT busy
     (``ensemble_workers_busy`` < 3 — the EXISTING F11 family gauge, NO
     new gauge; the owner is
     ``daemon/services/metrics_query/wiring/w2.py``) and while the
-    Empress_Love flag is ARMED (``enabled_resolver`` — the seeder reads
+    Empress_Lovely_Care flag is ARMED (``enabled_resolver`` — the seeder reads
     the flag's CACHE, so a disarmed flag keeps the row DISABLED across
     boots instead of being re-enabled by the drift repair).
 
@@ -347,8 +347,8 @@ def _empress_love_sweep_member() -> SystemScheduleDef:
     daemon does the rest.
     """
     return SystemScheduleDef(
-        key="empress_love_sweep_v1",
-        label="empress-love-futurer-sweep",
+        key="empress_lovely_care_sweep_v1",
+        label="empress-lovely-care-futurer-sweep",
         owner="daemon.services.futurer_sweep",
         trigger_kind=TRIGGER_KIND_METRIC,
         condition={
@@ -361,7 +361,7 @@ def _empress_love_sweep_member() -> SystemScheduleDef:
         payload={
             "agent": "ari",
             "message": (
-                "Empress_Love hourly sweep — call futurer_sweep_tick "
+                "Empress_Lovely_Care hourly sweep — call futurer_sweep_tick "
                 "exactly once; if it reports UNARMED or DEFERRED stop; "
                 "otherwise read the returned status and stop."
             ),
@@ -374,13 +374,13 @@ def _empress_love_sweep_member() -> SystemScheduleDef:
         settings_key_prefix="",
         threshold_keys=(),
         description=(
-            "Hourly while ensemble_workers_busy < 3 — the Empress_Love "
+            "Hourly while ensemble_workers_busy < 3 — the Empress_Lovely_Care "
             "flag gates the row through the member's enabled_resolver "
             "(the seeder reads the flag's cache, so a disarmed flag "
             "keeps the row disabled). The fired Ari makes ONE tool call "
             "(futurer_sweep_tick); the daemon does the rest."
         ),
-        enabled_resolver=_empress_love_enabled_cached,
+        enabled_resolver=_empress_lovely_care_enabled_cached,
         owner_service_resolver=None,
     )
 
@@ -392,15 +392,15 @@ def _empress_love_sweep_member() -> SystemScheduleDef:
 #: module docstring's "HOW MEMBER #2 IS ADDED").
 SYSTEM_SCHEDULES: tuple[SystemScheduleDef, ...] = (
     _disk_watchdog_backstop_member(),
-    _empress_love_sweep_member(),
+    _empress_lovely_care_sweep_member(),
 )
 
 #: MEMBER #1 (named for the callers that want it by name).
 DISK_WATCHDOG_BACKSTOP: SystemScheduleDef = SYSTEM_SCHEDULES[0]
 
 #: MEMBER #2 (named for the callers that want it by name) — the
-#: Empress_Love hourly futurer sweep.
-EMPRESS_LOVE_SWEEP: SystemScheduleDef = SYSTEM_SCHEDULES[1]
+#: Empress_Lovely_Care hourly futurer sweep.
+EMPRESS_LOVELY_CARE_SWEEP: SystemScheduleDef = SYSTEM_SCHEDULES[1]
 
 
 def get_definition(key: str) -> SystemScheduleDef | None:
@@ -432,7 +432,7 @@ def default_threshold_table() -> list[dict[str, Any]]:
 
 __all__ = [
     "DISK_WATCHDOG_BACKSTOP",
-    "EMPRESS_LOVE_SWEEP",
+    "EMPRESS_LOVELY_CARE_SWEEP",
     "SYSTEM_SCHEDULES",
     "SystemScheduleDef",
     "TRIGGER_KIND_METRIC",

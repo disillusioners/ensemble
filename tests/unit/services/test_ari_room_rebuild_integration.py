@@ -54,7 +54,7 @@ turns the matching leg RED:
 * leg 9 — no Ari ever produced a shadow system room (kills the
   SHADOW-ROOM mutant).
 
-THE FENCES (the lane's fence list): ``Empress_Love`` is NEVER set
+THE FENCES (the lane's fence list): ``Empress_Lovely_Care`` is NEVER set
 anywhere — not in an env var, not in a fixture, not in a config file;
 this file never runs the sweep's TICK (it calls ``deliver_to_room``
 directly, the seam the tick would thread), so no flag is ever needed.

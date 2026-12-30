@@ -525,21 +525,21 @@ Use tool_help("settings_get") for details."""
         """Write a DB override for a managed key. NEVER live — applies at next daemon restart.
 
 Use tool_help("settings_set") for details."""
-        # The Empress_Love flag is OPERATOR-ONLY: the agent settings tools
+        # The Empress_Lovely_Care flag is OPERATOR-ONLY: the agent settings tools
         # NEVER write it (the DB settings tier is agent-writable, so this
         # refusal IS the trust boundary). The refusal runs BEFORE the
         # service is resolved — the tool must not touch the service at all.
-        # The operator arms it in the env file (Empress_Love=true) or over
-        # the operator route (PUT /daemon/empress_love.enabled).
-        from daemon.services import empress_love
+        # The operator arms it in the env file (Empress_Lovely_Care=true) or over
+        # the operator route (PUT /daemon/empress_lovely_care.enabled).
+        from daemon.services import empress_lovely_care
 
-        if key.strip().lower() == empress_love.MANAGED_KEY:
+        if key.strip().lower() == empress_lovely_care.MANAGED_KEY:
             return (
-                "ERROR: REFUSED [EMPRESS_LOVE_OPERATOR_ONLY] — "
-                "'empress_love.enabled' is an OPERATOR-ONLY managed key: the "
+                "ERROR: REFUSED [EMPRESS_LOVELY_CARE_OPERATOR_ONLY] — "
+                "'empress_lovely_care.enabled' is an OPERATOR-ONLY managed key: the "
                 "agent settings tools NEVER write it. The operator arms it "
-                "in the env file (Empress_Love=true) or over the operator "
-                "route (PUT /daemon/empress_love.enabled)."
+                "in the env file (Empress_Lovely_Care=true) or over the operator "
+                "route (PUT /daemon/empress_lovely_care.enabled)."
             )
         try:
             svc = _resolve_service(caller_manager)
@@ -602,21 +602,21 @@ Use tool_help("settings_set") for details."""
         """Clear a managed key's DB override (idempotent). NEVER live — applies at next daemon restart.
 
 Use tool_help("settings_clear") for details."""
-        # The Empress_Love flag is OPERATOR-ONLY: the agent settings tools
+        # The Empress_Lovely_Care flag is OPERATOR-ONLY: the agent settings tools
         # NEVER write it — a CLEAR is a write too (it would drop the DB
         # override back to the env/default tier). The refusal runs BEFORE
         # the service is resolved — the tool must not touch the service at
         # all. The operator disarms it in the env file or over the
-        # operator route (DELETE /daemon/empress_love.enabled).
-        from daemon.services import empress_love
+        # operator route (DELETE /daemon/empress_lovely_care.enabled).
+        from daemon.services import empress_lovely_care
 
-        if key.strip().lower() == empress_love.MANAGED_KEY:
+        if key.strip().lower() == empress_lovely_care.MANAGED_KEY:
             return (
-                "ERROR: REFUSED [EMPRESS_LOVE_OPERATOR_ONLY] — "
-                "'empress_love.enabled' is an OPERATOR-ONLY managed key: the "
+                "ERROR: REFUSED [EMPRESS_LOVELY_CARE_OPERATOR_ONLY] — "
+                "'empress_lovely_care.enabled' is an OPERATOR-ONLY managed key: the "
                 "agent settings tools NEVER write it. The operator arms it "
-                "in the env file (Empress_Love=true) or over the operator "
-                "route (PUT /daemon/empress_love.enabled)."
+                "in the env file (Empress_Lovely_Care=true) or over the operator "
+                "route (PUT /daemon/empress_lovely_care.enabled)."
             )
         try:
             svc = _resolve_service(caller_manager)
@@ -707,10 +707,10 @@ Use tool_help("settings_env_set") for details."""
         #       tool uses, BEFORE any env read (a multi-install host can
         #       auto-derive 'live' from an ambient POSTGRES_DB, so an
         #       unresolved/ambiguous self-marker is FAIL-CLOSED);
-        #   (2) the Empress_Love flag — OFF or unreadable refuses;
+        #   (2) the Empress_Lovely_Care flag — OFF or unreadable refuses;
         #   (3) the reason — required and bounded;
         #   (4) the write — allow-list, containment, atomic 0600.
-        from daemon.services import empress_love
+        from daemon.services import empress_lovely_care
         from daemon.services import env_write_service
         from daemon.tools import upgrade_tools as ut
 
@@ -721,23 +721,23 @@ Use tool_help("settings_env_set") for details."""
             )
             if refusal:
                 return refusal
-            state = empress_love.cached_flag_state()
+            state = empress_lovely_care.cached_flag_state()
             if state.detail == "cold":
-                state = await empress_love.is_empress_love_enabled()
-            if state.source == empress_love.SOURCE_UNREADABLE:
+                state = await empress_lovely_care.is_empress_lovely_care_enabled()
+            if state.source == empress_lovely_care.SOURCE_UNREADABLE:
                 return ut._refusal(
                     label,
-                    "empress-love-unreadable",
-                    "the Empress_Love flag could not be resolved — refusing "
+                    "empress-lovely-care-unreadable",
+                    "the Empress_Lovely_Care flag could not be resolved — refusing "
                     "fail-closed (the write needs an ARMED flag).",
                 )
             if not state.enabled:
                 return ut._refusal(
                     label,
-                    "empress-love-off",
-                    "Empress_Love is not armed — the env-write path is "
+                    "empress-lovely-care-off",
+                    "Empress_Lovely_Care is not armed — the env-write path is "
                     "authorized by the operator's flag only (arm it in the "
-                    "env file with Empress_Love=true or over the operator "
+                    "env file with Empress_Lovely_Care=true or over the operator "
                     "route).",
                 )
             reason_ok, reason_detail = ut._reason_ok(reason)
@@ -800,7 +800,7 @@ Use tool_help("settings_env_set") for details."""
                     "environment at use time, so it takes effect at the "
                     "next daemon restart — the restart is a SEPARATE, "
                     "separately bounded verb (system_restart with "
-                    "authorize_by=\"empress_love\" under the same flag)."
+                    "authorize_by=\"empress_lovely_care\" under the same flag)."
                 ),
             }
             # A write that LANDED but whose post-write cleanup failed is
@@ -956,10 +956,10 @@ file (the operational ``<install_root>/.env``).
 Args:
   key:   The operational env key. ALLOW-LISTED ONLY — the closed set
          lives in ``daemon/services/env_write_service.py``
-         (``empress_love.ENV_ALLOWLIST``) and the fence is enforced in
+         (``empress_lovely_care.ENV_ALLOWLIST``) and the fence is enforced in
          the WRITE PATH: every other key is refused with
          ``env-key-not-allowlisted``, and a secret-shaped NAME
-         (``SECRET|TOKEN|KEY|PASSWORD|DSN|DATABASE_URL|Empress_Love``)
+         (``SECRET|TOKEN|KEY|PASSWORD|DSN|DATABASE_URL|Empress_Lovely_Care``)
          is refused with ``env-key-secret-shaped``.
   value: The new value — ONE line, no newline/NUL, no leading or
          trailing whitespace, no ``export `` prefix. Written verbatim
@@ -996,14 +996,14 @@ refused with ``env-path-outside-install-root``).
 
 The key is read from the process environment at USE time, so it takes
 effect at the next daemon restart — the restart is a SEPARATE verb
-(``system_restart`` with ``authorize_by="empress_love"`` under the
+(``system_restart`` with ``authorize_by="empress_lovely_care"`` under the
 same flag), never part of this call.
 
 Audit: one WARN line per write —
 ``[EnvWrite] key=... before=... after=... agent=... instance=...
-reason=... target_env=...`` — plus a durable ``empress_love_env_write``
+reason=... target_env=...`` — plus a durable ``empress_lovely_care_env_write``
 event in the DAEMON-side journal (the shell lane's journal carries no
-``empress_love`` string).
+``empress_lovely_care_env_write`` string).
 
 Visibility: the ``settings`` category is privileged — see
 ``settings_get``.

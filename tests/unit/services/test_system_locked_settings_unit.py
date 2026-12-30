@@ -7,8 +7,8 @@ Pins:
 * the registry census — ``len(MANAGED_KEYS) == 47`` (disk-cleanup-v2 adds
   seven watchdog knobs, R10 the deleted-open alert threshold,
   pok-store-tooling adds ``limits.pok_family_max``, S2 adds
-  ``services.legacy_qa_template_conversion_enabled``, and Empress_Love
-  wave 1 adds ``empress_love.enabled``; a new key must be a
+  ``services.legacy_qa_template_conversion_enabled``, and Empress_Lovely_Care
+  wave 1 adds ``empress_lovely_care.enabled``; a new key must be a
   deliberate, re-pinned act);
 * the service refusal — ``SettingsService.set_override`` AND
   ``clear_override`` raise the typed ``SystemSettingReadOnlyError``
@@ -91,14 +91,14 @@ def test_managed_keys_census_stays_forty_seven():
     POK family admission bound (43 -> 44) and S2 the legacy-Q&A-template
     conversion kill switch (44 -> 45) — a count change must be
     deliberate.
-    RE-PINNED 46 -> 47 (Empress_Love wave 1): ONE new DB/ENV-ONLY
-    ManagedKeySpec — empress_love.enabled (env_var Empress_Love,
+    RE-PINNED 46 -> 47 (Empress_Lovely_Care wave 1): ONE new DB/ENV-ONLY
+    ManagedKeySpec — empress_lovely_care.enabled (env_var Empress_Lovely_Care,
     default False, config_path=None). Plain registry-tracker update."""
     assert len(MANAGED_KEYS) == 47
 
 
-def test_empress_love_key_is_not_system_locked():
-    """The Empress_Love flag is a MANAGED key but NOT a system-locked one.
+def test_empress_lovely_care_key_is_not_system_locked():
+    """The Empress_Lovely_Care flag is a MANAGED key but NOT a system-locked one.
 
     It belongs to the Emperor (the operator), not to the daemon-owned
     disk-watchdog system row: the lock set is prefix-derived
@@ -106,15 +106,15 @@ def test_empress_love_key_is_not_system_locked():
     so the write chokepoint must NOT refuse it (the operator-only fences
     are the tool layer + the auth-off DB-arm refusal, NOT the lock).
     """
-    assert "empress_love.enabled" in MANAGED_KEYS
-    assert "empress_love.enabled" not in SYSTEM_LOCKED_KEYS
-    assert not is_locked("empress_love.enabled")
-    assert lock_indicator("empress_love.enabled") == {
+    assert "empress_lovely_care.enabled" in MANAGED_KEYS
+    assert "empress_lovely_care.enabled" not in SYSTEM_LOCKED_KEYS
+    assert not is_locked("empress_lovely_care.enabled")
+    assert lock_indicator("empress_lovely_care.enabled") == {
         "locked": False,
         "writable": True,
     }
     # The chokepoint does not raise for it.
-    assert_setting_writable("empress_love.enabled")
+    assert_setting_writable("empress_lovely_care.enabled")
 
 
 def test_is_locked_and_indicator():

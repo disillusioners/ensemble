@@ -2925,7 +2925,7 @@ def restart_budget_increment(install_dir: Path) -> int:
 #: The prune horizon of the Empress window — 24h (the LONG window of both
 #: the promote and the restart allowance). Entries older than this are
 #: dropped on every increment, so the list cannot grow without bound.
-EMPRESS_LOVE_WINDOW_HORIZON_S = 24 * 60 * 60
+EMPRESS_LOVELY_CARE_WINDOW_HORIZON_S = 24 * 60 * 60
 
 
 def _count_empress_window_events(window: Any, kind: str, window_s: int) -> int:
@@ -2957,7 +2957,7 @@ def _count_empress_window_events(window: Any, kind: str, window_s: int) -> int:
     return kept
 
 
-def empress_love_budget_count(install_dir: Path, kind: str, window_s: int) -> int:
+def empress_lovely_care_budget_count(install_dir: Path, kind: str, window_s: int) -> int:
     """The journal-durable Empress-basis count over a trailing window.
 
     Reads ``empress_love_window.events`` (Python-only ISO list), keeps the
@@ -2971,7 +2971,7 @@ def empress_love_budget_count(install_dir: Path, kind: str, window_s: int) -> in
         data = journal_read(install_dir)
     except (JournalTorn, OSError) as exc:
         logger.warning(
-            "upgrade_journal: empress_love_budget_count — journal unreadable "
+            "upgrade_journal: empress_lovely_care_budget_count — journal unreadable "
             "(%s: %s); counting 0 (the arm-side re-check re-reads under the "
             "lock and unwinds on a torn journal)",
             type(exc).__name__, exc,
@@ -2982,7 +2982,7 @@ def empress_love_budget_count(install_dir: Path, kind: str, window_s: int) -> in
     )
 
 
-def empress_love_window_append(install_dir: Path, kind: str, run_id: str) -> int:
+def empress_lovely_care_window_append(install_dir: Path, kind: str, run_id: str) -> int:
     """Append ONE Empress-basis event to the durable window.
 
     MUST be called INSIDE the caller-acquired journal lock (the same
@@ -3010,7 +3010,7 @@ def empress_love_window_append(install_dir: Path, kind: str, run_id: str) -> int
             if isinstance(entry, dict)
             and isinstance(entry.get("ts"), str)
             and (parsed := parse_iso_utc(entry["ts"])) is not None
-            and (now_dt - parsed).total_seconds() <= EMPRESS_LOVE_WINDOW_HORIZON_S
+            and (now_dt - parsed).total_seconds() <= EMPRESS_LOVELY_CARE_WINDOW_HORIZON_S
         ]
     data["empress_love_window"] = {"events": events}
     journal_write(install_dir, data)
@@ -3652,12 +3652,14 @@ class PendingOp:
     # boundary (promote.sh has no case arm for it and needs none).
     db_preflight: str | None = None
     # The AUTHORIZATION BASIS of the arm (additive, 2026-12-26 — the
-    # Empress_Love lane, Part 3). "nonce" = the 3-factor human ceremony
+    # Empress_Lovely_Care lane, Part 3). "nonce" = the 3-factor human ceremony
     # (the default, and what every pre-existing journal carries — old
     # records load with this default because ``from_json`` drops unknown
-    # fields); "empress_love" = the operator-set flag basis (no nonce, no
-    # human confirmation — the receipt says so truthfully); "provenance" =
-    # the restart lane's user-origin basis (no nonce either).
+    # fields); "empress_lovely_care" = the operator-set flag basis (no nonce, no
+    # human confirmation — the receipt says so truthfully); "empress_love" is
+    # the HISTORICAL spelling of the same basis and is still READ as such for
+    # persisted rows written before the rename (no DB/journal writes);
+    # "provenance" = the restart lane's user-origin basis (no nonce either).
     # It is READ-ONLY for the executor's attestation decision: the
     # verified-arm predicate (``is_verified_arm``) stays byte-identical
     # and name-frozen, and the Empress basis rides its OWN predicate
@@ -5173,7 +5175,7 @@ def _verified_arm_extras(op: PendingOp | None) -> tuple[list[str], dict[str, str
 # ── the Empress_Love attestation lane (2026-12-26, Part 3) ────────────────
 #
 # The 3-factor human ceremony is NOT the only honest way to arm a live
-# promote: the operator-set ``Empress_Love`` flag is a SECOND, attested
+# promote: the operator-set ``Empress_Lovely_Care`` flag is a SECOND, attested
 # lane — the script's own ``--operator-attested`` carrier (promote.sh:104-113)
 # plus the SEPARATE, still-required ``ENSEMBLE_UPGRADE_LIVE=1`` factor
 # (promote.sh:181).
@@ -5190,12 +5192,24 @@ def _verified_arm_extras(op: PendingOp | None) -> tuple[list[str], dict[str, str
 # predicate + its OWN extras helper below.
 
 
+# The set of authorization_basis values that count as an Empress-basis
+# arm. NEW rows are written as "empress_lovely_care" (the renamed value);
+# "empress_love" is the HISTORICAL value carried by persisted PendingOp rows
+# written before the rename. PendingOp rows cannot be rewritten (no DB /
+# journal writes), so dropping the old value would leave historical pending
+# ops UNRECOGNISED — a receipt-truthfulness bug. This is the ONE ruled
+# asymmetry of the rename: WRITE new, READ both.
+EMPRESS_AUTHORIZATION_BASES = ("empress_lovely_care", "empress_love")
+
+
 def is_empress_arm(op: PendingOp | None) -> bool:
     """The Empress-basis arm predicate (the sibling of ``is_verified_arm``).
 
     True ONLY for a live promote whose authorization basis is the
-    operator-set ``Empress_Love`` flag: the basis field says so, the
-    confirmed source says so, and the arm is a live promote.
+    operator-set ``Empress_Lovely_Care`` flag: the basis field says so, the
+    confirmed source says so, and the arm is a live promote. BOTH the new
+    (``empress_lovely_care``) and the historical (``empress_love``) basis
+    values are accepted — see :data:`EMPRESS_AUTHORIZATION_BASES`.
 
     The predicate deliberately does NOT read ``confirmed_by_human`` or
     ``nonce_consumed``: the Empress arm is NOT a human confirmation and
@@ -5207,9 +5221,12 @@ def is_empress_arm(op: PendingOp | None) -> bool:
         op is not None
         and op.kind == "promote"
         and op.env == "live"
-        and op.authorization_basis == "empress_love"
+        and op.authorization_basis in EMPRESS_AUTHORIZATION_BASES
         and bool(op.confirmed_source)
-        and op.confirmed_source.startswith("empress_love:")
+        and any(
+            op.confirmed_source.startswith(f"{basis}:")
+            for basis in EMPRESS_AUTHORIZATION_BASES
+        )
     )
 
 

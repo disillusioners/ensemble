@@ -13,12 +13,12 @@ import daemon.constants as dc
 
 from daemon.services.futurer_sweep.sweep import run_tick, SweepStatus
 from daemon.services.futurer_sweep.delivery import DELIVERED
-from daemon.services.empress_love import reset_for_tests, FlagState, SOURCE_ENV
+from daemon.services.empress_lovely_care import reset_for_tests, FlagState, SOURCE_ENV
 
 
 @pytest.fixture(autouse=True)
-def _delenv_empress_love(monkeypatch):
-    monkeypatch.delenv("Empress_Love", raising=False)
+def _delenv_empress_lovely_care(monkeypatch):
+    monkeypatch.delenv("Empress_Lovely_Care", raising=False)
     reset_for_tests()
 
 
@@ -54,13 +54,13 @@ async def test_flag_off_returns_unarmed_zero_side_effects(tmp_path, monkeypatch)
     # flag cold/unreadable -> not enabled
     mgr, eng = _manager(tmp_path)
     # ensure cached flag cold
-    from daemon.services.empress_love import cached_flag_state
+    from daemon.services.empress_lovely_care import cached_flag_state
     assert cached_flag_state().source == "unreadable"
-    # monkeypatch is_empress_love_enabled to return disabled
+    # monkeypatch is_empress_lovely_care_enabled to return disabled
     async def _disabled():
-        from daemon.services.empress_love import FlagState, SOURCE_ENV
+        from daemon.services.empress_lovely_care import FlagState, SOURCE_ENV
         return FlagState(False, SOURCE_ENV, "off")
-    monkeypatch.setattr("daemon.services.futurer_sweep.sweep.is_empress_love_enabled", _disabled)
+    monkeypatch.setattr("daemon.services.futurer_sweep.sweep.is_empress_lovely_care_enabled", _disabled)
 
     # count board notes before
     from daemon.services.board_service import BoardService
@@ -76,12 +76,12 @@ async def test_flag_off_returns_unarmed_zero_side_effects(tmp_path, monkeypatch)
 @pytest.mark.asyncio
 async def test_busy_returns_deferred_busy(tmp_path, monkeypatch):
     mgr, eng = _manager(tmp_path)
-    # arm flag via cached cache: inject a warm cache by calling is_empress_love_enabled patched
+    # arm flag via cached cache: inject a warm cache by calling is_empress_lovely_care_enabled patched
     async def _enabled():
-        from daemon.services.empress_love import FlagState, SOURCE_ENV
+        from daemon.services.empress_lovely_care import FlagState, SOURCE_ENV
         return FlagState(True, SOURCE_ENV, "on")
     # warm cache manually
-    import daemon.services.empress_love as el
+    import daemon.services.empress_lovely_care as el
     el._cache = FlagState(True, SOURCE_ENV, "on") if hasattr(el, "_cache") else None
     # set cache via reset then monkeypatch cached_flag_state
     monkeypatch.setattr("daemon.services.futurer_sweep.sweep.cached_flag_state", lambda: FlagState(True, SOURCE_ENV, "on"))
@@ -92,7 +92,7 @@ async def test_busy_returns_deferred_busy(tmp_path, monkeypatch):
         return ConditionDecision(decision="skip", observed=5.0, reason="comparison_false", age_s=1.0, detail={})
     monkeypatch.setattr("daemon.services.futurer_sweep.sweep.evaluate", _eval)
 
-    # assert condition used is EMPRESS_LOVE_SWEEP.condition: patch parse_condition to capture
+    # assert condition used is EMPRESS_LOVELY_CARE_SWEEP.condition: patch parse_condition to capture
     captured = {}
     orig_parse = __import__("daemon.services.schedule_condition", fromlist=["parse_condition"]).parse_condition
     def _parse(raw):
@@ -100,17 +100,17 @@ async def test_busy_returns_deferred_busy(tmp_path, monkeypatch):
         return orig_parse(raw)
     monkeypatch.setattr("daemon.services.futurer_sweep.sweep.parse_condition", _parse)
 
-    from daemon.services.system_schedules.registry import EMPRESS_LOVE_SWEEP
+    from daemon.services.system_schedules.registry import EMPRESS_LOVELY_CARE_SWEEP
     status = await run_tick(mgr)
     assert status.status == "DEFERRED_BUSY"
-    assert captured.get("raw") == EMPRESS_LOVE_SWEEP.condition
+    assert captured.get("raw") == EMPRESS_LOVELY_CARE_SWEEP.condition
 
 
 @pytest.mark.asyncio
 async def test_raising_reader_returns_tick_error(tmp_path, monkeypatch):
     mgr, eng = _manager(tmp_path)
     # arm flag
-    from daemon.services.empress_love import FlagState, SOURCE_ENV
+    from daemon.services.empress_lovely_care import FlagState, SOURCE_ENV
     monkeypatch.setattr("daemon.services.futurer_sweep.sweep.cached_flag_state", lambda: FlagState(True, SOURCE_ENV, "on"))
     # parse_condition raises
     def _parse(raw):
@@ -123,7 +123,7 @@ async def test_raising_reader_returns_tick_error(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_happy_path_dispatch_scheduled(tmp_path, monkeypatch):
     mgr, eng = _manager(tmp_path)
-    from daemon.services.empress_love import FlagState, SOURCE_ENV
+    from daemon.services.empress_lovely_care import FlagState, SOURCE_ENV
     monkeypatch.setattr("daemon.services.futurer_sweep.sweep.cached_flag_state", lambda: FlagState(True, SOURCE_ENV, "on"))
 
     from daemon.services.schedule_condition import ConditionDecision
@@ -143,7 +143,7 @@ async def test_happy_path_dispatch_scheduled(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_finished_consult_ingests_board_note(tmp_path, monkeypatch):
     mgr, eng = _manager(tmp_path)
-    from daemon.services.empress_love import FlagState, SOURCE_ENV
+    from daemon.services.empress_lovely_care import FlagState, SOURCE_ENV
     monkeypatch.setattr("daemon.services.futurer_sweep.sweep.cached_flag_state", lambda: FlagState(True, SOURCE_ENV, "on"))
     from daemon.services.schedule_condition import ConditionDecision
     def _eval(cond):
@@ -230,7 +230,7 @@ async def test_finished_consult_ingests_board_note(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_unparseable_result_writes_rejection(tmp_path, monkeypatch):
     mgr, eng = _manager(tmp_path)
-    from daemon.services.empress_love import FlagState, SOURCE_ENV
+    from daemon.services.empress_lovely_care import FlagState, SOURCE_ENV
     monkeypatch.setattr("daemon.services.futurer_sweep.sweep.cached_flag_state", lambda: FlagState(True, SOURCE_ENV, "on"))
     from daemon.services.schedule_condition import ConditionDecision
     def _eval(cond):
@@ -276,7 +276,7 @@ async def test_unparseable_result_writes_rejection(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_empty_result_no_checkpointer_does_not_ingest(tmp_path, monkeypatch):
     mgr, eng = _manager(tmp_path)
-    from daemon.services.empress_love import FlagState, SOURCE_ENV
+    from daemon.services.empress_lovely_care import FlagState, SOURCE_ENV
     monkeypatch.setattr("daemon.services.futurer_sweep.sweep.cached_flag_state", lambda: FlagState(True, SOURCE_ENV, "on"))
     from daemon.services.schedule_condition import ConditionDecision
     def _eval(cond):
@@ -328,7 +328,7 @@ async def test_empty_result_no_checkpointer_does_not_ingest(tmp_path, monkeypatc
 @pytest.mark.asyncio
 async def test_fallback_uses_get_last_assistant_message(tmp_path, monkeypatch):
     mgr, eng = _manager(tmp_path)
-    from daemon.services.empress_love import FlagState, SOURCE_ENV
+    from daemon.services.empress_lovely_care import FlagState, SOURCE_ENV
     monkeypatch.setattr("daemon.services.futurer_sweep.sweep.cached_flag_state", lambda: FlagState(True, SOURCE_ENV, "on"))
     from daemon.services.schedule_condition import ConditionDecision
     def _eval(cond):
@@ -393,7 +393,7 @@ class _BareManager:
 
 
 def _arm_and_fire(monkeypatch):
-    from daemon.services.empress_love import FlagState, SOURCE_ENV
+    from daemon.services.empress_lovely_care import FlagState, SOURCE_ENV
     monkeypatch.setattr(
         "daemon.services.futurer_sweep.sweep.cached_flag_state",
         lambda: FlagState(True, SOURCE_ENV, "on"),

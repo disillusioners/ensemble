@@ -1,14 +1,14 @@
-# Empress_Love — Operator Runbook
+# Empress_Lovely_Care — Operator Runbook
 
-**Audience:** operator (Emperor / daemon host). **Scope:** the Empress_Love flag, its
+**Audience:** operator (Emperor / daemon host). **Scope:** the Empress_Lovely_Care flag, its
 managed key, the bounded promote/restart/env-write authorizations it grants Ari, and the
 hourly futurer sweep row. **No code edits in this runbook.** Companion: the daemon-side
 journal (`journal_history_append` events) is the home of record for the Empress audit
 trail — the shell journal cannot name the basis.
 
-## 1. What Empress_Love is
+## 1. What Empress_Lovely_Care is
 
-`Empress_Love` is a managed key `empress_love.enabled` (DB tier > env tier > default OFF,
+`Empress_Lovely_Care` is a managed key `empress_lovely_care.enabled` (DB tier > env tier > default OFF,
 `requires_restart=False`, `config_path=None` — DB/ENV-ONLY). When ON, Ari gains three
 bounded, audited authorizations that are otherwise reserved for the Emperor:
 
@@ -25,15 +25,15 @@ Arming is the Emperor's act (2026-12-23 spec). Ari never arms it itself.
 ### 2.1 Managed key (preferred) — DB tier
 
 ```bash
-curl -sS -X PUT "http://127.0.0.1:${DAEMON_PORT}/api/settings/daemon/empress_love.enabled" \
+curl -sS -X PUT "http://127.0.0.1:${DAEMON_PORT}/api/settings/daemon/empress_lovely_care.enabled" \
   -H "Authorization: Bearer ${TOKEN}" \
   -H 'Content-Type: application/json' \
   -d '{"value": true}'
 ```
 
-- Requires `settings:write`. The key is agent-refused (`EMPRESS_LOVE_OPERATOR_ONLY`) from
+- Requires `settings:write`. The key is agent-refused (`EMPRESS_LOVELY_CARE_OPERATOR_ONLY`) from
   every agent seat, so only the operator route can set it.
-- **Auth OFF:** the ARM (`value: true`) is refused with `403 EMPRESS_LOVE_AUTH_OFF_REFUSED`.
+- **Auth OFF:** the ARM (`value: true`) is refused with `403 EMPRESS_LOVELY_CARE_AUTH_OFF_REFUSED`.
   DISARM (`value: false`) and DELETE stay allowed in both modes. With auth OFF, use the
   env-file route (2.2) instead. (The Emperor may relax this refusal — §9 of the plan.)
 - The flag is `requires_restart=False`: no restart is needed for the flag itself. The
@@ -44,7 +44,7 @@ curl -sS -X PUT "http://127.0.0.1:${DAEMON_PORT}/api/settings/daemon/empress_lov
 Add the line **exactly**:
 
 ```
-Empress_Love=true
+Empress_Lovely_Care=true
 ```
 
 to the daemon's env file (the file systemd loads, e.g. `~/.config/.../env` or the
@@ -53,6 +53,13 @@ to the daemon's env file (the file systemd loads, e.g. `~/.config/.../env` or th
 SKIPPED WITH A WARNING and the flag stays silently OFF. Then one restart (§6) so the
 env tier is read. A DB override, if present, wins over the env tier.
 
+> **PRE-RENAME `.env` WARNING — the most dangerous consequence of the rename.**
+> If the env file still holds `Empress_Love=true`, that line now arms NOTHING. The
+> resolver reads the env tier VERBATIM, so the old name is simply an ABSENT variable:
+> the flag comes back up **SILENTLY OFF** — no warning, no error, no refusal at the old
+> name. Rename that line to `Empress_Lovely_Care=true` BEFORE restarting, or the flag
+> will not come back armed.
+
 ### 2.3 Verify it armed
 
 ```bash
@@ -60,18 +67,18 @@ curl -sS "http://127.0.0.1:${DAEMON_PORT}/api/settings/ari-managing-empyrea" \
   -H "Authorization: Bearer ${TOKEN}"
 ```
 
-Expect `empress_love: { "enabled": true, "source": "db" | "env" }`. Also confirm the
+Expect `empress_lovely_care: { "enabled": true, "source": "db" | "env" }`. Also confirm the
 sweep row (§5) and the published gauge (§4).
 
 ## 3. DISARM
 
 ```bash
-curl -sS -X DELETE "http://127.0.0.1:${DAEMON_PORT}/api/settings/daemon/empress_love.enabled" \
+curl -sS -X DELETE "http://127.0.0.1:${DAEMON_PORT}/api/settings/daemon/empress_lovely_care.enabled" \
   -H "Authorization: Bearer ${TOKEN}"
 ```
 
 DB tier cleared — allowed even with auth OFF (the safe direction). If armed via env,
-also remove the `Empress_Love=true` line and restart once. On the next Ari consult the
+also remove the `Empress_Lovely_Care=true` line and restart once. On the next Ari consult the
 one-line OFF supersede is injected exactly once (only if a prior ON block exists). The
 arm path, `settings_env_set`, and the Empress restart branch refuse while OFF; the sweep
 row is disabled by the reconcile.
@@ -95,11 +102,11 @@ installed tree, or check the daemon logs for the F11 adapter's publish.)
 
 ## 5. The sweep row
 
-System schedule `empress_love_sweep_v1` (member #2), cron `0 * * * *` UTC, condition
+System schedule `empress_lovely_care_sweep_v1` (member #2), cron `0 * * * *` UTC, condition
 `{"type":"metric","metric":"ensemble_workers_busy","op":"lt","threshold":3,"on_no_data":"closed"}`.
 
 Verify via `GET /api/schedules` (or `/api/sources`): look for `system_key:
-empress_love_sweep_v1`, `enabled`, and `status`. When the flag is ON and the row enabled,
+empress_lovely_care_sweep_v1`, `enabled`, and `status`. When the flag is ON and the row enabled,
 the adapter is RUNNING; when OFF, the row is disabled by the reconcile (never re-enabled
 by the next boot's drift repair).
 
@@ -108,7 +115,7 @@ narrowed read-only profile used by the sweep; it is never dispatched directly.
 
 ## 6. What a restart activates
 
-`empress_love.enabled` is `requires_restart=False` — it never appears in the pending
+`empress_lovely_care.enabled` is `requires_restart=False` — it never appears in the pending
 overrides list and never needs a restart.
 
 Every OTHER managed-key override with `requires_restart=True` whose DB tier wins and
@@ -126,17 +133,21 @@ global 3/24 h rail still outer).
 
 Log lines to grep:
 
-- `[Empress_Love] boot resolve source=<tier> enabled=<bool>`
-- `[Empress_Love] ARMED|DISARMED source=<db|env> subject=<…>`
-- `[Empress_Love] switch_unreadable <type>`
+- `[Empress_Lovely_Care] boot resolve source=<tier> enabled=<bool>`
+- `[Empress_Lovely_Care] ARMED|DISARMED source=<db|env> subject=<…>`
+- `[Empress_Lovely_Care] switch_unreadable <type>`
 - `[EnvWrite] key=… before=… after=… agent=… instance=… reason=…`
 
-Journal history events: `empress_love_arm`, `empress_love_restart`, `empress_love_env_write`.
+Journal history events: `empress_lovely_care_arm`, `empress_lovely_care_restart`, `empress_lovely_care_env_write`.
+PRE-RENAME journal rows keep the OLD event names (`empress_love_arm`, `empress_love_restart`,
+`empress_love_env_write`) — grep for BOTH spellings, or historical arms silently vanish from
+the audit.
 
 The shell journal (`scripts/upgrade/promote.sh` → `lib.sh`) records only
 `operator_attested:true / f2_verified_closed:false` plus provenance — it CANNOT name the
 basis. Operators read the **DAEMON-side journal** (`pending_op.authorization_basis` +
-the `empress_love_arm` history event) for auto-promotes.
+the `empress_lovely_care_arm` history event — and `empress_love_arm` for pre-rename rows) for
+auto-promotes.
 
 ## 8. Fidelity loss (verbatim)
 
@@ -150,7 +161,7 @@ active-agent-count metric exists and the condition language has no label selecto
 ## 9. Who can arm (honest)
 
 `settings_set`/`settings_clear` refuse the key from every agent seat (ari and leader
-included) and `Empress_Love` is outside the env allow-list — but that is a CONVENTION +
+included) and `Empress_Lovely_Care` is outside the env allow-list — but that is a CONVENTION +
 an AUDIT, not a structural barrier: `agents/ari/meta.json` carries `bash` and
 `filesystem`, and `agents/maintenancer/meta.json` carries `system_restart`; under auth OFF
 the operator PUT is refused (the new guard), yet the raw `.env` file and any

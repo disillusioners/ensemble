@@ -1,4 +1,4 @@
-"""Unit tests: ``"empress_love"`` is a recognised context kind in
+"""Unit tests: ``"empress_lovely_care"`` is a recognised context kind in
 ``daemon.persistence._messages_have_context_block``.
 
 Mirrors ``tests/unit/test_project_scope_guide_context_kind.py``.
@@ -14,20 +14,20 @@ from langchain_core.messages import HumanMessage
 from daemon.persistence import _messages_have_context_block
 
 
-def test_empress_love_in_context_kinds_frozenset():
+def test_empress_lovely_care_in_context_kinds_frozenset():
     source = inspect.getsource(_messages_have_context_block)
-    assert '"empress_love"' in source, (
-        "_CONTEXT_KINDS must include 'empress_love'"
+    assert '"empress_lovely_care"' in source, (
+        "_CONTEXT_KINDS must include 'empress_lovely_care'"
     )
 
 
-def test_messages_have_context_block_recognises_empress_love():
+def test_messages_have_context_block_recognises_empress_lovely_care():
     msg = HumanMessage(
-        content="[SYSTEM CONTEXT: Empress_Love]\n\nbody",
+        content="[SYSTEM CONTEXT: Empress_Lovely_Care]\n\nbody",
         id="empress-1",
         additional_kwargs={
             "injected_message": True,
-            "context_kind": "empress_love",
+            "context_kind": "empress_lovely_care",
         },
     )
     assert _messages_have_context_block([msg]) is True

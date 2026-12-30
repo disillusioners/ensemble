@@ -73,7 +73,7 @@ from daemon.auth.context import (
 from daemon.auth.scopes import SCOPE_TAXONOMY
 from daemon.routers.settings import router as settings_router
 from daemon.services import settings_service
-from daemon.services import empress_love
+from daemon.services import empress_lovely_care
 from daemon.services.ari_managing_empyrea import (
     ENV_VAR,
     is_ari_managing_empyrea_enabled,
@@ -114,17 +114,17 @@ def _hermetic_auth_env(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _reset_empress_love(monkeypatch):
-    """F3 — the Empress_Love flag's module state leaks across tests.
+def _reset_empress_lovely_care(monkeypatch):
+    """F3 — the Empress_Lovely_Care flag's module state leaks across tests.
 
     The flag is read per consult from an in-process cache; every test in
     this module therefore starts from a cold, unbound cache with the env
     var ABSENT (never an ambient value).
     """
-    monkeypatch.delenv(empress_love.ENV_VAR, raising=False)
-    empress_love.reset_for_tests()
+    monkeypatch.delenv(empress_lovely_care.ENV_VAR, raising=False)
+    empress_lovely_care.reset_for_tests()
     yield
-    empress_love.reset_for_tests()
+    empress_lovely_care.reset_for_tests()
 
 
 class _AuthInjectionMiddleware(BaseHTTPMiddleware):
@@ -241,12 +241,12 @@ class TestDefaultOff:
         assert resp.status_code == 200, resp.text
         body = resp.json()
         # Wire contract: EXACTLY two fields — the capability flag + the
-        # additive Empress_Love status (the flag is OFF with the env
+        # additive Empress_Lovely_Care status (the flag is OFF with the env
         # absent).
-        assert set(body.keys()) == {"enabled", "empress_love"}
+        assert set(body.keys()) == {"enabled", "empress_lovely_care"}
         assert body["enabled"] is False
-        assert set(body["empress_love"].keys()) == {"enabled", "source"}
-        assert body["empress_love"]["enabled"] is False
+        assert set(body["empress_lovely_care"].keys()) == {"enabled", "source"}
+        assert body["empress_lovely_care"]["enabled"] is False
 
     def test_service_absent_is_false(self, monkeypatch):
         monkeypatch.delenv(ENV_VAR, raising=False)
