@@ -783,3 +783,27 @@ async def test_the_consult_dispatch_widens_no_privilege(tmp_path, monkeypatch):
         assert not name.startswith(_PLANE_WRITE_PREFIXES), (
             "the consult profile must not gain the plane WRITE verb %r" % name
         )
+
+
+@pytest.mark.asyncio
+async def test_a_capped_board_read_names_the_cap_in_the_tick_detail(tmp_path, monkeypatch):
+    """The tick's detail must NAME the census reason, not only the disposition.
+
+    A capped page is an UNKNOWN denominator, and ``DISPOSITION_UNREADABLE``
+    says HOW the tick failed to count but not WHY.  The tick's detail must
+    carry the census reason itself — the 200 cap — so the operator reading
+    the tick does not have to reverse-engineer the disposition.
+    """
+    mgr, eng = _manager(tmp_path)
+    _arm_and_fire(monkeypatch)
+    mgr.project_id = None
+    mgr.board_service = FakeBoardService(
+        _open_board_items(201, project_id=dc.SYSTEM_DEFAULT_PROJECT_ID)
+    )
+
+    status = await run_tick(mgr)
+
+    assert "board list capped at 200" in (status.detail or ""), (
+        "the tick's detail must name the census reason (the 200 cap): %r"
+        % (status.detail,)
+    )

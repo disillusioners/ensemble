@@ -570,3 +570,39 @@ def test_an_empty_census_is_a_named_disposition_not_a_quiet_hour() -> None:
     )
     assert isinstance(result.disposition, str)
     assert result.disposition.strip(), "the named disposition is not empty"
+
+
+# ── the probe's own failure ────────────────────────────────────────────────
+
+
+class _ProbeRaisingBoard(FakeBoardService):
+    """A board that raises ONLY on the scope-capability probe call (status=None)."""
+
+    def list_items(self, *, status=None, **kwargs):
+        if status is None:
+            raise RuntimeError("probe query blew up")
+        return super().list_items(status=status, **kwargs)
+
+
+def test_a_failing_probe_is_unreadable_and_names_the_probe() -> None:
+    """A probe that RAISES leaves the read UNREADABLE — and the error names the probe.
+
+    The main ``status="open"`` read succeeds; only the ``status=None``
+    probe query blows up.  The denominator is UNKNOWN either way — the
+    read must be UNREADABLE (never a guessed eligible count) and the
+    error must NAME the probe so the tick's detail points at the probe,
+    not at an ambiguous board failure.
+    """
+    board = _ProbeRaisingBoard(
+        [_board_item("wi-other", status="todo", project_id="scope-other")]
+    )
+    source = BoardItemSource(board, project_id="scope-x")
+    read = source.read()
+    assert read.unreadable is True, (
+        "a probe that raised leaves the denominator UNKNOWN"
+    )
+    assert read.complete is False, "a failed probe is not a COMPLETE read"
+    assert read.eligible is None, "the denominator of a failed probe is UNKNOWN"
+    assert "probe" in (read.error or "").lower(), (
+        "the error must NAME the probe: %r" % (read.error,)
+    )
