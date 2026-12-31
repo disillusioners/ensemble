@@ -1539,10 +1539,21 @@ life). The unit's `ExecStart=` property is **world-readable**: any local user ca
 
 **The rule for operators and agents.** A command must **not** carry a credential
 inline. The environment is already allow-listed (`RAM_GUARD`'s `FORWARDED_ENV_NAMES`:
-`PATH`, `HOME`, `LANG`, `TMPDIR` plus the guard's own stamps — the daemon's live
-credentials never travel into the unit's `Environment=`), so a secret belongs in an
-**env var that is not forwarded** or in a **file** (0600, in a private directory), not
-in the command line.
+`PATH`, `HOME`, `LANG`, `TMPDIR`, `DISK_SWEEP_FENCE_HOST`, `DISK_SWEEP_FENCE_HOST_FACTS`
+plus the guard's own stamps — the daemon's live credentials never travel into the
+unit's `Environment=`), so a secret belongs in an **env var that is not forwarded** or
+in a **file** (0600, in a private directory), not in the command line.
+
+**The two fence names are NOT credentials.** `DISK_SWEEP_FENCE_HOST` is a hostname and
+`DISK_SWEEP_FENCE_HOST_FACTS` is the path of the host-facts file the disk-sweep fence
+resolves against — neither is secret-shaped under the shared env-key policy
+(`daemon/services/env_key_policy.py`: KEY / TOKEN / SECRET / PASSWORD / CREDENTIAL /
+PRIVATE / PWD / AUTH, matched case-insensitively as substrings of the upper-cased
+name — neither upper-cased name contains any of them), which is why they may travel
+on the world-readable property. They are an **atomic pair**: the host key without the
+facts file resolves the right key against the wrong facts (every candidate refused)
+and the facts file without the key falls back to `hostname -s`, which may not be the
+daemon's host — so both travel or neither does.
 
 **(b) — the 0600 wrapper script — is OWED, and here is why.** The mitigation would write
 the command to a daemon-owned 0600 file and make `ExecStart` the interpreter plus that

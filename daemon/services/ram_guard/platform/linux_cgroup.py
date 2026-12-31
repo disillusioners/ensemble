@@ -189,19 +189,44 @@ CAPABILITY_SPAWN_FAILED = "unit-creation-refused"
 #: * ``HOME``    — the tool resolves paths against it (``~`` expansion);
 #: * ``LANG``    — the child's output encoding (a C locale breaks UTF-8);
 #: * ``TMPDIR``  — the child's scratch space;
+#: * ``DISK_SWEEP_FENCE_HOST`` — the disk-sweep fence's HOST KEY: a
+#:   hostname, NOT a credential.  The contained child must resolve the
+#:   SAME host key the daemon resolved, or the fence's host match
+#:   degrades to ``hostname -s`` inside the unit;
+#: * ``DISK_SWEEP_FENCE_HOST_FACTS`` — the PATH of the host-facts FILE
+#:   the fence resolves against: a filesystem path, NOT a credential.
+#:   The two are an ATOMIC PAIR: the host key WITHOUT the facts file
+#:   resolves the right key against the wrong facts (every candidate
+#:   refused) and the facts file WITHOUT the key falls back to
+#:   ``hostname -s``, which may not be the daemon's host.  Add BOTH or
+#:   NEITHER;
 #: * the two tracking stamps — the guard's OWN ownership stamps: the
 #:   lane-aware P6 ownership check and the hardened tracking union both
 #:   read them out of the child's ``/proc/<pid>/environ``.
 #:
+#: **THE CLASSIFICATION — WHY THE TWO FENCE NAMES MAY TRAVEL.**  Both
+#: are NON-SECRET under the repo's own shared policy
+#: (``daemon/services/env_key_policy.py``: the marker words are KEY /
+#: TOKEN / SECRET / PASSWORD / CREDENTIAL / PRIVATE / PWD / AUTH, matched
+#: case-insensitively as substrings of the upper-cased name — NEITHER
+#: upper-cased name contains any of them).  A hostname and a
+#: facts-file PATH are not credentials, so the world-readable
+#: ``Environment=`` property carries nothing secret; the daemon's live
+#: credentials still do not travel.
+#:
 #: NOTHING ELSE LEAVES THE DAEMON.  A variable that is not on this list
 #: is not forwarded — not even when the tool's own child would have
 #: received it (the contained execution is deliberately the narrower
-#: environment).
+#: environment).  The two fence names ARE on this list, so the claim
+#: still holds: they leave as ALLOW-LISTED, NON-SECRET names, and
+#: everything else still does not leave at all.
 FORWARDED_ENV_NAMES: Tuple[str, ...] = (
     "PATH",
     "HOME",
     "LANG",
     "TMPDIR",
+    "DISK_SWEEP_FENCE_HOST",
+    "DISK_SWEEP_FENCE_HOST_FACTS",
 )
 
 #: The ownership stamp (the guard's P6 authorisation and the hardened
