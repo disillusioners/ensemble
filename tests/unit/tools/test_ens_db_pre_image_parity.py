@@ -858,3 +858,205 @@ class TestPreviewCarriesPreImageLine:
         assert "DRY-RUN DML FAILED" in out, out
         # The dry-run as a whole still completes (nonce minted).
         assert "CONFIRM NONCE:" in out, out
+# -- (vii) fix3 -- the WHERE-boundary scan is COMMENT-AWARE ---------------
+
+
+#: The ASCII characters a dollar-quote TAG may start with and continue
+#: with -- the same charset the production opener recognises
+#: (``[A-Za-z_][A-Za-z0-9_]*``), written out here so the test-side
+#: helper below stays INDEPENDENT of the production scanner.
+_TAG_START = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_")
+_TAG_BODY = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+)
+
+
+def _dollar_opener_at(sql: str, i: int) -> str | None:
+    """The dollar-quote OPENER at ``i`` (``$$`` or ``$tag$``), or None.
+
+    Test-side and deliberately INDEPENDENT of
+    :func:`daemon.tools.ens_db_tools._dollar_quote_opener`: it is
+    written from the SQL grammar, so a pin built on it is a genuine
+    cross-check rather than a tautology.
+    """
+    if sql[i] != "$":
+        return None
+    if sql[i + 1: i + 2] == "$":
+        return "$$"
+    j = i + 1
+    if j < len(sql) and sql[j] in _TAG_START:
+        j += 1
+        while j < len(sql) and sql[j] in _TAG_BODY:
+            j += 1
+        if sql[j: j + 1] == "$":
+            return sql[i: j + 1]
+    return None
+
+
+def _top_level_semicolons(sql: str) -> list[int]:
+    """The positions of the ``;`` characters OUTSIDE every quoted literal.
+
+    Test-side and INDEPENDENT of the production region scanner: a
+    ``'``/``"`` literal (a doubled quote is an escaped quote) and a
+    ``$tag$``/``$$`` dollar-quoted literal are skipped end to end, so
+    what is left is exactly the statement TERMINATORS.
+
+    This is the PROPERTY the fix3 pins assert on the rendered preview:
+    a preview with no top-level ``;`` cannot carry a second statement.
+    """
+    out: list[int] = []
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            while i < n:
+                if sql[i] == quote:
+                    if i + 1 < n and sql[i + 1] == quote:
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "$":
+            opener = _dollar_opener_at(sql, i)
+            if opener is not None:
+                i += len(opener)
+                while i < n:
+                    if sql.startswith(opener, i):
+                        i += len(opener)
+                        break
+                    i += 1
+                continue
+            i += 1
+            continue
+        if ch == ";":
+            out.append(i)
+        i += 1
+    return out
+
+
+class TestCommentAwareWhereBoundary:
+    """The WHERE-boundary scan is COMMENT-AWARE (fix3).
+
+    The F1 defect the v0.33.6 code review raised, in
+    :func:`daemon.tools.ens_db_tools._scan_where_tail_end`: the scan
+    tracked only ``quote``/``dollar_tag`` -- it had NO comment state --
+    while :func:`daemon.tools.ens_db_tools._strip_sql_comments` skipped
+    comment text inline. The two scanners therefore decided "where does
+    a literal end" DIFFERENTLY, and the shape
+
+        UPDATE t SET a=1 WHERE id=2 -- don't
+        ; INSERT INTO log SELECT 1
+
+    opened a quote state at the ``'`` inside the ``--`` comment that
+    never closed: the scan skipped the REAL ``;``, the captured tail
+    spanned the statement boundary, and the RENDERED shadow SELECT
+    carried TWO statements. psycopg3 runs a statement with no bind
+    parameters through the SIMPLE query protocol, so on PostgreSQL the
+    whole batch executes -- the smuggled statement mutates inside the
+    repair's transaction, and the tool's own execution then runs it
+    AGAIN.
+
+    These pins assert the PROPERTY on the RENDERED PREVIEW STRING, not
+    the mechanism: SQLite's ``cursor.execute`` refuses multiple
+    statements, so an execution-based test cannot tell a safe
+    fail-closed ``None`` from an unsafe multi-statement preview.
+
+    Plantable mutation: make the boundary scan comment-blind again (or
+    drop the single-statement gate) => the preview pins RED.
+    """
+
+    #: The comment/literal shapes the stripper and the boundary scan
+    #: must AGREE on. Each entry is a WHERE-tail shape.
+    CORPUS = (
+        "id = 2 -- don't\n; SELECT 1",
+        "id = 2 /* don't */ ; SELECT 1",
+        "id = 2 -- c1\n/* c2 */ ; SELECT 1",
+        "id = 2 /* c1 -- c2 */ ; SELECT 1",
+        "note = 'a -- b' ; SELECT 1",
+        "note = 'a /* b */ c' ; SELECT 1",
+        "note = $t$ a -- b ; c $t$ ; SELECT 1",
+        "note = $$ a /* b */ c $$ ; SELECT 1",
+        "id = 2 /* unterminated",
+        "note = $t$ unterminated",
+        "id = 2 -- trailing",
+        "id = 2",
+    )
+
+    def test_a_line_comment_cannot_smuggle_a_second_statement(
+        self, engine: Engine
+    ) -> None:
+        """A ``'`` inside a ``--`` comment never opens a quote state:
+        the rendered preview carries NO top-level ``;``."""
+        sql = (
+            "UPDATE preimg_t SET n = 5 WHERE id = 2 -- don't\n"
+            "; INSERT INTO log SELECT 1"
+        )
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(session, sql, engine)
+            shadow = session.executed_sql[-1] if session.executed_sql else None
+        assert shadow is not None, "the preview must be rendered"
+        # THE PROPERTY: no ';' outside a quoted literal -- a second
+        # statement can never ride into the shadow SELECT.
+        assert _top_level_semicolons(shadow) == [], shadow
+        # The LIMIT is still on its OWN line (LIMIT immunity intact).
+        assert shadow.splitlines()[-1].strip() == "LIMIT 100", shadow
+        # Parity with the BASE: the pre-image of id=2 was captured.
+        assert rows is not None, rows
+        assert [r["id"] for r in rows] == [2], rows
+
+    def test_a_trailing_terminator_after_a_comment_still_captures(
+        self, engine: Engine
+    ) -> None:
+        """A trailing ``;`` AFTER a comment: the capture yields a
+        single-statement preview (never a multi-statement one), and it
+        does NOT fall back to the honest ``None`` where the base
+        captured rows."""
+        sql = "UPDATE preimg_t SET n = 5 WHERE id = 2 -- don't\n;"
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(session, sql, engine)
+            shadow = session.executed_sql[-1] if session.executed_sql else None
+        if shadow is not None:
+            assert _top_level_semicolons(shadow) == [], shadow
+            assert shadow.splitlines()[-1].strip() == "LIMIT 100", shadow
+        # The BASE captured rows for this shape (its tail was ``id=2``),
+        # so the fix must not degrade it to the honest ``None``.
+        assert rows is not None, rows
+        assert [r["id"] for r in rows] == [2], rows
+
+    def test_the_control_without_the_comment_is_unchanged(
+        self, engine: Engine
+    ) -> None:
+        """The SAME SQL WITHOUT the comment behaves exactly as the
+        base: the rendered preview is the base shape and the rows are
+        the base rows."""
+        sql = "UPDATE preimg_t SET n = 5 WHERE id = 2\n; INSERT INTO log SELECT 1"
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(session, sql, engine)
+            shadow = session.executed_sql[-1] if session.executed_sql else None
+        assert shadow is not None, "the preview must be rendered"
+        assert _top_level_semicolons(shadow) == [], shadow
+        assert shadow == "SELECT * FROM PREIMG_T WHERE id = 2\nLIMIT 100", shadow
+        assert rows is not None, rows
+        assert [r["id"] for r in rows] == [2], rows
+
+    def test_the_stripper_and_the_boundary_scan_agree_on_the_corpus(self) -> None:
+        """The stripper and the boundary scan classify the SAME string
+        the SAME way: for every corpus shape, the tail the stripper
+        produces carries NO top-level ``;``.
+
+        This is the differential pin that keeps the two call sites from
+        drifting -- they now share ONE region scanner, and this pin
+        proves the shared classification is the one the preview is
+        built from.
+        """
+        for shape in self.CORPUS:
+            sql = "UPDATE preimg_t SET n = 5 WHERE " + shape
+            start = sql.index("WHERE") + len("WHERE")
+            end = _scan_where_tail_end(sql, start)
+            tail = _strip_sql_comments(sql[start:end])
+            assert _top_level_semicolons(tail) == [], (shape, tail)

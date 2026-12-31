@@ -1384,6 +1384,154 @@ def _dollar_quote_opener(s: str, i: int) -> tuple[str, int] | None:
     return m.group(0), m.end() + 1 - i
 
 
+# -- fix3 (v0.33.6) -- the ONE shared SQL-region scanner ----------------
+#
+# The WHERE-boundary scan and the comment stripper were TWO separate
+# scanners that decided "where does a literal end" DIFFERENTLY: the
+# stripper skipped comment text inline (so a ``'`` inside a ``--``
+# comment was never a quote), while the boundary scan tracked only
+# ``quote``/``dollar_tag`` (so that same ``'`` OPENED a quote state
+# that never closed -- the scan then skipped the REAL ``;``, the
+# captured tail spanned the statement boundary, and the rendered shadow
+# SELECT carried a SECOND statement). ONE scanner now classifies the
+# string into CODE / LITERAL / COMMENT regions and BOTH call sites read
+# the SAME classification, so they cannot drift again.
+#
+# Region kinds:
+#   code                 -- ordinary SQL text (a ``;`` here is a
+#                           statement terminator);
+#   literal              -- a ``'``/``"`` literal or a ``$tag$``/``$$``
+#                           dollar-quoted literal, copied VERBATIM;
+#   literal_unterminated -- a dollar literal with no closer: the tail
+#                           is truncated at the literal's START;
+#   comment              -- a ``--`` line comment or a ``/* ... */``
+#                           block comment;
+#   comment_unterminated -- a block comment with no closer: the tail
+#                           is truncated at the comment's START.
+
+_SQL_REGION_CODE = "code"
+_SQL_REGION_LITERAL = "literal"
+_SQL_REGION_LITERAL_UNTERMINATED = "literal_unterminated"
+_SQL_REGION_COMMENT = "comment"
+_SQL_REGION_COMMENT_UNTERMINATED = "comment_unterminated"
+
+
+def _scan_sql_regions(sql: str, start: int = 0) -> list[tuple[str, int, int]]:
+    """Classify ``sql`` into CODE / LITERAL / COMMENT regions.
+
+    fix3 (v0.33.6): the ONE scanner behind both
+    :func:`_strip_sql_comments` and :func:`_scan_where_tail_end`. The
+    regions come back in positional order and never overlap:
+
+    * ``code`` -- ordinary SQL text. A ``;`` here is a statement
+      terminator.
+    * ``literal`` -- a ``'``/``"`` quoted literal (a doubled quote is an
+      ESCAPED quote and stays inside) or a ``$tag$``/``$$`` dollar-quoted
+      literal, copied VERBATIM: a ``--``, a ``/* */`` and a quote inside
+      one are literal text, never a comment and never a quote state.
+    * ``literal_unterminated`` -- a dollar-quoted literal with no closer.
+    * ``comment`` -- a ``--`` line comment (to the end of the line; the
+      NEWLINE is NOT consumed, so a multi-line predicate survives) or a
+      ``/* ... */`` block comment (multi-line included).
+    * ``comment_unterminated`` -- a block comment with no closer.
+
+    The two UNTERMINATED kinds are the truncation markers: the caller
+    cuts the tail at the region START (the pre-existing behaviour of
+    both scanners).
+
+    ``start`` lets a caller scan a SUFFIX of a longer string; the
+    regions are decided from the scanner state AT ``start`` (the
+    callers pass a CODE position).
+    """
+    regions: list[tuple[str, int, int]] = []
+    n = len(sql)
+    i = start
+    code_start = start
+
+    def _flush_code(upto: int) -> None:
+        nonlocal code_start
+        if upto > code_start:
+            regions.append((_SQL_REGION_CODE, code_start, upto))
+        code_start = upto
+
+    while i < n:
+        ch = sql[i]
+        if ch in ("'", '"'):
+            # A quoted literal -- ends at the matching quote; a doubled
+            # quote is an ESCAPED quote and stays inside.
+            _flush_code(i)
+            lit_start = i
+            quote = ch
+            i += 1
+            while i < n:
+                if sql[i] == quote:
+                    if i + 1 < n and sql[i + 1] == quote:
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+            regions.append((_SQL_REGION_LITERAL, lit_start, i))
+            code_start = i
+            continue
+        if ch == "$":
+            # A dollar-quoted literal -- ends at the matching closer; a
+            # ``--``, a ``/* */`` and quotes inside are literal text.
+            opener = _dollar_quote_opener(sql, i)
+            if opener is None:
+                i += 1
+                continue
+            tag, olen = opener
+            _flush_code(i)
+            lit_start = i
+            closer = "$" + tag + "$"
+            i += olen
+            closed = False
+            while i < n:
+                if sql[i] == "$" and sql.startswith(closer, i):
+                    i += len(closer)
+                    closed = True
+                    break
+                i += 1
+            regions.append((
+                _SQL_REGION_LITERAL if closed
+                else _SQL_REGION_LITERAL_UNTERMINATED,
+                lit_start,
+                i,
+            ))
+            code_start = i
+            continue
+        if ch == "-" and sql[i + 1: i + 2] == "-":
+            # A line comment -- to the end of the line; the NEWLINE is
+            # kept, so a multi-line predicate survives.
+            _flush_code(i)
+            c_start = i
+            while i < n and sql[i] != "\n":
+                i += 1
+            regions.append((_SQL_REGION_COMMENT, c_start, i))
+            code_start = i
+            continue
+        if ch == "/" and sql[i + 1: i + 2] == "*":
+            # A block comment -- through the terminator; an
+            # UNTERMINATED block comment truncates the tail at its
+            # START.
+            _flush_code(i)
+            c_start = i
+            end = sql.find("*/", i + 2)
+            if end == -1:
+                regions.append((_SQL_REGION_COMMENT_UNTERMINATED, c_start, n))
+                code_start = n
+                i = n
+                break
+            i = end + 2
+            regions.append((_SQL_REGION_COMMENT, c_start, i))
+            code_start = i
+            continue
+        i += 1
+    _flush_code(n)
+    return regions
+
+
 def _strip_sql_comments(where_tail: str) -> str:
     """Remove SQL comment text from a captured WHERE tail.
 
@@ -1428,80 +1576,28 @@ def _strip_sql_comments(where_tail: str) -> str:
     ``None``). It never produces an unbounded scan: the LIMIT is built
     on its own line (see the builder in
     :func:`_capture_pre_image_sqlite_safe`).
+    fix3 (v0.33.6): the implementation is now a THIN wrapper over the
+    ONE shared region scanner (:func:`_scan_sql_regions`) -- the comment
+    stripper and the WHERE-boundary scan now classify the SAME string
+    with the SAME rules, so they cannot drift apart again (the F1 hole
+    was exactly such a drift). The OUTPUT is unchanged: this function
+    returns exactly the bytes it returned before the refactor (its pins
+    stay green).
     """
     out: list[str] = []
-    i = 0
-    n = len(where_tail)
-    quote: str | None = None
-    dollar_tag: str | None = None
-    dollar_out_start = 0
-    while i < n:
-        ch = where_tail[i]
-        if dollar_tag is not None:
-            # Inside a dollar-quoted literal — copy VERBATIM. Only the
-            # exact closer ``$<tag>$`` ends the literal; a ``--``, a
-            # ``/* */`` and quotes inside are literal text.
-            if ch == "$":
-                closer = "$" + dollar_tag + "$"
-                if where_tail.startswith(closer, i):
-                    out.append(closer)
-                    i += len(closer)
-                    dollar_tag = None
-                    continue
-            out.append(ch)
-            i += 1
+    for kind, s, e in _scan_sql_regions(where_tail):
+        if kind == _SQL_REGION_CODE or kind == _SQL_REGION_LITERAL:
+            out.append(where_tail[s:e])
             continue
-        if quote is not None:
-            out.append(ch)
-            if ch == quote:
-                # A doubled quote is an ESCAPED quote — stay inside.
-                if i + 1 < n and where_tail[i + 1] == quote:
-                    out.append(where_tail[i + 1])
-                    i += 2
-                    continue
-                quote = None
-            i += 1
+        if kind == _SQL_REGION_COMMENT:
+            # Comment text is DROPPED. The NEWLINE of a line comment is
+            # CODE, so a multi-line predicate survives.
             continue
-        if ch in ("'", '"'):
-            quote = ch
-            out.append(ch)
-            i += 1
-            continue
-        if ch == "$":
-            opener = _dollar_quote_opener(where_tail, i)
-            if opener is not None:
-                dollar_tag, olen = opener
-                dollar_out_start = len(out)
-                out.append(where_tail[i: i + olen])
-                i += olen
-                continue
-            out.append(ch)
-            i += 1
-            continue
-        if ch == "-" and where_tail[i + 1: i + 2] == "-":
-            # Line comment — drop to the end of the line, keep the newline.
-            while i < n and where_tail[i] != "\n":
-                i += 1
-            continue
-        if ch == "/" and where_tail[i + 1: i + 2] == "*":
-            # Block comment — drop through the terminator (or to the end).
-            end = where_tail.find("*/", i + 2)
-            if end == -1:
-                # Unterminated: truncate the tail at the comment start.
-                return "".join(out)
-            i = end + 2
-            continue
-        out.append(ch)
-        i += 1
-    if dollar_tag is not None:
-        # UNTERMINATED dollar literal — like the unterminated ``/*``:
-        # truncate the tail at the literal's start (drop the opener and
-        # everything after it); a dangling ``$tag$`` never reaches the
-        # shadow SELECT.
-        del out[dollar_out_start:]
+        # An UNTERMINATED dollar literal or block comment truncates the
+        # tail at its START -- the pre-existing behaviour, now shared
+        # with the WHERE-boundary scan.
+        break
     return "".join(out)
-
-
 def _strip_trailing_returning(where_tail: str) -> str:
     """Drop a TRAILING ``RETURNING`` clause from a WHERE-predicate tail.
 
@@ -1536,11 +1632,12 @@ def _strip_trailing_returning(where_tail: str) -> str:
 
 def _scan_where_tail_end(sql: str, start: int) -> int:
     """Return the end index of the WHERE tail inside ``sql``: the first
-    ``;`` that is NOT inside a ``'`` / ``"`` / dollar-quoted literal, or
-    ``len(sql)`` when the statement has no such terminator.
+    ``;`` that is NOT inside a ``'`` / ``"`` / dollar-quoted literal AND
+    NOT inside a comment, or ``len(sql)`` when the statement has no such
+    terminator.
 
     fix2 (v0.33.6): the boundary used to come from the non-greedy
-    ``(?:;|$)`` regex — a ``;`` INSIDE a quoted literal (``WHERE note =
+    ``(?:;|$)`` regex -- a ``;`` INSIDE a quoted literal (``WHERE note =
     $t$ a; b $t$ AND id=2``, or the same through a ``'``-quoted
     literal) terminated the statement early and the predicate was
     truncated mid-literal. The boundary is now computed by a SCAN:
@@ -1548,46 +1645,69 @@ def _scan_where_tail_end(sql: str, start: int) -> int:
     dollar-quote-aware via :func:`_dollar_quote_opener`. The captured
     tail then runs to the real statement terminator (or to the end of
     the string).
+
+    fix3 (v0.33.6): the scan is COMMENT-AWARE. It used to track only
+    ``quote``/``dollar_tag`` -- it had NO comment state -- while the
+    comment stripper skipped comment text inline, so the two scanners
+    decided "where does a literal end" DIFFERENTLY. The shape
+
+        UPDATE t SET a=1 WHERE id=2 -- don't
+        ; INSERT INTO log SELECT 1
+
+    opened a quote state at the ``'`` INSIDE the ``--`` comment that
+    never closed: the scan then skipped the REAL ``;``, the captured
+    tail spanned the statement boundary, and the rendered shadow SELECT
+    carried a SECOND statement (which psycopg3 executes as a batch --
+    it uses the simple query protocol for a statement with no bind
+    parameters -- so the smuggled statement mutated inside the repair's
+    transaction and the tool's own execution ran it AGAIN).
+
+    The boundary is now computed from the SAME region classification the
+    comment stripper uses (:func:`_scan_sql_regions`): a ``--`` line
+    comment (to the end of the line -- the NEWLINE is not consumed, so a
+    multi-line predicate survives) and a ``/* ... */`` block comment
+    (multi-line included) are COMMENT TEXT, so a comment marker or a
+    quote inside one is never a comment and never a quote state. An
+    UNTERMINATED ``/*`` ends the tail AT THE COMMENT START -- the
+    stripper's existing analogue -- and the tail stays BOUNDED.
     """
-    i = start
-    n = len(sql)
-    quote: str | None = None
-    dollar_tag: str | None = None
-    while i < n:
-        ch = sql[i]
-        if dollar_tag is not None:
-            if ch == "$" and sql.startswith("$" + dollar_tag + "$", i):
-                i += 2 + len(dollar_tag)
-                dollar_tag = None
-                continue
-            i += 1
+    for kind, s, e in _scan_sql_regions(sql, start):
+        if kind == _SQL_REGION_CODE:
+            idx = sql.find(";", s, e)
+            if idx != -1:
+                return idx
             continue
-        if quote is not None:
-            if ch == quote:
-                if i + 1 < n and sql[i + 1] == quote:
-                    i += 2
-                    continue
-                quote = None
-            i += 1
-            continue
-        if ch in ("'", '"'):
-            quote = ch
-            i += 1
-            continue
-        if ch == "$":
-            opener = _dollar_quote_opener(sql, i)
-            if opener is not None:
-                dollar_tag, olen = opener
-                i += olen
-                continue
-            i += 1
-            continue
-        if ch == ";":
-            return i
-        i += 1
-    return n
+        if kind == _SQL_REGION_COMMENT_UNTERMINATED:
+            # An UNTERMINATED block comment truncates the tail at the
+            # comment START (the stripper's analogue).
+            return s
+        if kind == _SQL_REGION_LITERAL_UNTERMINATED:
+            # An UNTERMINATED dollar literal: no ``;`` outside a
+            # literal was seen, so the tail runs to the end of the
+            # string; the stripper then truncates it at the literal's
+            # START (the tail is cut there, so it stays BOUNDED).
+            return len(sql)
+    return len(sql)
 
+def _preview_is_single_statement(preview_sql: str) -> bool:
+    """True when ``preview_sql`` carries NO ``;`` outside a quoted literal.
 
+    fix3 (v0.33.6): the belt-and-braces leg of the WHERE-boundary fix.
+    The shadow SELECT is interpolated (f-string, no bind parameters) and
+    executed with ``session.execute(text(...))`` -- psycopg3 uses the
+    SIMPLE query protocol when there are no bind parameters, so a
+    preview carrying a second statement would have that statement
+    EXECUTED as part of the same batch (on PostgreSQL). The
+    WHERE-boundary scan is comment-aware now, so the tail cannot smuggle
+    a statement -- but the property is asserted DIRECTLY here,
+    independent of how the tail was derived, and a preview that is not
+    single-statement is REFUSED with the honest ``None`` (no pre-image)
+    instead of being executed.
+    """
+    for kind, s, e in _scan_sql_regions(preview_sql):
+        if kind == _SQL_REGION_CODE and ";" in preview_sql[s:e]:
+            return False
+    return True
 def _capture_pre_image_sqlite_safe(
     session: Any, sql: str, engine: Engine
 ) -> list[dict[str, Any]] | None:
@@ -1709,6 +1829,25 @@ def _capture_pre_image_sqlite_safe(
             f"SELECT * FROM {target_table}\n"
             f"LIMIT {DRY_RUN_PREVIEW_ROWS}"
         )
+    # SINGLE-STATEMENT GATE (fix3/v0.33.6): the shadow SELECT is
+    # interpolated (f-string, no bind parameters) and executed with
+    # ``session.execute(text(...))`` -- psycopg3 uses the SIMPLE query
+    # protocol when there are no bind parameters, so a preview carrying
+    # a second statement would have that statement EXECUTED as part of
+    # the same batch (on PostgreSQL). The WHERE-boundary scan is
+    # comment-aware now, so the tail cannot smuggle a statement -- but
+    # the property is asserted DIRECTLY here, independent of how the
+    # tail was derived: a preview that is not single-statement is
+    # REFUSED with the honest ``None`` (no pre-image) instead of being
+    # executed. The LIMIT immunity is UNCHANGED: the LIMIT is on its
+    # OWN line and the scan stays BOUNDED.
+    if not _preview_is_single_statement(preview_sql):
+        logger.warning(
+            "ens_db_repair_execute: pre-image capture skipped -- the "
+            "shadow SELECT is not single-statement (refused; no "
+            "pre-image)",
+        )
+        return None
     # TX safety (fix1): run the shadow SELECT inside a SAVEPOINT so a
     # failed capture cannot abort the caller's transaction.
     try:
