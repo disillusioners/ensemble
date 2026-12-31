@@ -14,13 +14,7 @@ from daemon.services.system_schedules.registry import EMPRESS_LOVELY_CARE_SWEEP
 
 from .consult import ConsultDispatcher, CONSULT_TRIGGER, read_batch_consults
 from .delivery import deliver_to_room
-from .subjects import (
-    AnomalySource,
-    BoardItemSource,
-    LaneSource,
-    MissionSource,
-    select_subjects,
-)
+from .subjects import BoardItemSource, select_subjects
 from .writer import DaemonSweepWriter, Advice
 
 __all__ = ["SweepStatus", "run_tick"]
@@ -42,6 +36,7 @@ class SweepStatus:
     delivery: str | None = None
     consult: str | None = None
     batch_id: str = ""
+    disposition: str | None = None
 
     def to_json(self) -> str:
         payload = {
@@ -51,6 +46,7 @@ class SweepStatus:
             "delivery": self.delivery,
             "consult": self.consult,
             "batch_id": self.batch_id,
+            "disposition": self.disposition,
         }
         return json.dumps(payload)
 
@@ -120,9 +116,14 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
 
     import daemon.constants as dc
 
-    project_id = getattr(manager, "project_id", None) or dc.SYSTEM_DEFAULT_PROJECT_ID
-    if project_id is None:
-        project_id = ""
+    # The WRITE scope.  The anchor, the INGEST scan and the consult
+    # DISPATCHER all share ONE scope: the dispatcher's ``project_id`` is
+    # the idempotency key AND the scope the ingest scan reads back, and
+    # the queue lookup is project-scoped.  The SUBJECT READ is a
+    # DIFFERENT thing and is NOT bound to it (step 4).
+    write_project_id = getattr(manager, "project_id", None) or dc.SYSTEM_DEFAULT_PROJECT_ID
+    if write_project_id is None:
+        write_project_id = ""
 
     # 3. INGEST finished consults since the last tick.
     delivery_status: str | None = None
@@ -136,7 +137,7 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
         writer = DaemonSweepWriter(
             board_service=board_service,
             pok_service=pok_service,
-            project_id=str(project_id or ""),
+            project_id=str(write_project_id or ""),
             author_instance="daemon:futurer-sweep",
         )
 
@@ -146,7 +147,7 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
             from daemon.repositories.job_queue.repository import JobRepository
 
             rows = JobRepository(engine).list_done_by_project(
-                project_id, limit=INGEST_SCAN_LIMIT
+                write_project_id, limit=INGEST_SCAN_LIMIT
             )
             for row in rows or []:
                 metadata = dict(getattr(row, "job_metadata", None) or {})
@@ -287,22 +288,39 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
                 )
 
     # 4. SELECT subjects.
+    #
+    # The board is ONE global namespace, so the READ is bound to the
+    # WHOLE board (NO ``project_id``): a project-scoped read is not a
+    # narrower view but an arbitrary slice that cannot see the rows
+    # carrying a NULL project.  The WRITE scope above is a different
+    # thing and does NOT narrow the read.
+    #
+    # The three stubbed sources (mission / anomaly / lane) are GONE: each
+    # fabricated a COMPLETE read of an EMPTY population, which turned
+    # "I read nothing" into "there was nothing to do".
     sources = []
     if board_service is not None:
-        sources.append(BoardItemSource(board_service, project_id=project_id))
-    sources.append(MissionSource(lambda: []))
-    sources.append(AnomalySource(lambda: []))
-    sources.append(LaneSource(lambda: {}))
+        sources.append(BoardItemSource(board_service))
 
     selection = select_subjects(sources)
     subjects = list(selection.subjects or [])
+    disposition = selection.disposition
     if not subjects:
+        # The BARE "no subjects selected" is reserved for a disposition of
+        # None; a named disposition is carried VERBATIM so the tick never
+        # reports an UNKNOWN denominator as a quiet hour.
+        detail = (
+            "no subjects selected"
+            if disposition is None
+            else "no subjects selected; disposition=%s" % disposition
+        )
         return SweepStatus(
             status="NO_SUBJECTS",
-            detail="no subjects selected",
+            detail=detail,
             subjects=0,
             delivery=delivery_status,
             batch_id=batch_id,
+            disposition=disposition,
         )
 
     # 5. ENQUEUE one consult.
@@ -311,7 +329,7 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
         try:
             dispatcher = ConsultDispatcher(
                 job_queue_service,
-                project_id=str(project_id or ""),
+                project_id=str(write_project_id or ""),
                 staged_root=None,
             )
             outcome = await dispatcher.enqueue(
@@ -323,11 +341,20 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
     else:
         consult_status = "CONSULT_DISPATCH_UNAVAILABLE"
 
+    # The detail names the CONSULT STATUS, never "enqueued consult": the
+    # dispatch can legitimately fail to enqueue (it is dead-by-design
+    # without a staged root — ``CONSULT_BUNDLE_UNSTAGED``), and a detail
+    # that claims an enqueue that did not happen is a lie the tick
+    # cannot afford.
+    detail = "consult=%s" % (consult_status or "unknown")
+    if disposition is not None:
+        detail = "%s; disposition=%s" % (detail, disposition)
     return SweepStatus(
         status="DISPATCH_SCHEDULED",
-        detail="enqueued consult",
+        detail=detail,
         subjects=len(subjects),
         delivery=delivery_status,
         consult=consult_status,
         batch_id=batch_id,
+        disposition=disposition,
     )
