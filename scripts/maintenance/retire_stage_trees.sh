@@ -731,6 +731,11 @@ def capture_s6_attestation(tree, tag, head, evidence_dir):
                     else:
                         entry["fields_error"] = "not-an-object"
         sidecars[label] = entry
+    # THE BUILD IDENTITY IS RESOLVED ONCE, HERE — from the JUST-CAPTURED
+    # sidecar fields, with the SAME derivation the receipt reads.  It CANNOT
+    # be resolved earlier: `be_fields` is a PRODUCT of this capture.
+    be_fields = ((sidecars.get("be") or {}).get("fields") or {})
+    identity = build_identity(tag, be_fields)
     attestation_path = os.path.join(out_dir, "s6-attestation.json")
     script_path = os.path.join(script_dir, "retire_stage_trees.sh")
     try:
@@ -749,7 +754,7 @@ def capture_s6_attestation(tree, tag, head, evidence_dir):
         "head": head or None,
         "head_short": (head[:12] if head else None),
         "receipt": receipt_status(tag),
-        "build_identity": "UNPROVEN",
+        "build_identity": identity,
         "attribution": "S2b",
         "sidecars": sidecars,
         "evidence_dir": evidence_dir,
@@ -3006,7 +3011,7 @@ def close_mode():
                  .get("fields") or {})
     fe_fields = (attestation.get("sidecars", {}).get("fe", {})
                  .get("fields") or {})
-    identity = build_identity(tag, be_fields)
+    identity = attestation.get("build_identity") or "UNPROVEN"
     receipt_fields = [
         ("path", target),
         ("version", tag or "-"),
@@ -3142,9 +3147,14 @@ def close_mode():
             else "pending-executor" if overdue
             else "settled"),
         "kv_retire_reconciled_keys": reconciled,
-        "ownership_leg": fresh.get("ownership_leg"),
+        "ownership_leg": ownership_leg,
         "ownership_leg_receipt": ownership_leg,
-        "s2o3": fresh.get("s2o3"),
+        "s2o3": fresh.get("s2o3") or {
+            "established": False,
+            "reason": "s2o3-not-consulted",
+            "guard": None,
+            "detail": {},
+        },
         "script": attestation.get("script"),
     }
     try:

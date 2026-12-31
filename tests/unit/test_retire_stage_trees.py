@@ -3513,7 +3513,7 @@ def test_s6_capture_records_absent_and_unreadable_sidecars_and_never_raises(
     wanted = {}
     for node in parsed.body:
         if isinstance(node, ast.FunctionDef) and node.name in (
-                "receipt_status", "capture_s6_attestation"):
+                "receipt_status", "capture_s6_attestation", "build_identity"):
             wanted[node.name] = ast.get_source_segment(py, node)
         elif isinstance(node, ast.Assign):
             names = [t.id for t in node.targets if isinstance(t, ast.Name)]
@@ -3522,6 +3522,7 @@ def test_s6_capture_records_absent_and_unreadable_sidecars_and_never_raises(
                 for n in names:
                     wanted[n] = ast.get_source_segment(py, node)
     assert set(wanted) == {"receipt_status", "capture_s6_attestation",
+                           "build_identity",
                            "SIDECAR_BE", "SIDECAR_FE", "SIDECARS",
                            "SIDECAR_KEYS"}, sorted(wanted)
     ns = {
@@ -3533,7 +3534,8 @@ def test_s6_capture_records_absent_and_unreadable_sidecars_and_never_raises(
     }
     exec(compile("\n\n".join(wanted[n] for n in (
         "SIDECAR_BE", "SIDECAR_FE", "SIDECARS", "SIDECAR_KEYS",
-        "receipt_status", "capture_s6_attestation")), "<s6-extract>", "exec"),
+        "receipt_status", "capture_s6_attestation",
+        "build_identity")), "<s6-extract>", "exec"),
         ns)
     receipt_status, capture = ns["receipt_status"], ns["capture_s6_attestation"]
 
@@ -3709,3 +3711,139 @@ def test_help_names_the_evidence_dir_flag():
     assert "--evidence-dir" in r.stdout
     assert r.stdout.rstrip().endswith(
         "#   successor    (a later release proven promoted)")
+
+
+# --------------------------------------------------------------------------
+# THE BUILD IDENTITY — ONE RESOLUTION, TWO RECORDS (v0.33.6 D2)
+# --------------------------------------------------------------------------
+#
+# The S6 attestation recorded the HARDCODED "UNPROVEN" while the close
+# receipt recorded the RESOLVED value: two machine records about the SAME
+# tree that disagreed.  The release-manifest lookup that can PROVE the
+# identity lives INSIDE `build_identity`, and the attestation capture runs
+# BEFORE the receipt — so the identity is now resolved ONCE, in the
+# attestation (from the just-captured sidecar fields), and the receipt
+# READS it back instead of recomputing it.
+
+def _identity_install_root(fr, tmp_path, name, binary_sha256, tag="v9.9.6"):
+    """A PER-TEST install root whose `releases/<tag>/manifest.json` carries
+    `binary_sha256` — the field `build_identity` reads to PROVE the tree
+    holds *the* released binary.
+
+    The shared module fixture's install roots are NEVER written (order-
+    dependent pollution): this root belongs to the test that mints it.
+    The manifest carries NO `stage_provenance` block, so the S6 receipt
+    predicate reads it ABSENT and the attestation IS captured.
+    """
+    root = base_dir(fr, tmp_path, name)
+    write_state(root, state_json("v9.9.9", "v9.9.7", [commit_ev()]),
+                release_dirs=(tag,))
+    with open(os.path.join(root, "releases", tag, "manifest.json"),
+              "w") as f:
+        json.dump({"binary_sha256": binary_sha256}, f)
+    return root
+
+
+def _identity_close_census(tmp_path, tree, name):
+    """A COMPLETE census naming the tree's CLAIM ROW — the S2-O2 leg.
+
+    The row carries the WRITTEN FIELDS the close-time re-read demands
+    (`release_version` / `stage_tag` / `head_sha` — the tree's own HEAD).
+    """
+    head_sha = git("rev-parse", "HEAD", cwd=tree)
+    rows = {
+        "wt.claim.house-lane": {
+            "path": str(tree), "state": "closed", "slug": "house-lane",
+            "release_version": "9.9.6", "stage_tag": "v9.9.6",
+            "head_sha": head_sha},
+        "wt.active.feature/house-lane.house-reliability-pack": {
+            "path": str(tree), "state": "closed", "slug": "house-lane"},
+    }
+    return write_census(tmp_path, name, rows,
+                        context_keys={k: "ctx-partition-1" for k in rows})
+
+
+def _identity_close(fr, tmp_path, tree_name, install_root, sha):
+    """ONE close on a DISPOSABLE tree; returns (attestation, receipt).
+
+    The tree carries the BE sidecar whose `artifact_sha256` is `sha` — the
+    value the install root's manifest must match for a PROVEN identity.
+    """
+    tree = fresh_retire_tree(fr, tmp_path, tree_name)
+    with open(os.path.join(tree, SIDECAR_REL), "w") as f:
+        json.dump({"artifact_sha256": sha, "build_at": "2026-12-20T10:00:00Z",
+                   "build_tool": "uv-build-be"}, f)
+    census = _identity_close_census(tmp_path, tree,
+                                    f"census-{tree_name}.json")
+    ev = os.path.join(str(tmp_path), f"ev-{tree_name}")
+    r = run("--repo", fr["src"], "--install-root", install_root,
+            "--proc-root", fr["proc_empty"], "--census", census,
+            "--close", tree, "--evidence-dir", ev)
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    base = os.path.basename(tree)
+    with open(os.path.join(ev, base, "s6-attestation.json"),
+              encoding="utf-8") as f:
+        attestation = json.load(f)
+    with open(os.path.join(ev, base, "close-receipt.json"),
+              encoding="utf-8") as f:
+        receipt = json.load(f)
+    return attestation, receipt
+
+
+def test_close_attestation_and_receipt_agree_on_build_identity(
+        fixture_repo, tmp_path):
+    """THE ATTESTATION AND THE RECEIPT AGREE ON THE BUILD IDENTITY.
+
+    D2 (v0.33.6): the attestation recorded the HARDCODED "UNPROVEN" while
+    the receipt recorded the RESOLVED value — two machine records about the
+    SAME tree that disagreed.  The identity is resolved ONCE (in the
+    attestation, from the just-captured sidecar fields) and BOTH records
+    carry it, so the disagreement is structurally impossible.
+
+    RED before the change: with a MATCHING release manifest the receipt
+    said "PROVEN" and the attestation said "UNPROVEN".
+    """
+    fr = fixture_repo
+    sha = "b" * 64
+    # (a) a MATCHING manifest — the identity is PROVABLE
+    inst_match = _identity_install_root(fr, tmp_path,
+                                        "install-identity-match", sha)
+    att, rec = _identity_close(fr, tmp_path,
+                                "wt-stage-v9.9.6-identity-match", inst_match,
+                                sha)
+    assert att["build_identity"] == rec["build_identity"], (att, rec)
+    # (b) a MISMATCHED manifest — the identity is NOT provable, and the two
+    #     records STILL agree
+    inst_miss = _identity_install_root(fr, tmp_path,
+                                       "install-identity-miss", "c" * 64)
+    att2, rec2 = _identity_close(fr, tmp_path,
+                                 "wt-stage-v9.9.6-identity-miss", inst_miss,
+                                 sha)
+    assert att2["build_identity"] == rec2["build_identity"], (att2, rec2)
+    assert rec2["build_identity"] == "UNPROVEN", rec2
+
+
+def test_close_attestation_build_identity_is_the_computed_value_not_the_default(
+        fixture_repo, tmp_path):
+    """THE ATTESTATION CARRIES THE COMPUTED IDENTITY — NOT THE DEFAULT.
+
+    The attestation used to carry the HARDCODED "UNPROVEN" while the
+    receipt carried the resolved value.  With a MATCHING release manifest
+    the attestation must now carry the COMPUTED "PROVEN" — the identity
+    resolved from the just-captured sidecar fields — and the receipt must
+    carry the SAME value.
+
+    RED before the change: the attestation read the literal "UNPROVEN"
+    default while the receipt read "PROVEN" (the v0.33.5 asymmetry).
+    """
+    fr = fixture_repo
+    sha = "d" * 64
+    inst = _identity_install_root(fr, tmp_path, "install-identity-computed",
+                                  sha)
+    att, rec = _identity_close(fr, tmp_path,
+                                "wt-stage-v9.9.6-identity-computed", inst, sha)
+    assert att["build_identity"] == "PROVEN", att
+    assert att["build_identity"] != "UNPROVEN", att
+    assert rec["build_identity"] == "PROVEN", rec
+    # the two records are ONE resolution — the receipt READS the attestation
+    assert rec["build_identity"] == att["build_identity"], (att, rec)

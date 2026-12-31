@@ -1254,8 +1254,96 @@ def test_close_receipt_names_the_ownership_leg_s2_o3(fixture_repo, tmp_path):
     record = _close_record(ev, tree)
     assert record["ownership_leg_receipt"] == \
         f"S2-O3(owner=inst-cre,registry={tree})", record
-    # the leg's own record rides along
-    assert record["ownership_leg"] == "s2o3-creator-gone", record
+    # the RECEIPT NAMES THE LEG THAT CARRIED THE CLOSE — the resolved token
+    # (`S2-O3(owner=…,registry=…)`), never the raw internal leg record.  The
+    # raw token stays observable in the `--json` CANDIDATE surface
+    # (`cand[0]["ownership_leg"]`, pinned above) — it is NOT receipt
+    # vocabulary: the receipt's vocabulary is the resolved leg.
+    assert record["ownership_leg"] == f"S2-O3(owner=inst-cre,registry={tree})", record
+
+
+# ── THE RECEIPT'S OWNERSHIP LEG AND ITS S2-O3 RECORD (v0.33.6 D1/D2) ────────
+#
+# The machine close receipt (`close-receipt.json`, schema
+# `stage-close-receipt-v1`) carried TWO ownership-leg keys:
+#   * `ownership_leg` — the RAW CANDIDATE, populated only on the S2-O3
+#     creator-gone path and NULL on the ordinary S2-O2 close, so the
+#     receipt's own leg field was null exactly where the header contract
+#     ("NEVER `-`, NEVER null: a receipt without a leg is a bug, not a
+#     receipt") says it must not be;
+#   * `ownership_leg_receipt` — the RESOLVED token (`S2-O2` /
+#     `S2-O3(owner=…,registry=…)`), the same token the stdout receipt line
+#     carries.
+# The receipt's vocabulary IS the resolved token; the raw internal leg
+# record stays observable in the `--json` CANDIDATE surface.
+
+def test_close_receipt_ownership_leg_is_the_resolved_token_never_null(
+        fixture_repo, tmp_path):
+    """THE RECEIPT'S `ownership_leg` NAMES THE RESOLVED LEG — NEVER NULL.
+
+    On the ordinary S2-O2 close the receipt's leg field was NULL (the raw
+    candidate was never populated on that path) while the receipt's own
+    contract demanded a named leg.  It now carries the SAME resolved token
+    as `ownership_leg_receipt` — the token the stdout receipt line and the
+    runbook name.
+
+    RED before the change: `ownership_leg` was null on this path.
+    """
+    fr = fixture_repo
+    tree = fresh_stage_tree(fr, tmp_path, "wt-stage-v9.9.6-leg-resolved")
+    census = close_census(tmp_path, tree, name="census-leg-resolved.json")
+    ev = os.path.join(str(tmp_path), "leg-resolved-evidence")
+    r = run(*base_args(fr), "--census", census, "--close", tree,
+            "--evidence-dir", ev)
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    record = _close_record(ev, tree)
+    assert record["ownership_leg"] is not None, record
+    assert record["ownership_leg"] == "S2-O2", record
+    assert record["ownership_leg"] == record["ownership_leg_receipt"], record
+    # the stdout receipt line and the machine record agree on the leg
+    receipt = _close_fields(r.stdout)
+    assert receipt["ownership-leg"] == record["ownership_leg"], (receipt, record)
+
+
+def test_close_receipt_s2o3_is_never_null_on_either_path(fixture_repo, tmp_path):
+    """THE RECEIPT'S `s2o3` IS A DICT ON EVERY PATH — NEVER NULL.
+
+    On the S2-O3 path it is the leg's OWN verdict record (established /
+    reason / guard / detail).  On the S2-O2 path the leg was NEVER
+    consulted — the record says so explicitly, with the SAME four keys:
+    `established=false`, `reason="s2o3-not-consulted"`, `guard=null`,
+    `detail={}`.
+
+    RED before the change: `s2o3` was null on the S2-O2 path.
+    """
+    fr = fixture_repo
+    # (a) the S2-O2 path — the leg was never consulted
+    tree = fresh_stage_tree(fr, tmp_path, "wt-stage-v9.9.6-s2o3-notconsulted")
+    census = close_census(tmp_path, tree, name="census-s2o3-notconsulted.json")
+    ev = os.path.join(str(tmp_path), "s2o3-notconsulted-evidence")
+    r = run(*base_args(fr), "--census", census, "--close", tree,
+            "--evidence-dir", ev)
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    record = _close_record(ev, tree)
+    s2o3 = record["s2o3"]
+    assert isinstance(s2o3, dict), record
+    assert s2o3 == {"established": False, "reason": "s2o3-not-consulted",
+                    "guard": None, "detail": {}}, record
+    # (b) the S2-O3 path — the leg's OWN verdict record still rides along
+    tree3 = fresh_stage_tree(fr, tmp_path, "wt-stage-v9.9.6-s2o3-established")
+    census3 = creator_gone_census(tmp_path, fr, tree3, head_sha=fr["head6"],
+                                   name="census-s2o3-established.json")
+    ist = write_instance_status(tmp_path, "is-s2o3-established.json",
+                                 {"inst-creator": "completed"})
+    ev3 = os.path.join(str(tmp_path), "s2o3-established-evidence")
+    r3 = run(*base_args(fr), "--census", census3, "--instance-status", ist,
+             "--close", tree3, "--evidence-dir", ev3)
+    assert r3.returncode == 0, (r3.stdout, r3.stderr)
+    record3 = _close_record(ev3, tree3)
+    s2o3_3 = record3["s2o3"]
+    assert isinstance(s2o3_3, dict), record3
+    assert s2o3_3["established"] is True, record3
+    assert s2o3_3["detail"]["creator"] == "owner_terminal:completed", record3
 
 
 # ── THE CLOSE PATH'S OWNERSHIP AUTHORITY (2026-12-28, fix-round-2 M1) ──────
