@@ -148,6 +148,138 @@ def _init_journal(install_dir, current=None, previous=None, quarantined=None):
         jp.write_text(json.dumps(data))
 
 
+# ── the ROTATED-JOURNAL ARCHIVE fixtures (v0.33.6 cut, item-06) ─────────────
+#
+# The archive files live in releases/journal-history/ and carry the history
+# rows the live document dropped on rotation. The house's writer
+# (daemon/tools/upgrade_journal.py `_write_archive`) emits a COMPACT JSON
+# ARRAY of rows, `ts` first — that is the shape these fixtures reproduce.
+
+
+def _row(ts, event, detail):
+    """One journal history row, in the house's key order (`ts` first)."""
+    return {"ts": ts, "event": event, "detail": detail}
+
+
+def _write_archive(install_dir, name, payload):
+    """Write one archive file. `payload` is the raw bytes/str to store."""
+    d = Path(install_dir) / "releases" / "journal-history"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / name
+    if isinstance(payload, (bytes, bytearray)):
+        p.write_bytes(bytes(payload))
+    else:
+        p.write_text(payload)
+    return p
+
+
+def _write_archive_rows(install_dir, name, rows, shape="array"):
+    """Write one archive file carrying `rows`.
+
+    shape="array"  -> the MEASURED house shape: a compact JSON ARRAY of rows.
+    shape="object" -> the DEFENSIVE SECOND: a journal-shaped document whose
+                      `history` array holds the rows.
+    """
+    if shape == "array":
+        payload = json.dumps(rows, separators=(",", ":"))
+    elif shape == "object":
+        payload = json.dumps({"history": rows}, separators=(",", ":"))
+    else:
+        raise ValueError(shape)
+    return _write_archive(install_dir, name, payload)
+
+
+def _seed_journal(install_dir, current=None, previous=None, rows=()):
+    """journal_init + the current/previous pins + history rows, all through
+    the REAL helpers (the house discipline: the journal is built only through
+    journal_init / journal_update / journal_history_append)."""
+    releases = Path(install_dir) / "releases"
+    releases.mkdir(parents=True, exist_ok=True)
+    lines = [
+        f'export INSTALL_DIR="{install_dir}"',
+        f'. "{LIBSH}"',
+        "journal_init",
+    ]
+    if current is not None:
+        lines.append(f"journal_update current '{json.dumps(current)}'")
+    if previous is not None:
+        lines.append(f"journal_update previous '{json.dumps(previous)}'")
+    for event, detail in rows:
+        lines.append(f"journal_history_append {event} {json.dumps(detail)}")
+    script = "\n".join(lines) + "\n"
+    r = _bash(script)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def _archive_fixture(install_dir, archive_rows=None, live_rows=None,
+                     shape="array", archive_name="2026-02-01T00:00:00Z.000000.json"):
+    """The (a)/(b)/(d)/(e)/(f) fixture.
+
+    FIVE release dirs (real pressure: keep=3, so the sweep has candidates)
+    plus the rotated-archive dir. `vArch`'s ONLY lifecycle row lives in the
+    ARCHIVE; the live window carries the version-greater successor's commit
+    row, so the archive is what makes vArch eligible at all.
+    """
+    for name in ["vCur", "vPrev", "vArch", "vOther", "vNew"]:
+        _make_release(install_dir, name, staged_at="2026-03-01T00:00:00Z")
+    _backdate(install_dir / "releases" / "vArch", days=20)
+    if archive_rows is None:
+        archive_rows = [
+            _row("2026-01-01T00:00:00Z", "staged",
+                 f"release vArch staged at {install_dir}/releases/vArch (rollback_safe=true)"),
+        ]
+    if live_rows is None:
+        live_rows = [
+            ("commit", "promote vNew committed (reason=promote)"),
+        ]
+    _seed_journal(install_dir, current="vCur", previous="vPrev", rows=live_rows)
+    if archive_rows:
+        _write_archive_rows(install_dir, archive_name, archive_rows, shape=shape)
+    return install_dir
+
+
+def _sweep(install_dir, env=None):
+    e = {"INSTALL_DIR": str(install_dir)}
+    if env:
+        e.update(env)
+    script = f'export INSTALL_DIR="{install_dir}"; . "{LIBSH}"; retention_evict'
+    return _bash(script, env=e)
+
+
+def _rows(install_dir, event):
+    j = _read_journal(install_dir)
+    return [h for h in j["history"] if h.get("event") == event]
+
+
+def _details(install_dir):
+    """The (event, detail) pairs of the journal history — the observable
+    contract of a sweep (the `ts` differs between two runs of the same
+    fixture, so it is excluded from the comparison)."""
+    j = _read_journal(install_dir)
+    return [(h.get("event"), h.get("detail")) for h in j["history"]]
+
+
+def _hold_reason(install_dir, name):
+    """The hold reason the LAST `retention_pin_hold` row assigned to `name`.
+
+    The row's format is FROZEN: `held=<V,...> reasons=<r1:r2,...>` — the two
+    lists are PARALLEL, so the reason of one dir is read by INDEX."""
+    holds = _rows(install_dir, "retention_pin_hold")
+    if not holds:
+        return None
+    held = reasons = ""
+    for part in holds[-1]["detail"].split():
+        if part.startswith("held="):
+            held = part[len("held="):]
+        elif part.startswith("reasons="):
+            reasons = part[len("reasons="):]
+    names = held.split(",") if held else []
+    rs = reasons.split(":") if reasons else []
+    if name not in names:
+        return None
+    return rs[names.index(name)]
+
+
 # ---------- (D) gated eviction ----------
 
 def test_default_hold_keeps_no_journal_evidence(tmp_path):
@@ -691,3 +823,379 @@ def test_staging_reap_still_works_with_provable_root(tmp_path):
     j = _read_journal(install)
     reaps = [h for h in j["history"] if h.get("event") == "retention_staging_reap"]
     assert reaps, "the reap must be journaled"
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# ROTATED-JOURNAL ARCHIVE EVIDENCE (v0.33.6 cut, item-06)
+#
+# The retention reader used to decide a release dir's eligibility from the
+# LIVE journal window ONLY, so a release whose only lifecycle evidence had
+# rotated out into releases/journal-history/*.json was HELD as
+# `no-journal-evidence` even though the journal DOES evidence it.
+#
+# The cure is TWO KEYS, BOTH DEFAULT OFF:
+#   ENSEMBLE_RETENTION_ARCHIVE_EVIDENCE=1        — read the archives at all
+#   ENSEMBLE_RETENTION_EVICT_ARCHIVE_EVIDENCE=1   — allow evicting a release
+#       whose supersede chain touches an archived row
+#
+# Every fixture here is a mktemp/scratch INSTALL_DIR — NEVER the live
+# install. NO eviction is run against the live install by ANY of them.
+# ══════════════════════════════════════════════════════════════════════════
+
+
+# ---------- (a) an archived row EVIDENCES the release; Key 2 gates the evict --
+
+def test_archive_evidence_evidences_a_release_whose_only_row_is_archived(tmp_path):
+    """(a) Key 1 ON: the release whose ONLY lifecycle row lives in
+    releases/journal-history/*.json is EVIDENCED (it is NOT held as
+    `no-journal-evidence` any more) — but it is HELD under the distinct
+    frozen token `superseded-by-promoted-<W>-archive-evidence` and is NEVER
+    evicted, because the SECOND key is off."""
+    install = _archive_fixture(tmp_path / "install")
+    r = _sweep(install, env={"ENSEMBLE_RETENTION_ARCHIVE_EVIDENCE": "1"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (install / "releases" / "vArch").exists(), (
+        "an archive-evidenced release must NOT be evicted while Key 2 is OFF"
+    )
+    holds = _rows(install, "retention_pin_hold")
+    assert holds, "the hold must be observable in the receipt"
+    detail = holds[-1]["detail"]
+    assert "superseded-by-promoted-vNew-archive-evidence" in detail, (
+        f"the frozen archive-evidence hold token must be used; got {detail!r}"
+    )
+    assert _hold_reason(install, "vArch") == "superseded-by-promoted-vNew-archive-evidence", (
+        f"the archived row EVIDENCES the release — it must not be held as "
+        f"no-journal-evidence any more; got {_hold_reason(install, 'vArch')!r}"
+    )
+    evicts = _rows(install, "retention_evict")
+    assert not any("vArch" in e["detail"] for e in evicts), (
+        "no eviction of the archive-evidenced release while Key 2 is OFF"
+    )
+
+
+def test_archive_evidence_evicts_only_when_the_second_key_is_also_on(tmp_path):
+    """(a) the counterpart: with BOTH keys on, the archive-evidenced release
+    IS evicted — the second key is what releases the containment."""
+    install = _archive_fixture(tmp_path / "install")
+    r = _sweep(install, env={
+        "ENSEMBLE_RETENTION_ARCHIVE_EVIDENCE": "1",
+        "ENSEMBLE_RETENTION_EVICT_ARCHIVE_EVIDENCE": "1",
+    })
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (install / "releases" / "vArch").exists(), (
+        "with both keys on, the archive-evidenced release must be evictable"
+    )
+    evicts = _rows(install, "retention_evict")
+    assert any("version=vArch" in e["detail"] for e in evicts), (
+        f"the eviction must be journaled; got {evicts}"
+    )
+
+
+def test_the_second_key_alone_changes_nothing(tmp_path):
+    """The two keys are INDEPENDENT: the evict key WITHOUT the read key is a
+    no-op — the reader never consults the archives, so nothing can touch an
+    archived row."""
+    install = _archive_fixture(tmp_path / "install")
+    r = _sweep(install, env={"ENSEMBLE_RETENTION_EVICT_ARCHIVE_EVIDENCE": "1"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (install / "releases" / "vArch").exists(), (
+        "the evict key alone must not evict anything"
+    )
+    holds = _rows(install, "retention_pin_hold")
+    assert holds and "no-journal-evidence" in holds[-1]["detail"], (
+        f"without the read key the reader is byte-identical to today; got {holds}"
+    )
+
+
+# ---------- (b) Key 1 OFF — the reader is byte-identical to today ----------
+
+def test_archive_evidence_off_is_byte_identical_to_today(tmp_path):
+    """(b) With Key 1 OFF the reader is BYTE-IDENTICAL to today: the archive's
+    rows are NOT in the stream. Proven by comparing the whole observable
+    journal (every event + detail) of two IDENTICAL fixtures — one carrying
+    the archive directory, one without it — swept the same way."""
+    with_archive = _archive_fixture(tmp_path / "with")
+    _sweep(with_archive, env={})  # Key 1 OFF: the archive dir IS present
+
+    without_archive = _archive_fixture(tmp_path / "without")
+    # drop the archive dir: the fixture is otherwise identical
+    arch = without_archive / "releases" / "journal-history"
+    for p in arch.iterdir():
+        p.unlink()
+    arch.rmdir()
+    _sweep(without_archive, env={})
+
+    assert _details(with_archive) == _details(without_archive), (
+        "with Key 1 OFF the reader must be byte-identical to a fixture with no "
+        f"archive directory at all:\n{_details(with_archive)}\n!=\n{_details(without_archive)}"
+    )
+    # and the archived row is NOT seen: the release stays no-journal-evidence
+    holds = _rows(with_archive, "retention_pin_hold")
+    assert holds and "no-journal-evidence" in holds[-1]["detail"], (
+        f"the archived row must not be consulted with Key 1 OFF; got {holds}"
+    )
+    assert _hold_reason(with_archive, "vArch") == "no-journal-evidence", (
+        f"the archived row must not be consulted with Key 1 OFF; got "
+        f"{_hold_reason(with_archive, 'vArch')!r}"
+    )
+
+
+# ---------- (c) journal-history is NOT a release ---------------------------
+
+def test_journal_history_is_not_counted_and_is_not_an_eviction_candidate(tmp_path):
+    """(c) `releases/journal-history` is the ROTATED-ARCHIVE directory, not a
+    release: it is NOT counted in `total` (the keep-3 ceiling counts
+    RELEASES only) and it is NOT an eviction candidate — today it IS one,
+    and with the no-journal-evidence gate open the `rm -rf` would take the
+    ARCHIVE DIRECTORY itself with it."""
+    install = tmp_path / "install"
+    install.mkdir()
+    for name in ["vCur", "vPrev", "vNoJeOld", "vStaged"]:
+        _make_release(install, name, staged_at="2026-03-01T00:00:00Z")
+    _backdate(install / "releases" / "vNoJeOld", days=20)
+    _seed_journal(
+        install, current="vCur", previous="vPrev",
+        rows=[("staged", "release vStaged staged at /x/releases/vStaged")],
+    )
+    arch = install / "releases" / "journal-history"
+    arch.mkdir(parents=True, exist_ok=True)
+    _write_archive_rows(install, "2026-02-01T00:00:00Z.000000.json", [])
+    # the archive dir is the OLDEST thing under releases/ — pre-fix it would
+    # have been the FIRST eviction candidate.
+    _backdate(arch, days=30)
+
+    # the no-journal-evidence gate is OPEN: pre-fix this evicted the archive
+    # dir itself (it had no journal row, and it sorted as the oldest).
+    r = _sweep(install, env={"ENSEMBLE_RETENTION_APPLY": "1"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert arch.is_dir(), (
+        "the rotated-archive directory must NEVER be an eviction candidate"
+    )
+    evicts = _rows(install, "retention_evict")
+    assert not any("journal-history" in e["detail"] for e in evicts), (
+        f"the archive dir must not be evicted; got {evicts}"
+    )
+    holds = _rows(install, "retention_pin_hold")
+    assert holds, "the hold must be observable in the receipt"
+    detail = holds[-1]["detail"]
+    assert "total=4" in detail, (
+        f"total must count RELEASES only (4 release dirs, the archive dir "
+        f"excluded); got {detail!r}"
+    )
+
+
+# ---------- (d) an unreadable archive is COUNTED LOUDLY -------------------
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses file permissions")
+def test_an_unreadable_archive_is_counted_loudly_and_the_sweep_continues(tmp_path):
+    """(d) An UNREADABLE archive is counted LOUDLY — a `retention_refuse` ROW
+    (a log line is not loud) — and the pass falls back to the LIVE WINDOW
+    ONLY. The sweep does NOT abort: aborting on one bad file would stop
+    retention pruning permanently."""
+    install = _archive_fixture(tmp_path / "install")
+    bad = _write_archive_rows(
+        install, "2026-06-01T00:00:00Z.000000.json",
+        [_row("2026-05-01T00:00:00Z", "staged", "release vOther staged at /x")],
+    )
+    os.chmod(bad, 0o000)
+    r = _sweep(install, env={"ENSEMBLE_RETENTION_ARCHIVE_EVIDENCE": "1"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    refuses = _rows(install, "retention_refuse")
+    assert refuses, "the refusal must be JOURNALED (a row, not a log line)"
+    detail = refuses[-1]["detail"]
+    assert "retention-archive-unusable" in detail, (
+        f"the refusal must name the archive reason; got {detail!r}"
+    )
+    assert "journal-archive-unreadable" in detail, (
+        f"the refusal must name the unreadable archive; got {detail!r}"
+    )
+    # the fallback: the live window only — the archive-evidenced release is
+    # held as no-journal-evidence again (over-retention is the safe side)
+    holds = _rows(install, "retention_pin_hold")
+    assert holds and "no-journal-evidence" in holds[-1]["detail"], (
+        f"the fallback must be the live window only; got {holds}"
+    )
+    # and the sweep did NOT abort: it still evicted what it could
+    assert (install / "releases" / "vArch").exists(), (
+        "the fallback must HOLD, never evict, an unreadable-evidence release"
+    )
+    assert "REFUSED" in r.stderr + r.stdout, (
+        f"the refusal must also be LOUD on stderr; got {r.stdout}\n{r.stderr}"
+    )
+
+
+# ---------- (e) a shape that is neither array nor object -------------------
+
+def test_an_unknown_archive_shape_is_a_loud_refusal_never_an_empty_parse(tmp_path):
+    """(e) The archive file is a JSON ARRAY of history rows (MEASURED). The
+    `{"history": [...]}` object shape is the DEFENSIVE SECOND. ANY OTHER
+    shape is a LOUD REFUSAL — never an empty parse (an empty parse would
+    silently read "no evidence" where the archive holds evidence)."""
+    install = _archive_fixture(tmp_path / "install")
+    _write_archive(install, "2026-06-01T00:00:00Z.000000.json", '"a bare string"')
+    r = _sweep(install, env={"ENSEMBLE_RETENTION_ARCHIVE_EVIDENCE": "1"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    refuses = _rows(install, "retention_refuse")
+    assert refuses, "an unknown shape must be REFUSED loudly"
+    detail = refuses[-1]["detail"]
+    assert "retention-archive-unusable" in detail, (
+        f"the refusal must name the archive reason; got {detail!r}"
+    )
+    assert "journal-archive-unknown-shape" in detail, (
+        f"the refusal must name the shape violation; got {detail!r}"
+    )
+    # NOT an empty parse: the reader did not read the archive as "no rows"
+    # and did not invent evidence either — it fell back to the live window.
+    holds = _rows(install, "retention_pin_hold")
+    assert holds and "no-journal-evidence" in holds[-1]["detail"], (
+        f"the fallback must be the live window only; got {holds}"
+    )
+    assert "archive-evidence" not in holds[-1]["detail"], (
+        "a refused archive must not yield an archive-evidence verdict"
+    )
+
+
+def test_the_object_archive_shape_is_the_defensive_second(tmp_path):
+    """The `{"history": [...]}` object shape is read too (the defensive
+    second) — a journal-shaped archive document still carries its rows."""
+    install = _archive_fixture(
+        tmp_path / "install", shape="object",
+        archive_name="2026-02-01T00:00:00Z.000000.json",
+    )
+    r = _sweep(install, env={"ENSEMBLE_RETENTION_ARCHIVE_EVIDENCE": "1"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    holds = _rows(install, "retention_pin_hold")
+    assert holds, "the hold must be observable in the receipt"
+    assert "superseded-by-promoted-vNew-archive-evidence" in holds[-1]["detail"], (
+        f"the object-shaped archive must be read; got {holds[-1]['detail']!r}"
+    )
+
+
+# ---------- (f) the CHRONOLOGICAL INVARIANT is ASSERTED -------------------
+
+def test_the_combined_stream_is_chronological_archives_first(tmp_path):
+    """(f) The combined stream must be CHRONOLOGICAL — the ARCHIVE rows come
+    BEFORE the live rows (the lookups are INDEX-BASED: an older row trailing
+    a newer one would read as "the last staged row" and open a false
+    eviction). The invariant is ASSERTED by the reader, and this node pins
+    the ORDER it produces."""
+    install = _archive_fixture(
+        tmp_path / "install",
+        archive_rows=[
+            _row("2026-01-01T00:00:00Z", "staged", "release vArch staged at /x"),
+        ],
+    )
+    r = _sweep(install, env={"ENSEMBLE_RETENTION_ARCHIVE_EVIDENCE": "1"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    refuses = _rows(install, "retention_refuse")
+    assert not any("not-chronological" in f["detail"] for f in refuses), (
+        f"a well-formed archive must NOT trip the chronology refusal; got {refuses}"
+    )
+    holds = _rows(install, "retention_pin_hold")
+    assert holds and "superseded-by-promoted-vNew-archive-evidence" in holds[-1]["detail"], (
+        f"the archived (older) row must be read as evidence; got {holds}"
+    )
+    # the ARCHIVE block is the PREFIX of the combined stream: the archived
+    # staged row is OLDER than the live commit row.
+    j = _read_journal(install)
+    commits = [h for h in j["history"] if h.get("event") == "commit"]
+    assert commits, "the fixture must carry the live commit row"
+    archived = json.loads(
+        (install / "releases" / "journal-history" / "2026-02-01T00:00:00Z.000000.json").read_text()
+    )
+    assert archived[0]["ts"] < commits[0]["ts"], (
+        "the archived staged row must be OLDER than the live commit row"
+    )
+
+
+def test_a_non_chronological_archive_is_refused_loudly(tmp_path):
+    """(f) the NEGATIVE half: an archive whose rows are OUT OF ORDER makes
+    the combined stream non-chronological, and the reader REFUSES (the
+    live-window-only fallback) instead of computing a supersede chain over
+    an inverted stream."""
+    install = _archive_fixture(
+        tmp_path / "install",
+        archive_rows=[
+            _row("2026-05-01T00:00:00Z", "staged", "release vArch staged at /x"),
+        ],
+        archive_name="2026-02-01T00:00:00Z.000000.json",
+    )
+    # a LATER file whose row is OLDER: the combined stream descends
+    _write_archive_rows(
+        install, "2026-03-01T00:00:00Z.000000.json",
+        [_row("2026-01-01T00:00:00Z", "commit", "promote vNew committed (reason=x)")],
+    )
+    r = _sweep(install, env={"ENSEMBLE_RETENTION_ARCHIVE_EVIDENCE": "1"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    refuses = _rows(install, "retention_refuse")
+    assert refuses, "a non-chronological stream must be REFUSED loudly"
+    detail = refuses[-1]["detail"]
+    assert "retention-archive-not-chronological" in detail, (
+        f"the refusal must name the chronology violation; got {detail!r}"
+    )
+    # the fallback: the live window only — nothing is evicted on an inverted
+    # stream.
+    holds = _rows(install, "retention_pin_hold")
+    assert holds and "no-journal-evidence" in holds[-1]["detail"], (
+        f"the fallback must be the live window only; got {holds}"
+    )
+    assert (install / "releases" / "vArch").exists(), (
+        "a non-chronological archive must never produce an eviction"
+    )
+
+
+# ---------- (g) the BOUNDS refuse loudly, they never truncate -------------
+
+def test_the_archive_file_count_bound_refuses_loudly_rather_than_truncating(tmp_path):
+    """(g) The bounds are EXPLICIT (20,000 files / 64 MiB). Exceeding one is
+    a LOUD refusal + the live-window-only fallback — NEVER a silent
+    truncation, which would re-introduce the very miss this reader cures (a
+    release whose evidence sits in the un-read tail)."""
+    install = _archive_fixture(tmp_path / "install")
+    d = install / "releases" / "journal-history"
+    d.mkdir(parents=True, exist_ok=True)
+    # 20,001 files — one over the bound
+    for i in range(20001):
+        (d / f"2026-07-01T00:00:0{i % 10}.{i:06d}.json").write_text("[]")
+    r = _sweep(install, env={"ENSEMBLE_RETENTION_ARCHIVE_EVIDENCE": "1"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    refuses = _rows(install, "retention_refuse")
+    assert refuses, "an over-bound archive set must be REFUSED loudly"
+    detail = refuses[-1]["detail"]
+    assert "retention-archive-unusable" in detail, (
+        f"the refusal must name the archive reason; got {detail!r}"
+    )
+    assert "journal-archive-too-many-files" in detail, (
+        f"the refusal must name the bound; got {detail!r}"
+    )
+    holds = _rows(install, "retention_pin_hold")
+    assert holds and "no-journal-evidence" in holds[-1]["detail"], (
+        f"the fallback must be the live window only; got {holds}"
+    )
+    assert (install / "releases" / "vArch").exists(), (
+        "an over-bound archive set must never produce an eviction"
+    )
+
+
+def test_the_archive_byte_bound_refuses_loudly_rather_than_truncating(tmp_path):
+    """(g) the byte half of the same bound: an archive set over 64 MiB is
+    refused loudly, never silently truncated."""
+    install = _archive_fixture(tmp_path / "install")
+    big = install / "releases" / "journal-history" / "2026-07-01T00:00:00Z.000000.json"
+    # 64 MiB + 1 of real (non-NUL) bytes
+    with big.open("wb") as fh:
+        chunk = b"x" * (1024 * 1024)
+        for _ in range(64):
+            fh.write(chunk)
+        fh.write(b"y")
+    r = _sweep(install, env={"ENSEMBLE_RETENTION_ARCHIVE_EVIDENCE": "1"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    refuses = _rows(install, "retention_refuse")
+    assert refuses, "an over-bound archive must be REFUSED loudly"
+    detail = refuses[-1]["detail"]
+    assert "journal-archive-too-many-bytes" in detail, (
+        f"the refusal must name the byte bound; got {detail!r}"
+    )
+    assert (install / "releases" / "vArch").exists(), (
+        "an over-bound archive must never produce an eviction"
+    )

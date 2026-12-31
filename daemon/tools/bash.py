@@ -1528,7 +1528,7 @@ class BashInputSchema(BaseModel):
     """LLM-visible arguments for the bash tool.
 
     ``env`` (agent-secrets P2, design §1a): OPTIONAL overlay merged
-    atop ``os.environ`` for the child shell ONLY. Values may carry
+    atop ``os.environ`` to form the MERGED REQUEST ENV. Values may carry
     ``__ENS_SECRET__<uuid4>__`` markers (mint via
     ``secret_store``) — markers resolve to plaintext at spawn time
     and NEVER round-trip back into the transcript (S1 scrubs
@@ -1539,6 +1539,23 @@ class BashInputSchema(BaseModel):
     ``__KMS_ENV__…__``) resolve too (chained, unchanged). Markers in
     the ``command`` string are NOT resolved (plan §6.1 —
     quoting-fragile).
+
+    **WHAT THE CHILD INHERITS — THREE LANES (O13).**  The merged
+    request env is NOT necessarily what the child sees; the CONTAINMENT
+    LANE decides:
+
+    * **cgroup (systemd-run) lane** — the child inherits EXACTLY
+      ``FORWARDED_ENV_NAMES``
+      (``daemon/services/ram_guard/platform/linux_cgroup.py``) PLUS the
+      lane's ownership stamp ``ENSEMBLE_BASH_TRACKING_ID``.  The transient
+      unit's ``Environment=`` property is WORLD-READABLE, so this lane is
+      deliberately the NARROWER environment: a name outside the
+      allow-list does NOT reach the child even though it is in the merged
+      request env.
+    * **tracked lane** (``linux_tracked.py:131``/``:141``) — the child
+      inherits the FULL merged request env, unchanged.
+    * **no-enforcer path** (no containment lane armed) — the child
+      inherits the FULL merged request env, unchanged.
     """
 
     command: str | List[str]
@@ -1745,6 +1762,18 @@ async def bash(
             # assembled = os.environ.copy() ⊕ env overlay →
             # resolve_secret_markers (P2, surface "bash.env") →
             # resolve_env (KMS-Lite, chained — unchanged) → spawn.
+            # `assembled` IS the MERGED REQUEST ENV — but it is NOT
+            # necessarily what the child inherits; the CONTAINMENT LANE
+            # decides (O13 — the three cases):
+            #   * cgroup (systemd-run) lane — the child inherits EXACTLY
+            #     FORWARDED_ENV_NAMES (linux_cgroup.py) PLUS the lane's
+            #     ownership stamp ENSEMBLE_BASH_TRACKING_ID; the unit's
+            #     Environment= property is world-readable, so this lane
+            #     is deliberately the NARROWER environment.
+            #   * tracked lane (linux_tracked.py:131/:141) — the child
+            #     inherits the FULL merged request env, unchanged.
+            #   * no-enforcer path (no lane armed) — the child inherits
+            #     the FULL merged request env, unchanged.
             # LITERAL §1a order: secrets-then-KMS (diverges from §1c's
             # MCP order; marker shapes are disjoint so either order is
             # correct — see the commission report for the reasoning).

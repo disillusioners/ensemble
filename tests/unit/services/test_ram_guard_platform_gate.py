@@ -771,7 +771,7 @@ def test_the_guard_never_echoes_a_forwarded_variable_value(caplog):
     """The SIBLING SURFACE: the guard's own output carries NO value.
 
     The forwarded environment is metadata-free by construction (the
-    allow-list holds four non-secret names), and the guard's OWN log
+    allow-list holds six non-secret names), and the guard's OWN log
     lines and the ENVELOPE must never echo a forwarded value — a
     forwarding bug that logs what it forwards is the same leak with a
     receipt attached.
@@ -824,6 +824,96 @@ def test_the_guard_never_echoes_a_forwarded_variable_value(caplog):
     assert caplog.records, "the spawn line must be published"
     assert sentinel not in caplog.text
     assert sentinel not in format_ram_envelope(record)
+
+
+def test_the_fence_host_pair_reaches_the_contained_child_and_the_allowlist_stays_closed():
+    """THE FENCE PAIR travels; the ALLOW-LIST does NOT widen.
+
+    The disk-sweep fence's host key (``DISK_SWEEP_FENCE_HOST``) and its
+    host-facts PATH (``DISK_SWEEP_FENCE_HOST_FACTS``) live in the
+    daemon's environment.  The CONTAINED (systemd-run) child used to
+    receive NEITHER: the unit's ``Environment=`` property is built from
+    ``FORWARDED_ENV_NAMES`` alone, so a fence running inside the unit
+    fell back to ``hostname -s`` and resolved the WRONG host.
+
+    The pair is ATOMIC — the host key without the facts file resolves
+    the right key against the wrong facts (every candidate refused), and
+    the facts file without the key falls back to ``hostname -s``.  Both
+    names are NON-SECRET under the shared env-key policy (neither
+    upper-cased name contains KEY / TOKEN / SECRET / PASSWORD /
+    CREDENTIAL / PRIVATE / PWD / AUTH), so the world-readable property
+    carries nothing secret — and every OTHER name stays dropped, so the
+    allow-list remains CLOSED.
+    """
+    import json
+
+    from daemon.services.ram_guard.platform.linux_cgroup import (
+        FORWARDED_ENV_NAMES,
+        forward_env,
+    )
+
+    # 1 — both fence names are ON the allow-list.
+    assert "DISK_SWEEP_FENCE_HOST" in FORWARDED_ENV_NAMES
+    assert "DISK_SWEEP_FENCE_HOST_FACTS" in FORWARDED_ENV_NAMES
+
+    sentinel = "sentinel-secret-must-not-travel-7c31"
+    forwarded = forward_env(
+        {
+            "PATH": "/usr/bin:/bin",
+            "HOME": "/home/nea",
+            "LANG": "C.UTF-8",
+            "TMPDIR": "/tmp",
+            "DISK_SWEEP_FENCE_HOST": "nea",
+            "DISK_SWEEP_FENCE_HOST_FACTS": "/srv/ensemble/disk_sweep_host_facts",
+            # names that are NOT on the allow-list — they must NOT travel.
+            "OPENAI_API_KEY": sentinel,
+            "SYSTEM_ENCRYPTION_KEY": sentinel,
+        },
+        tracking_env_var="ENSEMBLE_BASH_TRACKING_ID",
+        tracking_id="t-1",
+    )
+
+    # 2 — the forwarded set is EXACTLY the seven names.
+    assert set(forwarded) == {
+        "DISK_SWEEP_FENCE_HOST",
+        "DISK_SWEEP_FENCE_HOST_FACTS",
+        "ENSEMBLE_BASH_TRACKING_ID",
+        "HOME",
+        "LANG",
+        "PATH",
+        "TMPDIR",
+    }
+
+    # 3 — the fence pair's VALUES travel, and the off-list names are DROPPED.
+    assert forwarded["DISK_SWEEP_FENCE_HOST"] == "nea"
+    assert (
+        forwarded["DISK_SWEEP_FENCE_HOST_FACTS"]
+        == "/srv/ensemble/disk_sweep_host_facts"
+    )
+    assert "OPENAI_API_KEY" not in forwarded
+    assert "SYSTEM_ENCRYPTION_KEY" not in forwarded
+    assert sentinel not in json.dumps(forwarded)
+
+    # 4 — the ``extra`` lane honours the SAME allow-list: an off-list
+    # name stays dropped, an on-list fence name now travels.
+    extra_forwarded = forward_env(
+        {"PATH": "/bin"},
+        extra={
+            "DISK_SWEEP_FENCE_HOST": "nea",
+            "DISK_SWEEP_FENCE_HOST_FACTS": "/srv/ensemble/disk_sweep_host_facts",
+            "OPENAI_API_KEY": sentinel,
+        },
+        tracking_env_var="ENSEMBLE_BASH_TRACKING_ID",
+        tracking_id="t-1",
+    )
+    assert set(extra_forwarded) == {
+        "DISK_SWEEP_FENCE_HOST",
+        "DISK_SWEEP_FENCE_HOST_FACTS",
+        "ENSEMBLE_BASH_TRACKING_ID",
+        "PATH",
+    }
+    assert "OPENAI_API_KEY" not in extra_forwarded
+    assert sentinel not in json.dumps(extra_forwarded)
 
 
 def test_the_state_read_then_the_path_read_resolves_the_same_cgroup(

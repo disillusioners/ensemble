@@ -313,6 +313,49 @@ CLAIM_KEY="wt.claim.$SLUG"
 PAYLOAD="$(printf '{"path":"%s","slug":"%s","branch":"%s","state":"active","role":"release-stage","release_version":"%s","stage_tag":"%s","head_sha":"%s","owner_instance":"%s","detached":%s,"created_at":"%s","purpose":"release stage tree - ownership evidence is the WRITTEN fields release_version/stage_tag, never this free text"}' \
     "$STAGE_PATH" "$SLUG" "$BRANCH_FIELD" "$RELEASE_VERSION" "$TAG" "$HEAD_SHA" "$OWNER_INSTANCE" "$DETACHED" "$CREATED_AT")"
 
+# --- self-check the claim-row payload (producer-side guard) -------------------
+# The emitter must NEVER print a malformed payload: every required key must be
+# present and non-empty, and `role` must be the non-empty string "release-stage".
+# On a malformed payload we emit the LEFT-BEHIND notice (the tree exists and
+# carries NO claim row) via the single emitter refuse_after_create, then ONE
+# invalid-payload line, and exit non-zero, printing NO payload block (no
+# begin/end markers, no wt-claim-write: line) at all.
+if ! command -v python3 >/dev/null 2>&1; then
+    ( refuse_after_create "payload-check-unavailable" "path=$STAGE_PATH" "TREE-EXISTS" ) || true
+    printf 'wt-claim-payload-check-unavailable: key=%s reason=no-python3\n' "$CLAIM_KEY" >&2
+    exit 78
+fi
+_MISSING_KEYS="$(python3 - "$PAYLOAD" <<'PY'
+import json, sys
+payload = sys.argv[1]
+required = ["path", "slug", "branch", "state", "role", "release_version",
+            "stage_tag", "head_sha", "owner_instance", "detached",
+            "created_at", "purpose"]
+missing = []
+try:
+    obj = json.loads(payload)
+except Exception:
+    missing = list(required)
+else:
+    for k in required:
+        if k not in obj or obj.get(k) in (None, ""):
+            missing.append(k)
+    if obj.get("role") != "release-stage":
+        if "role" not in missing:
+            missing.append("role")
+print(",".join(missing))
+PY
+)" || _MISSING_KEYS="interpreter"
+if [ -n "$_MISSING_KEYS" ]; then
+    ( refuse_after_create "payload-invalid" "path=$STAGE_PATH" "TREE-EXISTS" ) || true
+    if [ "$_MISSING_KEYS" = "interpreter" ]; then
+        printf 'wt-claim-payload-invalid: key=%s missing=interpreter\n' "$CLAIM_KEY" >&2
+    else
+        printf 'wt-claim-payload-invalid: key=%s missing=%s\n' "$CLAIM_KEY" "$_MISSING_KEYS" >&2
+    fi
+    exit 78
+fi
+
 printf 'wt-stage-create: path=%s slug=%s version=%s tag=%s branch=%s head_sha=%s detached=%s allow-behind=%s rc=0\n' \
     "$STAGE_PATH" "$SLUG" "$RELEASE_VERSION" "$TAG" "$BRANCH_FIELD" "$HEAD_SHA" "$DETACHED" "$ALLOW_BEHIND"
 printf 'wt-claim-key: %s\n' "$CLAIM_KEY"

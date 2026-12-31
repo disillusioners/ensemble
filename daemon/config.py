@@ -1246,9 +1246,10 @@ class LimitsConfig(BaseSettings):
     disk_watchdog_stage_tree_repo: str = Field(
         default=DISK_WATCHDOG_STAGE_TREE_REPO,
         description=(
-            "Stage-tree census repo root (empty = unset): resolution "
-            "then falls through to ENSEMBLE_STAGE_TREE_REPO and finally a "
-            ".git walk-up from cwd. Boot-applied. Env "
+            "Stage-tree census repo root (empty = unset): the service "
+            "path honours an EXPLICIT ENSEMBLE_STAGE_TREE_REPO env tier "
+            "when this is unset, but the .git walk-up from cwd is NOT "
+            "reachable from the service path. Boot-applied. Env "
             "LIMITS_DISK_WATCHDOG_STAGE_TREE_REPO."
         ),
     )

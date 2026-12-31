@@ -1357,6 +1357,33 @@ def _jsonable(v: Any) -> Any:
     return str(v)
 
 
+_DOLLAR_TAG_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _dollar_quote_opener(s: str, i: int) -> tuple[str, int] | None:
+    """Recognise a PostgreSQL dollar-quote OPENER at position ``i``.
+
+    fix2 (v0.33.6): the pre-image builder is dollar-quote-aware. The
+    opener is ``$$`` (empty tag) or ``$tag$`` where ``tag`` matches
+    ``[A-Za-z_][A-Za-z0-9_]*``; the return is ``(tag, length)`` —
+    ``("", 2)`` for ``$$`` — or ``None`` when ``s[i]`` does not open a
+    dollar-quoted literal (a bare ``$`` such as the ``$1`` parameter
+    placeholder is NOT an opener). ONE shared scanner serves BOTH the
+    comment stripper (:func:`_strip_sql_comments`) and the WHERE
+    boundary scan (:func:`_scan_where_tail_end`). The ``DO$$``
+    occurrences elsewhere in this file are the idempotency markers of
+    DO blocks — not literals — and never reach these call sites.
+    """
+    if s[i] != "$":
+        return None
+    if s[i + 1: i + 2] == "$":
+        return "", 2
+    m = _DOLLAR_TAG_RE.match(s, i + 1)
+    if m is None or s[m.end(): m.end() + 1] != "$":
+        return None
+    return m.group(0), m.end() + 1 - i
+
+
 def _strip_sql_comments(where_tail: str) -> str:
     """Remove SQL comment text from a captured WHERE tail.
 
@@ -1380,21 +1407,50 @@ def _strip_sql_comments(where_tail: str) -> str:
       shadow SELECT swallow its own LIMIT line and fail.
 
     Quote-aware: comment markers inside a quoted literal or quoted
-    identifier are NOT comments (``WHERE note = 'a--b'``).
+    identifier are NOT comments (``WHERE note = 'a--b'``). fix2
+    (v0.33.6): a DOLLAR-QUOTED literal is now recognised too — a
+    quoted literal END TO END. On a ``$tag$``/``$$`` opener outside a
+    quote (via :func:`_dollar_quote_opener`) the opener and every byte
+    through the matching closer are copied VERBATIM: no ``--``, no
+    ``/* ... */`` and no quote handling inside the literal (``WHERE
+    note = $note$ a -- b $note$`` keeps its ``--``). An UNTERMINATED
+    dollar literal behaves exactly like the unterminated ``/*``: the
+    tail is truncated at the literal's START — a dangling ``$tag$`` is
+    never emitted into the shadow SELECT.
 
-    Truthful mis-detection accounting: a mis-detection here (only
-    reachable through a dollar-quoted string, which a naive parse
-    cannot see) TRUNCATES the tail — the shadow SELECT then SUCCEEDS
-    over a DIFFERENT, but still BOUNDED, row set. It never produces an
-    unbounded scan: the LIMIT is built on its own line (see the
-    builder in :func:`_capture_pre_image_sqlite_safe`).
+    Truthful mis-detection accounting: a residual mis-detection here is
+    a ``$``-sequence this scanner reads as an opener where PostgreSQL
+    would not (or the reverse, at a tag outside
+    ``[A-Za-z_][A-Za-z0-9_]*``) — the tail is then TRUNCATED at the
+    literal's start (the shadow SELECT SUCCEEDS over a DIFFERENT, but
+    still BOUNDED, row set) or a verbatim literal reaches a parser that
+    rejects it (the savepoint guard turns that into an honest
+    ``None``). It never produces an unbounded scan: the LIMIT is built
+    on its own line (see the builder in
+    :func:`_capture_pre_image_sqlite_safe`).
     """
     out: list[str] = []
     i = 0
     n = len(where_tail)
     quote: str | None = None
+    dollar_tag: str | None = None
+    dollar_out_start = 0
     while i < n:
         ch = where_tail[i]
+        if dollar_tag is not None:
+            # Inside a dollar-quoted literal — copy VERBATIM. Only the
+            # exact closer ``$<tag>$`` ends the literal; a ``--``, a
+            # ``/* */`` and quotes inside are literal text.
+            if ch == "$":
+                closer = "$" + dollar_tag + "$"
+                if where_tail.startswith(closer, i):
+                    out.append(closer)
+                    i += len(closer)
+                    dollar_tag = None
+                    continue
+            out.append(ch)
+            i += 1
+            continue
         if quote is not None:
             out.append(ch)
             if ch == quote:
@@ -1408,6 +1464,17 @@ def _strip_sql_comments(where_tail: str) -> str:
             continue
         if ch in ("'", '"'):
             quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "$":
+            opener = _dollar_quote_opener(where_tail, i)
+            if opener is not None:
+                dollar_tag, olen = opener
+                dollar_out_start = len(out)
+                out.append(where_tail[i: i + olen])
+                i += olen
+                continue
             out.append(ch)
             i += 1
             continue
@@ -1426,6 +1493,12 @@ def _strip_sql_comments(where_tail: str) -> str:
             continue
         out.append(ch)
         i += 1
+    if dollar_tag is not None:
+        # UNTERMINATED dollar literal — like the unterminated ``/*``:
+        # truncate the tail at the literal's start (drop the opener and
+        # everything after it); a dangling ``$tag$`` never reaches the
+        # shadow SELECT.
+        del out[dollar_out_start:]
     return "".join(out)
 
 
@@ -1459,6 +1532,60 @@ def _strip_trailing_returning(where_tail: str) -> str:
         if head.count("'") % 2 == 0 and head.count('"') % 2 == 0:
             return head
     return where_tail
+
+
+def _scan_where_tail_end(sql: str, start: int) -> int:
+    """Return the end index of the WHERE tail inside ``sql``: the first
+    ``;`` that is NOT inside a ``'`` / ``"`` / dollar-quoted literal, or
+    ``len(sql)`` when the statement has no such terminator.
+
+    fix2 (v0.33.6): the boundary used to come from the non-greedy
+    ``(?:;|$)`` regex — a ``;`` INSIDE a quoted literal (``WHERE note =
+    $t$ a; b $t$ AND id=2``, or the same through a ``'``-quoted
+    literal) terminated the statement early and the predicate was
+    truncated mid-literal. The boundary is now computed by a SCAN:
+    quote-aware for ``'``/``"`` (doubled-quote escape included) and
+    dollar-quote-aware via :func:`_dollar_quote_opener`. The captured
+    tail then runs to the real statement terminator (or to the end of
+    the string).
+    """
+    i = start
+    n = len(sql)
+    quote: str | None = None
+    dollar_tag: str | None = None
+    while i < n:
+        ch = sql[i]
+        if dollar_tag is not None:
+            if ch == "$" and sql.startswith("$" + dollar_tag + "$", i):
+                i += 2 + len(dollar_tag)
+                dollar_tag = None
+                continue
+            i += 1
+            continue
+        if quote is not None:
+            if ch == quote:
+                if i + 1 < n and sql[i + 1] == quote:
+                    i += 2
+                    continue
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+        if ch == "$":
+            opener = _dollar_quote_opener(sql, i)
+            if opener is not None:
+                dollar_tag, olen = opener
+                i += olen
+                continue
+            i += 1
+            continue
+        if ch == ";":
+            return i
+        i += 1
+    return n
 
 
 def _capture_pre_image_sqlite_safe(
@@ -1497,6 +1624,14 @@ def _capture_pre_image_sqlite_safe(
       matching row before :func:`_rows_to_dicts` sliced it to 100. No
       tail shape can swallow the LIMIT now, and comment text can never
       smuggle SQL into the shadow SELECT.
+    * DOLLAR-QUOTED LITERALS (fix2/v0.33.6) — a ``$tag$``/``$$``
+      literal is a quoted literal END TO END: a ``--`` or a ``;``
+      inside one no longer truncates or splits the predicate
+      (:func:`_strip_sql_comments` copies the literal verbatim;
+      :func:`_scan_where_tail_end` bounds the tail at the first ``;``
+      OUTSIDE any literal). An UNTERMINATED dollar literal truncates
+      the captured tail at the literal's start — a dangling ``$tag$``
+      never reaches the shadow SELECT.
     * Statements whose leading verb the regex does not recognize
       (INSERT, DDL, MERGE, ...) — parse yields no table,
       returns ``None``: no snapshot is taken; the tx
@@ -1532,20 +1667,28 @@ def _capture_pre_image_sqlite_safe(
     m = re.search(r"\b(?:UPDATE|DELETE\s+FROM)\s+([a-zA-Z_][a-zA-Z0-9_\"]*)", sql_upper)
     if m:
         target_table = m.group(1).strip('"')
-    m = re.search(r"\bWHERE\b(.*?)(?:;|$)", sql, re.IGNORECASE | re.DOTALL)
+    m = re.search(r"\bWHERE\b(.*)", sql, re.IGNORECASE | re.DOTALL)
     if m:
         # Sanitise the captured tail BEFORE it is interpolated into the
-        # shadow SELECT (fix1-r2):
-        #   1. comment text FIRST — a same-line ``--`` tail would put
-        #      the LIMIT inside the comment (unbounded shadow scan) and
-        #      a mid-tail ``--`` would silently truncate the predicate
+        # shadow SELECT (fix1-r2; boundary scan fix2/v0.33.6):
+        #   1. the tail ENDS at the first ``;`` OUTSIDE a quoted literal
+        #      (``'`` / ``"`` / dollar-quoted — :func:
+        #      `_scan_where_tail_end`). The pre-fix2 non-greedy
+        #      ``(?:;|$)`` regex let a ``;`` INSIDE a literal terminate
+        #      the statement early, truncating the predicate
+        #      mid-literal;
+        #   2. comment text — a same-line ``--`` tail would put the
+        #      LIMIT inside the comment (unbounded shadow scan) and a
+        #      mid-tail ``--`` would silently truncate the predicate
         #      (fix1-r2 — see _strip_sql_comments);
-        #   2. a trailing RETURNING clause is NOT part of the predicate
+        #   3. a trailing RETURNING clause is NOT part of the predicate
         #      (fix1 — see _strip_trailing_returning).
         # A tail that is empty after the strip (degenerate ``WHERE
         # RETURNING``) falls back to the whole-table LIMIT scan rather
         # than interpolating ``WHERE``.
-        tail = _strip_sql_comments(m.group(1))
+        tail = _strip_sql_comments(
+            sql[m.start(1): _scan_where_tail_end(sql, m.start(1))]
+        )
         where_clause = _strip_trailing_returning(tail).strip() or None
     if not target_table:
         return None

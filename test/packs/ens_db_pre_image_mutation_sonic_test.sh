@@ -28,6 +28,25 @@
 #     raw-tail line (``where_clause = m.group(1).strip()``), i.e. the
 #     RETURNING-swallowing WHERE regex — and it still turns the same
 #     required-RED pins RED.
+#
+# v0.33.6 (fix2) MECHANICAL UPDATES (the three mutations, the hermetic
+# scratch-copy method, the byte-identical restore assertion and the
+# required-RED node ids are UNCHANGED):
+#   * EXPECT_COLLECTED 17 -> 22 — fix2 (v0.33.6) added 5 pins (the
+#     dollar-quote-immunity class: a ``--`` inside a dollar literal is NOT
+#     a comment, a ``;`` inside a dollar literal does NOT terminate the
+#     statement, a ``;`` inside a single-quoted literal runs to the FINAL
+#     ``;``, an unterminated dollar literal truncates the tail at the
+#     literal's start, and the ``$$`` empty-tag form is recognised). The
+#     census is re-stamped in the SAME commit that adds the pins — a node
+#     must not be able to vanish silently.
+#   * M-A's ANCHOR is UNCHANGED and its MUTATION MEANING is preserved: the
+#     fixed module keeps the mutated line ``where_clause =
+#     _strip_trailing_returning(tail).strip() or None`` byte-identical, and
+#     the WHERE-locating regex still exposes the raw post-WHERE text as
+#     ``m.group(1)`` (fix2 moved only the tail END to the scan), so
+#     MUT_A_NEW (``where_clause = m.group(1).strip()``) still plants the
+#     pre-fix raw-tail line and still turns the same required-RED pins RED.
 
 # HERMETIC: SQLite only (the suite never contacts a DB server), no daemon, no
 # live install, no network, no writes outside the mktemp scratch dir. The
@@ -56,7 +75,7 @@ if [ ! -x "$PY" ]; then echo "RESULT: FAIL (no python interpreter)"; exit 1; fi
 
 MODULE_REL="daemon/tools/ens_db_tools.py"
 TEST_REL="tests/unit/tools/test_ens_db_pre_image_parity.py"
-EXPECT_COLLECTED=17
+EXPECT_COLLECTED=22
 
 if [ ! -f "$MODULE_REL" ]; then echo "RESULT: FAIL (missing $MODULE_REL)"; exit 1; fi
 if [ ! -f "$TEST_REL" ]; then echo "RESULT: FAIL (missing $TEST_REL)"; exit 1; fi

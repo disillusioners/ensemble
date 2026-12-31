@@ -489,8 +489,12 @@ class DiskWatchdogService:
         DEFAULT INERT (FIX-1a): the managed key
         ``limits.disk_watchdog_stage_tree_repo`` is UNSET => the census is
         DISABLED — nothing is counted, work stays false, and ONE caution
-        notice says so. The census is never pointed at an implicit repo
-        (an unset key is not a licence to census whatever the cwd holds).
+        notice says so — UNLESS the explicit env tier
+        ``ENSEMBLE_STAGE_TREE_REPO`` is set, in which case the census
+        runs against that value. The census is never pointed at an
+        implicit repo (an unset key is not a licence to census whatever
+        the cwd holds); the env tier is EXPLICIT, not implicit, so the
+        .git cwd walk-up stays OFF through this path.
 
         THE COUNT IS DRAIN-SAFE: it is the close gate's own
         RETIRE-eligible set (never the age alone). A member the gate
@@ -501,15 +505,28 @@ class DiskWatchdogService:
 
         repo = str(getattr(self.config, "stage_tree_repo", "") or "")
         if not repo:
-            res = StageTreeCensus(
-                count=0,
-                members=(),
-                error=(
-                    "stage-tree-repo-unset(the census is DISABLED — "
-                    "limits.disk_watchdog_stage_tree_repo is unset)"
-                ),
-                enabled=False,
-            )
+            # The managed key is unset: consult the EXPLICIT env tier
+            # (ENSEMBLE_STAGE_TREE_REPO) before declaring DISABLED. The
+            # env tier is an explicit operator setting, not an implicit
+            # repo — the cwd walk-up stays OFF through this path.
+            env_repo = str(os.environ.get("ENSEMBLE_STAGE_TREE_REPO") or "").strip()
+            if env_repo:
+                try:
+                    res = census_stage_trees(repo_root=env_repo)
+                except Exception as exc:  # noqa: BLE001
+                    res = StageTreeCensus(
+                        count=0, members=(), error=str(exc), enabled=False
+                    )
+            else:
+                res = StageTreeCensus(
+                    count=0,
+                    members=(),
+                    error=(
+                        "stage-tree-repo-unset(the census is DISABLED — "
+                        "limits.disk_watchdog_stage_tree_repo is unset)"
+                    ),
+                    enabled=False,
+                )
         else:
             try:
                 res = census_stage_trees(repo_root=repo)
@@ -596,6 +613,8 @@ class DiskWatchdogService:
         silent about it (the status view carries it).
         """
         if str(getattr(self.config, "stage_tree_repo", "") or ""):
+            return
+        if str(os.environ.get("ENSEMBLE_STAGE_TREE_REPO") or "").strip():
             return
         if self._stage_tree_disabled_noticed:
             return

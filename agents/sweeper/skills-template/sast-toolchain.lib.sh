@@ -245,6 +245,18 @@ aegis_verify_sha256() {
 #     removed, however old the directory looks: an install that runs longer
 #     than the staleness window is still an install in progress.
 _AEGIS_OWNED_NONCE=""
+# The nonce this run MINTED at acquire time — remembered in EVERY window
+# (even one where the mkdir did not win) and cleared on every exit path.
+_AEGIS_MINTED_NONCE=""
+# The lock dir's identity (inode + mtime), captured at mkdir-win time and
+# BEFORE the owner write. It is consulted ONLY in the branch where no owner
+# record exists, so the dir's mtime has not moved since the capture.
+_AEGIS_OWN_DIR_INODE=""
+_AEGIS_OWN_DIR_MTIME=""
+# The stat dialect is probed ONCE: on GNU `stat -f` means --file-system and
+# SUCCEEDS with unrelated output, so a failed GNU probe must never fall
+# through to the BSD form.
+_AEGIS_STAT_MODE=""
 
 _aegis_lock_owner_file() { printf '%s\n' "$(_aegis_lock_dir)/owner"; }
 
@@ -310,9 +322,16 @@ _aegis_lock_reclaimable() {
     #     is still an install in progress);
     #   * a recorded owner that is PROVEN dead -> reclaimable;
     #   * an UNRECORDED owner -> reclaimable only once the window has
-    #     passed: the only way to reach it is an installer that died
-    #     between taking the lock and recording its ownership, and no live
-    #     installer stays there for the whole window.
+    #     passed. The state is reachable by MORE than one route: an
+    #     installer that DIED between taking the lock and recording its
+    #     ownership, and an installer that is still ALIVE but whose owner
+    #     write FAILED. The former is the intended case; the latter is a
+    #     RESIDUAL of the reclaim semantics — a LIVE installer's
+    #     unrecorded lock can be stolen once the window has passed. The
+    #     reclaim SEMANTICS are deliberately UNCHANGED here: making an
+    #     unrecorded lock unreclaimable would strand a dead installer's
+    #     lock forever. Disclosed in the v0.33.6 CHANGELOG entry; filed as
+    #     a follow-up.
     _lrc_lock="$(_aegis_lock_dir)"
     _lrc_stale_min=$(( (AEGIS_LOCK_STALE_SECS + 59) / 60 ))
     if [ -z "$(find "$_lrc_lock" -type d -mmin +"$_lrc_stale_min" 2>/dev/null)" ]; then
@@ -331,13 +350,101 @@ _aegis_lock_reclaimable() {
     esac
 }
 
+# --- Lock identity (inode + mtime) — BSD-portable stat --------------------
+# "Is this still the directory this run created?" is answered by the
+# directory's IDENTITY: its inode (never reused while the directory itself
+# exists) and its mtime (moved by every change INSIDE it). A stat that
+# fails leaves the pair EMPTY, and an empty pair NEVER matches — an
+# unknown identity is never an identity.
+_aegis_lock_dir_identity() {
+    # usage: _aegis_lock_dir_identity <dir>
+    # Sets _ldi_inode and _ldi_mtime to the dir's identity. A failed stat
+    # leaves BOTH EMPTY.
+    _ldi_inode=""
+    _ldi_mtime=""
+    if [ ! -d "$1" ]; then
+        return 1
+    fi
+    if [ -z "$_AEGIS_STAT_MODE" ]; then
+        if stat -c '%i %Y' / >/dev/null 2>&1; then
+            _AEGIS_STAT_MODE="gnu"
+        elif stat -f '%i %m' / >/dev/null 2>&1; then
+            _AEGIS_STAT_MODE="bsd"
+        else
+            _AEGIS_STAT_MODE="none"
+        fi
+    fi
+    _ldi_pair=""
+    case "$_AEGIS_STAT_MODE" in
+        gnu) _ldi_pair=$(stat -c '%i %Y' "$1" 2>/dev/null) || _ldi_pair="" ;;
+        bsd) _ldi_pair=$(stat -f '%i %m' "$1" 2>/dev/null) || _ldi_pair="" ;;
+        *) _ldi_pair="" ;;
+    esac
+    case "$_ldi_pair" in
+        *" "*)
+            _ldi_inode="${_ldi_pair%% *}"
+            _ldi_mtime="${_ldi_pair##* }"
+            ;;
+        *) _ldi_pair="" ;;
+    esac
+    if [ -z "$_ldi_inode" ] || [ -z "$_ldi_mtime" ]; then
+        _ldi_inode=""
+        _ldi_mtime=""
+        return 1
+    fi
+    return 0
+}
+
+# --- The owner record is written ATOMICALLY --------------------------------
+# "Absent" and "complete" must be distinguishable: a reader may never see a
+# half-written record, and a truncated record must never be read as
+# "absent". The bytes therefore land in a temp file that is a SIBLING of
+# the lock dir — NEVER inside it — and the temp file is RENAMED into the
+# lock dir afterwards.
+#
+# The temp file is NEVER created inside the lock dir, on purpose: a file
+# created there MOVES the lock dir's mtime, and the release's
+# owner-record-absent branch compares that mtime against the pair captured
+# at mkdir-win time. A moved mtime would make the release REFUSE and
+# strand the very lock this write protects.
+_aegis_write_install_lock_owner() {
+    # usage: _aegis_write_install_lock_owner <lock-dir> <pid> <nonce>
+    # The record's content is "<pid> <nonce>" — unchanged.
+    _awlo_lock="$1"
+    _awlo_pid="$2"
+    _awlo_nonce="$3"
+    _awlo_tmp="$_awlo_lock.owner.tmp.$$"
+    printf '%s %s\n' "$_awlo_pid" "$_awlo_nonce" > "$_awlo_tmp" 2>/dev/null || return 1
+    mv "$_awlo_tmp" "$_awlo_lock/owner" 2>/dev/null || return 1
+    return 0
+}
+
 aegis_acquire_install_lock() {
+    # The ownership proof is settled BEFORE the owner record becomes
+    # VISIBLE:
+    #   * the nonce is minted first and remembered as _AEGIS_MINTED_NONCE
+    #     (available in EVERY window, including one where the mkdir did not
+    #     win);
+    #   * the lock dir's identity (inode + mtime) is captured at the moment
+    #     this run's mkdir WINS and BEFORE the owner write — the release
+    #     consults it only in the branch where no owner record exists, so
+    #     the dir's mtime has not moved since;
+    #   * _AEGIS_OWNED_NONCE is assigned BEFORE the owner record is
+    #     written, so a signal delivered between the two statements can no
+    #     longer leave the lock un-released: the release sees a record that
+    #     matches the nonce this run owns.
     _ail_lock="$(_aegis_lock_dir)"
     mkdir -p "$(dirname "$_ail_lock")"
     _ail_nonce="$(_aegis_mint_nonce)"
+    _AEGIS_MINTED_NONCE="$_ail_nonce"
     if mkdir "$_ail_lock" 2>/dev/null; then
-        printf '%s %s\n' "$$" "$_ail_nonce" > "$_ail_lock/owner"
+        _aegis_lock_dir_identity "$_ail_lock"
+        _AEGIS_OWN_DIR_INODE="$_ldi_inode"
+        _AEGIS_OWN_DIR_MTIME="$_ldi_mtime"
         _AEGIS_OWNED_NONCE="$_ail_nonce"
+        if ! _aegis_write_install_lock_owner "$_ail_lock" "$$" "$_ail_nonce"; then
+            echo "WARN: install lock owner record could not be written — the lock is held but unrecorded"
+        fi
         return 0
     fi
     # A lock exists. It may be reclaimed ONLY when it is reclaimable — an
@@ -346,38 +453,118 @@ aegis_acquire_install_lock() {
         echo "WARN: stale install lock (owner not alive, older than ${AEGIS_LOCK_STALE_SECS}s) — treating as abandoned"
         rm -rf "$_ail_lock"
         if mkdir "$_ail_lock" 2>/dev/null; then
-            printf '%s %s\n' "$$" "$_ail_nonce" > "$_ail_lock/owner"
+            _aegis_lock_dir_identity "$_ail_lock"
+            _AEGIS_OWN_DIR_INODE="$_ldi_inode"
+            _AEGIS_OWN_DIR_MTIME="$_ldi_mtime"
             _AEGIS_OWNED_NONCE="$_ail_nonce"
+            if ! _aegis_write_install_lock_owner "$_ail_lock" "$$" "$_ail_nonce"; then
+                echo "WARN: install lock owner record could not be written — the lock is held but unrecorded"
+            fi
             return 0
         fi
     fi
+    _AEGIS_MINTED_NONCE=""
     return 1
 }
 
 aegis_release_install_lock() {
-    # Releases the install lock — but ONLY the lock THIS run owns: the
-    # lock's nonce must match the nonce this run minted at acquire time.
-    # A FOREIGN owner's lock is left INTACT and reported.
+    # Releases the install lock — but ONLY the lock THIS run owns. The
+    # ownership test has exactly TWO branches, and NEITHER is ever
+    # weakened:
+    #
+    #   * the owner record is PRESENT and COMPLETE ("<pid> <nonce>"): the
+    #     lock is ours when the record's nonce equals the nonce this run
+    #     owns (_AEGIS_OWNED_NONCE) — OR equals the nonce this run MINTED
+    #     (_AEGIS_MINTED_NONCE) AND the record's pid is this run's pid
+    #     ($$). The minted nonce is never exported and is written nowhere
+    #     but our own record, so it cannot match a foreign record.
+    #   * the owner record is ABSENT: the lock is ours ONLY when the lock
+    #     dir's CURRENT identity (inode + mtime) still equals the pair
+    #     captured when this run's mkdir won — i.e. nothing has happened
+    #     inside the dir since this run created it (exactly the
+    #     mkdir->write window). An unset or failed pair ALWAYS refuses: an
+    #     empty pair never compares equal to an empty current pair, and a
+    #     pair that was never captured means this run never won the mkdir.
+    #
+    # ANYTHING ELSE — a foreign pid/nonce, a truncated or unparseable
+    # record, an absent record whose inode or mtime CHANGED — REFUSES: the
+    # lock is left INTACT and reported. A FOREIGN lock is NEVER released.
     _arl_lock="$(_aegis_lock_dir)"
     if [ ! -d "$_arl_lock" ]; then
         _AEGIS_OWNED_NONCE=""
+        _AEGIS_MINTED_NONCE=""
         return 0
     fi
-    _arl_nonce=""
+    # This run's own leftover sibling temp file (the owner write's temp
+    # file) carries THIS run's pid, so it is ours by construction and is
+    # removed on every path. ANOTHER run's temp file is never touched.
+    rm -f "$_arl_lock.owner.tmp.$$" 2>/dev/null || true
+    _arl_owned=0
     if [ -f "$_arl_lock/owner" ]; then
-        while read -r _arl_first _arl_second; do
-            _arl_nonce="$_arl_second"
+        # --- the owner record is PRESENT ---
+        _arl_line=""
+        _arl_terminated=0
+        while IFS= read -r _arl_line; do
+            _arl_terminated=1
             break
         done < "$_arl_lock/owner"
+        case "$_arl_line" in
+            *" "*)
+                _arl_first="${_arl_line%% *}"
+                _arl_second="${_arl_line#* }"
+                ;;
+            *)
+                _arl_first="$_arl_line"
+                _arl_second=""
+                ;;
+        esac
+        # The record is COMPLETE only when it is a TERMINATED line that
+        # parses as "<pid> <nonce>": the terminating newline must have
+        # landed (a write cut short before it is a truncated record), the
+        # pid must be numeric and the nonce must be non-empty. A truncated
+        # record is NOT proof of ownership and is refused.
+        _arl_complete=0
+        if [ "$_arl_terminated" -eq 1 ]; then
+            case "$_arl_first" in
+                ''|*[!0-9]*)
+                    _arl_complete=0
+                    ;;
+                *)
+                    if [ -n "$_arl_second" ]; then
+                        _arl_complete=1
+                    fi
+                    ;;
+            esac
+        fi
+        if [ "$_arl_complete" -eq 1 ]; then
+            if [ -n "$_AEGIS_OWNED_NONCE" ] && [ "$_arl_second" = "$_AEGIS_OWNED_NONCE" ]; then
+                _arl_owned=1
+            elif [ -n "$_AEGIS_MINTED_NONCE" ] && [ "$_arl_second" = "$_AEGIS_MINTED_NONCE" ] && [ "$_arl_first" = "$$" ]; then
+                _arl_owned=1
+            fi
+        fi
+    else
+        # --- the owner record is ABSENT ---
+        _arl_now_pair=""
+        if _aegis_lock_dir_identity "$_arl_lock"; then
+            _arl_now_pair="$_ldi_inode $_ldi_mtime"
+        fi
+        if [ -n "$_AEGIS_OWN_DIR_INODE" ] && [ -n "$_AEGIS_OWN_DIR_MTIME" ]; then
+            if [ -n "$_arl_now_pair" ] && [ "$_arl_now_pair" = "$_AEGIS_OWN_DIR_INODE $_AEGIS_OWN_DIR_MTIME" ]; then
+                _arl_owned=1
+            fi
+        fi
     fi
-    if [ -z "$_AEGIS_OWNED_NONCE" ] || [ "$_arl_nonce" != "$_AEGIS_OWNED_NONCE" ]; then
+    if [ "$_arl_owned" -ne 1 ]; then
         echo "WARN: install lock is owned by another run — left intact"
+        _AEGIS_MINTED_NONCE=""
         return 0
     fi
     if ! rm -rf "$_arl_lock" 2>/dev/null; then
         echo "WARN: install lock removal failed — the lock dir may survive"
     fi
     _AEGIS_OWNED_NONCE=""
+    _AEGIS_MINTED_NONCE=""
     return 0
 }
 
