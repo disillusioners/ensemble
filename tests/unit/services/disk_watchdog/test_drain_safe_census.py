@@ -507,3 +507,58 @@ def test_the_mutation_reverting_the_filter_goes_red(tmp_path, monkeypatch):
     mutant = census_stage_trees(repo_root=repo, now=_aged_now())
     assert mutant.count == 2, "the mutant did not change the outcome"
     assert mutant.count != honest.count
+
+
+# ── item-05: ENSEMBLE_STAGE_TREE_REPO env tier honouring ─────────────────
+
+
+def test_stage_tree_census_disabled_when_managed_and_env_both_unset(engine, monkeypatch):
+    """(a) managed key unset AND ENSEMBLE_STAGE_TREE_REPO unset →
+    DISABLED, error string unchanged, count 0, enabled False (exactly as
+    before)."""
+    svc = _service(engine, job_service=FakeJobQueueService(), live_rows=[])
+    assert not str(getattr(svc.config, "stage_tree_repo", "") or "")
+    monkeypatch.delenv("ENSEMBLE_STAGE_TREE_REPO", raising=False)
+
+    def _boom(*_a, **_k):
+        raise AssertionError("the census ran with both tiers UNSET")
+
+    monkeypatch.setattr(census_mod, "census_stage_trees", _boom, raising=True)
+
+    res = svc._stage_tree_census()
+
+    assert res.count == 0
+    assert res.enabled is False
+    assert res.error == (
+        "stage-tree-repo-unset(the census is DISABLED — "
+        "limits.disk_watchdog_stage_tree_repo is unset)"
+    )
+
+
+def test_stage_tree_census_runs_when_env_set_and_managed_unset(tmp_path, engine, monkeypatch):
+    """(b) managed key unset AND ENSEMBLE_STAGE_TREE_REPO set to a
+    throwaway fixture repo → the census RUNS (enabled, the fixture's
+    count)."""
+    repo = _make_repo(tmp_path)
+    svc = _service(engine, job_service=FakeJobQueueService(), live_rows=[])
+    assert not str(getattr(svc.config, "stage_tree_repo", "") or "")
+    monkeypatch.setenv("ENSEMBLE_STAGE_TREE_REPO", str(repo))
+
+    res = svc._stage_tree_census()
+
+    assert res.enabled is True
+    # a plain repo has no detached stage-tree worktrees → count 0, but
+    # the census actually ran (enabled=True), unlike the disabled path.
+    assert res.count == 0
+
+
+def test_stage_tree_census_managed_key_set_unchanged(tmp_path, engine, monkeypatch):
+    """(c) managed key set → unchanged (the managed repo is used)."""
+    repo = _make_repo(tmp_path)
+    svc = _service(engine, job_service=FakeJobQueueService(), live_rows=[], cfg=_cfg(stage_tree_repo=str(repo)))
+    # env points somewhere bogus; managed key must still win.
+    monkeypatch.setenv("ENSEMBLE_STAGE_TREE_REPO", "/definitely/not/a/repo")
+
+    res = svc._stage_tree_census()
+
+    assert res.enabled is True

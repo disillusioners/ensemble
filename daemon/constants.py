@@ -412,8 +412,10 @@ DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES: int = 314572800
 # non-zero estimate exceeds it). Bounds mirror the Field + registry.
 DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES: int = 2147483648
 
-# Stage-tree census repo root (str): empty = unset; resolution then falls
-# through to ENSEMBLE_STAGE_TREE_REPO and finally a .git walk-up from cwd.
+# Stage-tree census repo root (str): empty = unset. The service path
+# honours an EXPLICIT ENSEMBLE_STAGE_TREE_REPO env tier when this is
+# unset, but the .git cwd walk-up is NOT reachable from the service
+# path (it stays confined to the census module's own resolver).
 DISK_WATCHDOG_STAGE_TREE_REPO: str = ""
 
 # ── Checkpoint readiness sentinel (incident 2026-10-10, W1) ─────────────
