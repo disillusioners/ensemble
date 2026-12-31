@@ -13757,6 +13757,264 @@ _retention_superseded_by() {
     printf '%s' "$best"
 }
 
+# ── ROTATED-JOURNAL ARCHIVE READER (v0.33.6 cut, item-06) ──────────────────
+#
+# WHY THIS EXISTS. The retention reader decides a release dir's eligibility
+# from the LIVE journal window ONLY: `_retention_hist_lines` reads the
+# `history` array of the ONE JSON blob `journal_read` hands in, and the only
+# caller passes `journal_read`. But promote events ROTATE OUT of the live
+# document into releases/journal-history/*.json (the `history_rotated`
+# events), so a release whose ONLY lifecycle evidence lives in a rotated
+# archive was HELD as `no-journal-evidence` even though the journal DOES
+# evidence it.
+#
+# THE ORDERING IS LOAD-BEARING, NOT COSMETIC. The three lookups are
+# INDEX-BASED: `_retention_staged_line` / `_retention_commit_line` take the
+# LAST matching row (`tail -1`), and `_retention_superseded_by` takes the
+# rows AFTER a given index (`tail -n "+$((after + 1))"`) and picks the
+# greatest version-greater commit. APPENDING the (older) archive rows AFTER
+# the live window would INVERT the chronology — an OLDER archive row would
+# read as "the last staged row", and a supersede chain would be computed
+# over an inverted stream: a FALSE-EVICTION path. The archives hold the
+# OLDER rows (the live document dropped them on rotation), so they are
+# PREPENDED.
+#
+# THE TWO KEYS (both DEFAULT OFF; see retention_evict):
+#   ENSEMBLE_RETENTION_ARCHIVE_EVIDENCE=1
+#       read the rotated archives at all. WITH IT OFF the reader is
+#       BYTE-IDENTICAL TO TODAY (the live window only).
+#   ENSEMBLE_RETENTION_EVICT_ARCHIVE_EVIDENCE=1
+#       with the first key ON, a release whose supersede chain touches an
+#       ARCHIVED row may be evicted; with it OFF such a release is HELD
+#       under the frozen token `superseded-by-promoted-<W>-archive-evidence`
+#       and is NEVER appended to `entries`.
+#
+# THE ARCHIVE BLOCK CONTRIBUTES THE LIFECYCLE ROWS ONLY (`event` = `staged`
+# | `commit`). This is EXACT, not an approximation: every lookup is
+# RELATIVE (the last match / the rows after an index) and the non-lifecycle
+# rows (`mcp_server_state`, `history_rotated`, ...) are never matched by any
+# of the three lookups, so dropping them leaves every verdict bit-identical
+# to the live-window-only reader's. It also keeps the CHRONOLOGY
+# ASSERTABLE: the rotation's own `history_rotated` audit row carries the
+# PREVIOUS rotation's ts, so a whole-stream ts order over the RAW archive
+# rows is violated 26 times on the live install (MEASURED), while the
+# lifecycle rows are strictly ascending (162 rows, 0 violations). The LIVE
+# block is NOT filtered — with the key ON the reader is EXACTLY today's
+# reader, fed a LONGER (older-first) stream.
+
+# The rotated-journal archive directory NAME (relative to releases/).
+_RETENTION_ARCHIVE_DIRNAME="journal-history"
+# The archive READ BOUNDS — explicit, never a silent truncation. Exceeding
+# either ⇒ a `retention_refuse` row + the live-window-only fallback.
+_RETENTION_ARCHIVE_MAX_FILES=20000
+_RETENTION_ARCHIVE_MAX_BYTES=$((64 * 1024 * 1024))
+
+# _retention_row_is_lifecycle <row> — 0 when the row is a LIFECYCLE row
+# (event `staged` | `commit`), 1 otherwise. The anchor is the SAME one the
+# three lookups use (spacing-tolerant), so the filter can never disagree
+# with the lookups about which rows they would match.
+_retention_row_is_lifecycle() {
+    if [[ $1 =~ \"event\":[[:space:]]*\"(staged|commit)\" ]]; then return 0; fi
+    return 1
+}
+
+# _retention_row_ts <row> — the row's `ts` value (empty when it carries
+# none). The house's journal writes `ts` FIRST in EVERY row (MEASURED:
+# 11,802/11,802 archive rows and 225/225 live rows), so the anchored form
+# is exact; the loose form is the fallback.
+_retention_row_ts() {
+    local row="$1" ts=""
+    case "$row" in
+        '{"ts":"'*) ts="${row#\{\"ts\":\"}"; ts="${ts%%\"*}"; printf '%s' "$ts"; return 0 ;;
+    esac
+    if [[ $row =~ \"ts\":[[:space:]]*\"([^\"]*)\" ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"; return 0
+    fi
+    return 1
+}
+
+# _retention_stream_is_chronological <lines> — 0 when the stream's rows are
+# in NON-DECREASING ts order, 1 when the order is violated, 2 when a row's
+# ts cannot be read at all (the check is then INCONCLUSIVE). The invariant
+# is ASSERTED, never assumed: the caller REFUSES (live-window-only
+# fallback) on anything but a clean 0.
+#
+# The comparison runs in a `LC_ALL=C` SUBSHELL so the ts order is the byte
+# order (the journal's ts is a fixed-width UTC instant, so byte order IS
+# chronological order) and the caller's locale is untouched.
+_retention_stream_is_chronological() (
+    LC_ALL=C
+    local lines="$1" row ts prev="" rc=0
+    while IFS= read -r row; do
+        [ -n "$row" ] || continue
+        if ! ts="$(_retention_row_ts "$row")" || [ -z "$ts" ]; then
+            rc=2
+            continue
+        fi
+        if [ -n "$prev" ] && [ "$ts" \< "$prev" ]; then
+            rc=1
+        fi
+        prev="$ts"
+    done <<EOF
+$lines
+EOF
+    return $rc
+)
+
+# _retention_archive_load <archive_dir> — the ROTATED-ARCHIVE reader.
+#
+# Populates the globals:
+#   _RETENTION_ARCHIVE_RC      0 = usable, 3 = REFUSED
+#   _RETENTION_ARCHIVE_STREAM  the archive LIFECYCLE rows, one per line,
+#                              OLDEST ARCHIVE FIRST
+#   _RETENTION_ARCHIVE_ROWS    the number of rows in that stream
+#   _RETENTION_ARCHIVE_FILES   the number of archive files considered
+#   _RETENTION_ARCHIVE_BYTES   the total bytes read
+#   _RETENTION_ARCHIVE_ERRORS  the error token (empty when usable)
+#
+# It is called DIRECTLY (never inside a command substitution) so the
+# globals survive to the caller.
+#
+# THE ARCHIVE SHAPE (O20, MEASURED — daemon/tools/upgrade_journal.py:2416-
+# 2421): "the archive file … is a JSON ARRAY of HISTORY ROWS — the rows the
+# live document dropped (`_apply_rotation` → `_write_archive(path, rotated)`)".
+# The ARRAY shape is PRIMARY; the `{"history": [...]}` object shape is the
+# DEFENSIVE SECOND (a journal-shaped document); ANY OTHER shape is a LOUD
+# REFUSAL, never an empty parse. An UNREADABLE archive is COUNTED LOUDLY
+# (one error token naming the file), never silently dropped.
+_retention_archive_load() {
+    local dir="$1"
+    _RETENTION_ARCHIVE_RC=0
+    _RETENTION_ARCHIVE_STREAM=""
+    _RETENTION_ARCHIVE_ROWS=0
+    _RETENTION_ARCHIVE_FILES=0
+    _RETENTION_ARCHIVE_BYTES=0
+    _RETENTION_ARCHIVE_ERRORS=""
+    [ -n "$dir" ] || {
+        _RETENTION_ARCHIVE_RC=3
+        _RETENTION_ARCHIVE_ERRORS="journal-archive-no-dir"
+        return 3
+    }
+    # A MISSING archive directory is NOT a refusal: nothing has been rotated
+    # yet, so there is nothing to read, nothing to count and nothing to say.
+    [ -d "$dir" ] || return 0
+    if [ ! -r "$dir" ] || [ ! -x "$dir" ]; then
+        _RETENTION_ARCHIVE_RC=3
+        _RETENTION_ARCHIVE_ERRORS="journal-archive-dir-unreadable:$dir"
+        return 3
+    fi
+    local -a _names=()
+    local _f _name _content _body _hist _row _err="" _total=0
+    local _nl=$'\n' _ob='{' _cb='}'
+    local -a _rows=()
+    # The archive files are read OLDEST-ARCHIVE-FIRST: the filenames are the
+    # UTC trim instants, so `LC_ALL=C sort` IS chronological order.
+    while IFS= read -r _f; do
+        [ -n "$_f" ] || continue
+        _names+=("$_f")
+    done < <(LC_ALL=C find "$dir" -maxdepth 1 -type f -name '*.json' -print 2>/dev/null | LC_ALL=C sort)
+    _RETENTION_ARCHIVE_FILES=${#_names[@]}
+    # BOUND 1 — the file count. Exceeding it is a LOUD refusal, never a
+    # silent truncation (a truncation would re-introduce the very miss this
+    # reader cures: a release whose evidence sits in the un-read tail).
+    if [ "$_RETENTION_ARCHIVE_FILES" -gt "$_RETENTION_ARCHIVE_MAX_FILES" ]; then
+        _RETENTION_ARCHIVE_RC=3
+        _RETENTION_ARCHIVE_ERRORS="journal-archive-too-many-files:files=$_RETENTION_ARCHIVE_FILES:max=$_RETENTION_ARCHIVE_MAX_FILES"
+        return 3
+    fi
+    for _f in "${_names[@]}"; do
+        _name="${_f##*/}"
+        if [ ! -r "$_f" ]; then
+            _err="journal-archive-unreadable:$_name"
+            break
+        fi
+        _content=""
+        IFS= read -r -d '' _content 2>/dev/null < "$_f" || true
+        if [ -z "$_content" ]; then
+            # An EMPTY archive file carries no evidence at all — it is an
+            # unreadable archive, named loudly (never silently dropped).
+            _err="journal-archive-unreadable:$_name"
+            break
+        fi
+        _total=$((_total + ${#_content}))
+        _RETENTION_ARCHIVE_BYTES=$_total
+        # BOUND 2 — the byte total. Same disposition as the file count.
+        if [ "$_total" -gt "$_RETENTION_ARCHIVE_MAX_BYTES" ]; then
+            _err="journal-archive-too-many-bytes:bytes=$_total:max=$_RETENTION_ARCHIVE_MAX_BYTES"
+            break
+        fi
+        # Trim the leading + trailing whitespace — but ONLY when there IS
+        # whitespace to trim: the `%%`/`##` pattern strips are O(n^2) on a
+        # long body (measured: 6 s over the live 5,140-file archive), and a
+        # compact JSON array has neither.
+        case "$_content" in
+            [[:space:]]*) _content="${_content#"${_content%%[![:space:]]*}"}" ;;
+        esac
+        case "$_content" in
+            *[[:space:]]) _content="${_content%"${_content##*[![:space:]]}"}" ;;
+        esac
+        _body=""
+        case "$_content" in
+            \[*\]) _body="${_content:1:${#_content}-2}" ;;
+            \{*\})
+                # the DEFENSIVE SECOND shape: a journal-shaped document whose
+                # `history` array carries the rows.
+                _hist="$(_json_sub_legacy "$_content" history 2>/dev/null)" || _hist=""
+                case "$_hist" in
+                    \[*\]) _body="${_hist:1:${#_hist}-2}" ;;
+                    *) _err="journal-archive-object-without-history:$_name"; break ;;
+                esac
+                ;;
+            *) _err="journal-archive-unknown-shape:$_name"; break ;;
+        esac
+        # FAST PATH: an archive with NO lifecycle row contributes NOTHING to
+        # the reader — skip it without splitting it.
+        if ! [[ $_body =~ \"event\":[[:space:]]*\"(staged|commit)\" ]]; then
+            continue
+        fi
+        # Split the array body into rows on the `},{` boundary — the SAME
+        # string-naive discipline the live-window reader uses (our detail
+        # vocabulary never emits that byte pair).
+        local _split="${_body//\},\{/$_cb$_nl$_ob}"
+        while IFS= read -r _row; do
+            [ -n "$_row" ] || continue
+            case "$_row" in
+                \{*\}) ;;
+                *) _err="journal-archive-row-not-an-object:$_name"; break ;;
+            esac
+            _retention_row_is_lifecycle "$_row" || continue
+            _rows+=("$_row")
+        done <<EOF
+$_split
+EOF
+        [ -n "$_err" ] && break
+    done
+    if [ -n "$_err" ]; then
+        _RETENTION_ARCHIVE_RC=3
+        _RETENTION_ARCHIVE_ERRORS="$_err"
+        _RETENTION_ARCHIVE_STREAM=""
+        _RETENTION_ARCHIVE_ROWS=0
+        return 3
+    fi
+    _RETENTION_ARCHIVE_ROWS=${#_rows[@]}
+    if [ "$_RETENTION_ARCHIVE_ROWS" -gt 0 ]; then
+        # Join in bounded slices so the argv can never explode (the row count
+        # is bounded by the FILE bound, not by a byte bound).
+        local _stream="" _i=0 _slice
+        while [ "$_i" -lt "$_RETENTION_ARCHIVE_ROWS" ]; do
+            _slice="$(printf '%s\n' "${_rows[@]:_i:256}")"
+            if [ -z "$_stream" ]; then
+                _stream="$_slice"
+            else
+                _stream="$_stream$_nl$_slice"
+            fi
+            _i=$((_i + 256))
+        done
+        _RETENTION_ARCHIVE_STREAM="$_stream"
+    fi
+    return 0
+}
+
 # _retention_liveness_holder <proc_root> <release_dir_abs>
 # LIVENESS PROBE (stopgap AMEND-2): a release dir may still be the cwd /
 # exe / root of a LIVE process, or appear inside a live process's argv.
@@ -13923,6 +14181,30 @@ retention_evict() {
         1|true|TRUE|yes|YES|on|ON|apply|APPLY) _hrp_apply=1 ;;
     esac
     if [ "$_hrp_apply" = "1" ]; then _hrp_evict_noje=1; _hrp_reap_staging=1; fi
+    # ROTATED-ARCHIVE EVIDENCE — TWO INDEPENDENT KEYS, BOTH DEFAULT OFF.
+    #
+    #   ENSEMBLE_RETENTION_ARCHIVE_EVIDENCE=1
+    #       the reader consults releases/journal-history/*.json (the rotated
+    #       archives) IN ADDITION to the live journal window. WITH IT OFF the
+    #       reader is BYTE-IDENTICAL TO TODAY: the live window only, the
+    #       same rows, the same order, the same indices. (The archives are
+    #       PREPENDED — they are the OLDER rows — so the stream stays
+    #       chronological; see the archive reader's block comment.)
+    #
+    #   ENSEMBLE_RETENTION_EVICT_ARCHIVE_EVIDENCE=1
+    #       with the FIRST key ON, a release whose supersede chain touches
+    #       ANY archived row is HELD under the distinct frozen token
+    #       `superseded-by-promoted-<W>-archive-evidence` and is NEVER
+    #       appended to `entries`. Evicting such a release requires THIS key
+    #       as well. The two keys are INDEPENDENT env vars; each is OFF by
+    #       default and NEITHER is set anywhere in this cut.
+    local _hrp_archive_evidence=0 _hrp_evict_archive_evidence=0
+    case "${ENSEMBLE_RETENTION_ARCHIVE_EVIDENCE:-}" in
+        1|true|TRUE|yes|YES|on|ON) _hrp_archive_evidence=1 ;;
+    esac
+    case "${ENSEMBLE_RETENTION_EVICT_ARCHIVE_EVIDENCE:-}" in
+        1|true|TRUE|yes|YES|on|ON) _hrp_evict_archive_evidence=1 ;;
+    esac
     # configurable staging age threshold (days)
     local _hrp_staging_max_age_days="${ENSEMBLE_RETENTION_STAGING_MAX_AGE_DAYS:-${ENSEMBLE_RETENTION_STAGING_AGE_DAYS:-3}}"
     case "$_hrp_staging_max_age_days" in ''|*[!0-9]*) _hrp_staging_max_age_days=3 ;; esac
@@ -14022,6 +14304,60 @@ retention_evict() {
     local hist_lines
     hist_lines="$(_retention_hist_lines "$json")"
 
+    # ROTATED-ARCHIVE EVIDENCE (v0.33.6 cut, item-06).
+    #
+    # DEFAULT OFF — with ENSEMBLE_RETENTION_ARCHIVE_EVIDENCE unset the block
+    # below is SKIPPED ENTIRELY and `hist_lines` stays the LIVE-WINDOW-ONLY
+    # view: the reader is BYTE-IDENTICAL to today (same rows, same order,
+    # same indices). The archives are PREPENDED, never appended: they hold
+    # the OLDER rows, and the lookups are INDEX-BASED (see the archive
+    # reader's block comment) — appending them would invert the chronology
+    # and open a false-eviction path.
+    local _arch_rows=0 _arch_stream="" _arch_rc=0
+    if [ "$_hrp_archive_evidence" = "1" ]; then
+        _retention_archive_load "$rel/$_RETENTION_ARCHIVE_DIRNAME"
+        _arch_rc="$_RETENTION_ARCHIVE_RC"
+        _arch_rows="$_RETENTION_ARCHIVE_ROWS"
+        if [ "$_arch_rc" = "0" ]; then
+            _arch_stream="$_RETENTION_ARCHIVE_STREAM"
+            if [ -n "$_arch_stream" ]; then
+                if [ -n "$hist_lines" ]; then
+                    hist_lines="$_arch_stream
+$hist_lines"
+                else
+                    hist_lines="$_arch_stream"
+                fi
+            fi
+            # THE CHRONOLOGICAL INVARIANT — ASSERTED, NOT ASSUMED. A stream
+            # that is not chronological would make the index-based lookups
+            # read an OLDER row as "the last staged row" ⇒ a false-eviction
+            # path. The check REFUSES (live-window-only fallback) on
+            # anything but a clean 0.
+            if ! _retention_stream_is_chronological "$hist_lines"; then
+                journal_history_append retention_refuse \
+                    "reason=retention-archive-not-chronological files=$_RETENTION_ARCHIVE_FILES bytes=$_RETENTION_ARCHIVE_BYTES archive_rows=$_arch_rows evictions=0" \
+                    >/dev/null 2>&1 \
+                    || _warn "retention: journal append FAILED for retention_refuse (retention-archive-not-chronological)"
+                _warn "retention: ROTATED-ARCHIVE reader REFUSED — the combined stream is NOT chronological; falling back to the LIVE WINDOW ONLY (over-retention is the safe direction)"
+                hist_lines="$(_retention_hist_lines "$json")"
+                _arch_rows=0
+            fi
+        else
+            # LOUD REFUSAL — a `retention_refuse` ROW (a log line is not
+            # loud) — then the LIVE-WINDOW-ONLY fallback, and the sweep
+            # CONTINUES. A partial archive view can only REMOVE evidence of
+            # supersession (a release whose evidence is unreadable is then
+            # HELD, not evicted), so the fallback moves in the
+            # over-retention direction. DO NOT abort the sweep: aborting on
+            # one bad file would stop retention pruning permanently.
+            journal_history_append retention_refuse \
+                "reason=retention-archive-unusable detail=$_RETENTION_ARCHIVE_ERRORS files=$_RETENTION_ARCHIVE_FILES bytes=$_RETENTION_ARCHIVE_BYTES evictions=0" \
+                >/dev/null 2>&1 \
+                || _warn "retention: journal append FAILED for retention_refuse (retention-archive-unusable)"
+            _warn "retention: ROTATED-ARCHIVE reader REFUSED ($_RETENTION_ARCHIVE_ERRORS) — falling back to the LIVE WINDOW ONLY (over-retention is the safe direction)"
+        fi
+    fi
+
     # Count ALL releases; the keep-3 CEILING is unchanged (ADR-004: "retention
     # 3 releases" — current + previous are pinned members of the three, not
     # additions to it). What CHANGED under the stopgap is ELIGIBILITY: a
@@ -14051,8 +14387,15 @@ retention_evict() {
         # Protocol/working artifacts under releases/ are NOT releases: the
         # D5 lock dir, its stale-break leftovers, and stage temp assemblies
         # (pre-fix the lock dir sorted first and was silently rm -rf'd).
+        # `journal-history` (the ROTATED-JOURNAL ARCHIVE dir) joins them
+        # (v0.33.6 cut, item-06): it is NOT a release, so it is NOT counted
+        # in `total` (the keep-3 ceiling counts RELEASES only) and it is NOT
+        # an eviction candidate — today it IS one, and with the
+        # no-journal-evidence gate open the `rm -rf` would take the ARCHIVE
+        # DIRECTORY itself with it. Excluding it REDUCES the eviction set by
+        # one (a safety reduction; disclosed in the CHANGELOG).
         case "$name" in
-            rollback.lock.d|rollback.lock.d.stale.*|.staging.*) continue ;;
+            rollback.lock.d|rollback.lock.d.stale.*|.staging.*|journal-history) continue ;;
         esac
         total=$((total + 1))
         # Hard pins — counted in total, never evicted (SPEC §1 + pointer gate).
@@ -14106,6 +14449,37 @@ retention_evict() {
             fi
             sup_by="$(_retention_superseded_by "$hist_lines" "$ref_line" "$name")"
             if [ -n "$sup_by" ]; then
+                # ARCHIVE-EVIDENCE GATE (v0.33.6 cut, item-06) — THE
+                # CONTAINMENT THAT ACTUALLY WORKS. The pre-existing
+                # superseded-eviction path runs UNGATED by default (the
+                # `--evict-no-journal-evidence` gate covers only the
+                # `no-journal-evidence` hold), so widening the reader
+                # without THIS gate would make a previously-HELD release
+                # DELETABLE WITH NO GATE AT ALL.
+                # A release whose supersede chain touches an ARCHIVED row is
+                # HELD under the distinct frozen token and is NEVER appended
+                # to `entries` — unless the SECOND key is also set.
+                # "Touches an archived row" = one of V's OWN lifecycle rows
+                # (its staged row or its commit row) lives in the archive
+                # block, which is the PREFIX of the combined stream (the
+                # archive rows are indices 1.._arch_rows). The superseding
+                # commit row is then also archive-or-later, so the chain as
+                # a whole reaches into the archive.
+                local _arch_touched=0
+                if [ "$_hrp_archive_evidence" = "1" ] && [ "$_arch_rows" -gt 0 ]; then
+                    if { [ -n "$staged_line" ] && [ "$staged_line" -le "$_arch_rows" ]; } \
+                        || { [ -n "$commit_line" ] && [ "$commit_line" -le "$_arch_rows" ]; }; then
+                        _arch_touched=1
+                    fi
+                fi
+                if [ "$_arch_touched" = "1" ] && [ "$_hrp_evict_archive_evidence" != "1" ]; then
+                    hold_reason="superseded-by-promoted-$sup_by-archive-evidence"
+                    held="${held:+$held,}$name"
+                    held_reasons="${held_reasons:+$held_reasons:}$hold_reason"
+                    held_count=$((held_count + 1))
+                    _log "retention: HOLD $name — $hold_reason (the supersede chain touches a ROTATED ARCHIVE row; evicting it requires ENSEMBLE_RETENTION_EVICT_ARCHIVE_EVIDENCE=1)"
+                    continue
+                fi
                 cand_staged="no"; [ -n "$staged_line" ] && cand_staged="yes"
                 cand_reason="superseded-by-promoted-$sup_by"
                 entries="$entries$st $name $cand_staged $cand_reason\n"
