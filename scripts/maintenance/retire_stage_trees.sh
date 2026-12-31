@@ -452,6 +452,58 @@
 #       receipt's `kv_retire_verification` field says which it was
 #       (executor-receipted / pending-executor / settled / unverified).
 #
+# THE RECEIPT-ATTACH MODE (`--attach-receipt <path>`, v0.33.6 item-2a): a
+#   close receipt can only be written BY the close (`--close` refuses a
+#   de-registered tree at guard=S2 reason=registry-attribution-absent, long
+#   before its receipt write), so a tree removed by ANOTHER lane — or whose
+#   close was interrupted — leaves NO machine receipt.  This mode writes the
+#   missing evidence as a DISTINCT RECORD KIND:
+#     * the file is `attach-receipt.json` — NEVER `close-receipt.json` — in
+#       the SAME evidence-dir family
+#       (`<install_root>/data/evidence/stage-tree-close-<YYYYMMDD>/`,
+#       overridable with `--evidence-dir PATH`);
+#     * the stdout token is `wt-stage-attach:` — never `wt-stage-close:`;
+#       a refusal keeps the house `wt-stage-refuse:` line, rc=4, NOTHING
+#       written;
+#     * the record carries `"record_kind": "attach-receipt"`, `"rc": null`,
+#       `"closed_at": null`, `"registry": {"before": null, "after": null}`,
+#       and `"script": {path, sha256, mode: "attach"}` — the close path's
+#       script dict gains `mode: "close"` so the two record kinds stay
+#       distinguishable by the file name, the `record_kind` field, the
+#       nulls and the stdout token;
+#     * EVERY operator-supplied value is an ASSERTION, never provenance:
+#       `--claim-row-key KEY` + `--claim-row-id ID` (the RESOLVED
+#       `shared_context_metadata.id` — a PAIR: either without the other
+#       refuses), `--ownership-leg TOKEN` (VALIDATED: exactly `S2-O2`, or
+#       `S2-O3(owner=<8 chars|unknown>,registry=<path>)` with registry ==
+#       the receipt's path — the emitter's own shapes; an empty, unknown or
+#       malformed token refuses), optional `--version V` (no leading v) and
+#       `--git-head SHA`; a kv action REQUIRES `--kv-receipt TOKEN` (the
+#       executor's `repair_log` id) and records it verbatim;
+#     * the receipt is ANCHORED to at least one artefact the mode verified
+#       ITSELF (realpath + sha256 computed by the mode — the operator
+#       cannot supply them): the close evidence's own files found under
+#       `<evidence-dir>/<tree-basename>/` (`close-receipt.json` /
+#       `s6-attestation.json`) and/or the release manifest for `--version`
+#       (`<install_root>/releases/v<V>/manifest.json`).  A claimed-but-
+#       absent artefact REFUSES (rc=4); with NO anchor at all, refuse;
+#     * `build_identity` is called with an EMPTY sidecar set — always
+#       UNPROVEN; an operator-supplied hash is NEVER fed to it;
+#     * what the mode CANNOT resolve is recorded, never fabricated:
+#       `s2o3` is the not-consulted record (an `S2-O3` token is recorded
+#       verbatim while `s2o3` stays not-consulted — the per-leg detail
+#       cannot be re-verified against a gone tree); `git_dirty`,
+#       `dirty_paths`, `build_at`, `build_tool`, `binary_sha256`,
+#       `fe_sha256`, `rb_source` are null (`attestation` is the path of an
+#       existing attestation file if one is found, else null);
+#       `kv_retire_verification` is "unverified"; `kv_retire_overdue` is
+#       null;
+#     * the mode NEVER removes a tree, NEVER runs `git worktree remove` or
+#       `prune`, NEVER touches the live payload (no `releases/**` write,
+#       no `.env` write, NO DB write), NEVER runs the KV verb — the shape-B
+#       statement is recorded for the executor, never executed — and NEVER
+#       opens the `--close` path.  It writes ONLY under the evidence dir.
+#
 # PER-TREE VERIFICATION, all axes recorded per candidate:
 #   clean/dirty  (git status --porcelain)   — dirty is REPORTED and REFUSED
 #               by default (dirt may be the only copy of someone's work)
@@ -499,6 +551,13 @@
 #                         [--close PATH]        # SINGLE-TREE CLOSE (see above)
 #                         [--kv-receipt TOKEN]  # the executor's KV-retire
 #                                                # receipt (repair_log id)
+#                         [--attach-receipt PATH]
+#                                               # RECEIPT-ATTACH for an
+#                                               # already-gone tree (see
+#                                               # above), with:
+#                         [--claim-row-key KEY] [--claim-row-id ID]
+#                         [--ownership-leg TOKEN]
+#                         [--version V] [--git-head SHA]
 set -euo pipefail
 
 REPO="${ENSEMBLE_REPO:-/home/nea/ensemble-src}"
@@ -545,6 +604,18 @@ CLOSE_PATH=""
 # carries `kv_receipt: null` and every kv action stays
 # `status=pending-executor` until a receipt exists.
 KV_RECEIPT=""
+# THE RECEIPT-ATTACH MODE (--attach-receipt <path>, v0.33.6 item-2a): write a
+# receipt-attach record for an ALREADY-GONE tree — one removed by another
+# lane, or whose close was interrupted, so NO close receipt exists.  The
+# claim-row key/id and the ownership leg are EXPLICIT OPERATOR INPUTS (the
+# executor cannot read another lane's partition), validated but never
+# re-derived; --version / --git-head are optional assertions.
+ATTACH_RECEIPT=""
+CLAIM_ROW_KEY=""
+CLAIM_ROW_ID=""
+OWNERSHIP_LEG=""
+ATTACH_VERSION=""
+ATTACH_GIT_HEAD=""
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 while [[ $# -gt 0 ]]; do
@@ -562,10 +633,16 @@ while [[ $# -gt 0 ]]; do
     --evidence-dir) EVIDENCE_DIR="$2"; shift 2 ;;
     --close) CLOSE_PATH="$2"; shift 2 ;;
     --kv-receipt) KV_RECEIPT="$2"; shift 2 ;;
+    --attach-receipt) ATTACH_RECEIPT="$2"; shift 2 ;;
+    --claim-row-key) CLAIM_ROW_KEY="$2"; shift 2 ;;
+    --claim-row-id) CLAIM_ROW_ID="$2"; shift 2 ;;
+    --ownership-leg) OWNERSHIP_LEG="$2"; shift 2 ;;
+    --version) ATTACH_VERSION="$2"; shift 2 ;;
+    --git-head) ATTACH_GIT_HEAD="$2"; shift 2 ;;
     --apply) APPLY=1; shift ;;
     --json) JSON=1; shift ;;
     --ceremony-closed) shift ;;   # legacy no-op — NOT required to act
-    --help|-h) sed -n '1,463p' "$0"; exit 0 ;;
+    --help|-h) sed -n '1,515p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -599,7 +676,9 @@ fi
 python3 - "$REPO" "$CURRENT" "$ROLLBACK" "$STAGED" "$APPLY" "$JSON" \
           "$INSTALL_ROOT" "$CENSUS" "$PROC_ROOT" "$SCRIPT_DIR" \
           "$LSOF_FIXTURE" "$INSTANCE_STATUS" "$INSTANCE_STATUS_CLI" "$PID_PROBE_FIXTURE_CLI" \
-          "$EVIDENCE_DIR" "$CLOSE_PATH" "$KV_RECEIPT" <<'PYEOF'
+          "$EVIDENCE_DIR" "$CLOSE_PATH" "$KV_RECEIPT" \
+          "$ATTACH_RECEIPT" "$CLAIM_ROW_KEY" "$CLAIM_ROW_ID" \
+          "$OWNERSHIP_LEG" "$ATTACH_VERSION" "$ATTACH_GIT_HEAD" <<'PYEOF'
 import json, os, re, subprocess, sys, time, hashlib
 from typing import Mapping
 from datetime import datetime, timezone
@@ -624,6 +703,20 @@ close_path = sys.argv[16].strip() if len(sys.argv) > 16 else ""
 #: carries `kv_receipt: null` and every kv action stays
 #: `status=pending-executor` until a receipt exists.
 kv_receipt = sys.argv[17].strip() if len(sys.argv) > 17 else ""
+#: THE RECEIPT-ATTACH MODE's inputs (--attach-receipt <path>, v0.33.6
+#: item-2a).  The claim-row key/id and the ownership leg are EXPLICIT
+#: OPERATOR INPUTS — the executor cannot read another lane's partition
+#: (the only cross-partition verb is ens_db_repair_execute, seat
+#: maintenancer), so the resolved row id and the leg can only ever be
+#: ASSERTED here, never re-derived; they are validated (shape, not truth)
+#: and labelled operator-asserted in the record.  --version / --git-head
+#: are optional assertions about the closed tree.
+attach_receipt = sys.argv[18].strip() if len(sys.argv) > 18 else ""
+claim_row_key = sys.argv[19].strip() if len(sys.argv) > 19 else ""
+claim_row_id = sys.argv[20].strip() if len(sys.argv) > 20 else ""
+ownership_leg_arg = sys.argv[21].strip() if len(sys.argv) > 21 else ""
+attach_version = sys.argv[22].strip() if len(sys.argv) > 22 else ""
+attach_git_head = sys.argv[23].strip() if len(sys.argv) > 23 else ""
 #: THE SINGLE-TREE CLOSE PATH IS AN ACTION MODE: --close REMOVES a tree, so
 #: the action-mode disciplines apply to it exactly as they do to --apply
 #: (the ENV-derived fixture seam is refused at the shell boundary, the
@@ -3155,7 +3248,11 @@ def close_mode():
             "guard": None,
             "detail": {},
         },
-        "script": attestation.get("script"),
+        # (v0.33.6 item-2a) the close receipt's script dict gains `mode`:
+        # the dict shape is otherwise UNCHANGED (path + sha256, computed by
+        # the attestation capture) — the mode key marks the RECORD KIND so
+        # an attach-receipt (mode: "attach") is never mistaken for a close.
+        "script": {**(attestation.get("script") or {}), "mode": "close"},
     }
     try:
         with open(os.path.join(out_dir, "close-receipt.json"), "w",
@@ -3167,6 +3264,306 @@ def close_mode():
             f"reason={_spacefree(str(exc))}\n")
     return 0
 
+
+#: THE ATTACH-MODE LEG VOCABULARY — the SAME tokens the close path emits
+#: (`close_ownership_leg_token`): exactly ``S2-O2``, or an
+#: ``S2-O3(owner=…,registry=…)`` token whose owner is EXACTLY 8 chars or
+#: the literal ``unknown`` (the emitter's own no-owner stand-in) and whose
+#: registry EQUALS the receipt's path.  Anything else is malformed.
+_ATTACH_S2O3_RE = re.compile(r"S2-O3\(owner=([^,)]+),registry=(.+)\)")
+
+
+def validate_ownership_leg_token(token, path):
+    """THE ATTACH MODE's leg VALIDATION — fail closed; None on any invalid
+    token.
+
+    The leg is an OPERATOR ASSERTION (the executor cannot read another
+    lane's partition), so the receipt LABELS it — but a token the close
+    emitter could never have produced is not even an assertion: it is
+    noise, and it refuses.  ``owner=unknown`` IS accepted: the emitter
+    itself produces it for a creator-gone close whose owner could not be
+    resolved (``owner[:8] or 'unknown'``).
+    """
+    token = str(token or "").strip()
+    if not token:
+        return None
+    if token == "S2-O2":
+        return token
+    m = _ATTACH_S2O3_RE.fullmatch(token)
+    if not m:
+        return None
+    owner, registry = m.group(1), m.group(2)
+    if owner != "unknown" and len(owner) != 8:
+        return None
+    if registry != path:
+        return None
+    return token
+
+
+def attach_script_record():
+    """THE ATTACH RECEIPT's ``script`` dict — computed by the RUNNING
+    script, never operator input; ``mode`` marks the record kind."""
+    script_path = os.path.join(script_dir, "retire_stage_trees.sh")
+    try:
+        with open(script_path, "rb") as fh:
+            script_sha = hashlib.sha256(fh.read()).hexdigest()
+    except Exception:
+        script_sha = None
+    return {"path": script_path, "sha256": script_sha, "mode": "attach"}
+
+
+def attach_mode():
+    """THE RECEIPT-ATTACH MODE (`--attach-receipt <path>`) — returns rc.
+
+    THE DEFECT IT EXISTS FOR: once a stage tree is de-registered, `--close`
+    REFUSES it (guard=S2 reason=registry-attribution-absent) long before its
+    receipt write, and `--kv-receipt` alone is a silent no-op — so a tree
+    removed by ANOTHER lane, or whose close was interrupted, leaves NO
+    machine receipt: the executor-read ownership leg and the KV-retire
+    evidence are lost.  This mode writes that missing evidence as a
+    DISTINCT RECORD KIND:
+
+      * the file is `attach-receipt.json` — NEVER `close-receipt.json` —
+        in the SAME evidence-dir family, its own name;
+      * the stdout token is `wt-stage-attach:` — never `wt-stage-close:`
+        (the house refusal token stays reserved for refusals);
+      * `record_kind: "attach-receipt"`, `rc: null`, `closed_at: null`,
+        `registry: {before: null, after: null}` — the mode removes NOTHING,
+        so it claims NO registry count and NO close;
+      * every operator-supplied value (the claim-row key/id, the ownership
+        leg, --version, --git-head) is an ASSERTION, labelled as such —
+        never provenance;
+      * the receipt is ANCHORED to at least one artefact the mode verified
+        ITSELF (realpath + sha256 computed by the mode): the close
+        evidence's own files under `<evidence-dir>/<tree-basename>/` and/or
+        the release manifest for `--version`; a claimed-but-absent artefact
+        REFUSES;
+      * `build_identity` is called `build_identity(tag, {})` — an empty
+        sidecar set always yields UNPROVEN; an operator-supplied hash is
+        NEVER fed to it;
+      * the mode NEVER removes a tree, NEVER runs `git worktree remove` /
+        `prune`, NEVER touches the live payload (no `releases/**` write,
+        no `.env` write, NO DB write), NEVER runs the KV verb (the shape-B
+        statement is recorded for the executor, never executed) and NEVER
+        opens the `--close` path.  It writes ONLY under the evidence dir.
+
+    0 = the attach receipt was written (the attach line is on stdout);
+    4 = a refusal (the house refusal line is on stdout, NOTHING written).
+    """
+    target = attach_receipt
+    base = os.path.basename(os.path.realpath(target).rstrip("/"))
+    if not base:
+        emit_close_refuse(target or "-", "S2", "attach-path-missing")
+        return 4
+    # ── THE OWNERSHIP LEG — an explicit input, VALIDATED before anything
+    #    is written; an empty, unknown or malformed token is a REFUSAL and
+    #    NOTHING is written.
+    leg = validate_ownership_leg_token(ownership_leg_arg, target)
+    if leg is None:
+        reason = ("ownership-leg-undetermined"
+                  if not str(ownership_leg_arg or "").strip()
+                  else "ownership-leg-malformed")
+        emit_close_refuse(target, "S2", reason)
+        sys.stderr.write(
+            f"REFUSE({reason}) {target} reason=the attach receipt's "
+            "ownership leg must be exactly S2-O2, or "
+            "S2-O3(owner=<8 chars|unknown>,registry=<path>) with registry "
+            "equal to the receipt's path — the operator-asserted token is "
+            "recorded verbatim, never repaired\n")
+        return 4
+    # ── THE CLAIM ROW — key and id are a PAIR (a kv action carries the
+    #    RESOLVED id; the key alone is not an action), and a kv action
+    #    REQUIRES the executor's receipt.  The status follows the house
+    #    rule (`executor-receipted` when a repair receipt is supplied,
+    #    else `pending-executor`) — but the no-receipt branch is refused
+    #    here, so `pending-executor` is unreachable on this path.
+    key, row_id = claim_row_key, claim_row_id
+    if bool(key) != bool(row_id):
+        reason = ("claim-row-id-missing" if not row_id
+                  else "claim-row-key-missing")
+        emit_close_refuse(target, "S2", reason)
+        sys.stderr.write(
+            f"REFUSE({reason}) {target} reason=a kv action carries BOTH "
+            "the wt.claim.* meta_key and the RESOLVED "
+            "shared_context_metadata id — the executor cannot read "
+            "another lane's partition, so the id is an input, never a "
+            "lookup\n")
+        return 4
+    if key and not kv_receipt:
+        emit_close_refuse(target, "S2", "kv-receipt-required")
+        sys.stderr.write(
+            f"REFUSE(kv-receipt-required) {target} reason=a kv action is "
+            "recorded only with the executor's receipt (--kv-receipt "
+            "TOKEN) — the same rule the close path applies\n")
+        return 4
+    # ── THE UNFABRICATABLE ANCHOR — at least one artefact THIS mode
+    #    verified itself (realpath + sha256 computed here, never operator
+    #    input); a CLAIMED-but-absent artefact refuses.
+    evidence = evidence_dir_arg or os.path.join(
+        install_root, "data", "evidence",
+        "stage-tree-close-" + datetime.now(timezone.utc).strftime("%Y%m%d"))
+    out_dir = os.path.join(evidence, base)
+    anchors = []
+    attestation_path = None
+    for name, kind in (("close-receipt.json", "close-receipt"),
+                       ("s6-attestation.json", "s6-attestation")):
+        cand = os.path.join(out_dir, name)
+        if not os.path.isfile(cand):
+            continue
+        try:
+            with open(cand, "rb") as fh:
+                sha = hashlib.sha256(fh.read()).hexdigest()
+        except Exception:
+            sha = None
+        anchors.append({"kind": kind, "name": name, "path": cand,
+                        "realpath": os.path.realpath(cand), "sha256": sha})
+        if kind == "s6-attestation":
+            attestation_path = cand
+    tag = None
+    if attach_version:
+        tag = "v" + (attach_version[1:]
+                     if attach_version.startswith("v") else attach_version)
+        manifest = os.path.join(install_root, "releases", tag,
+                                "manifest.json")
+        if not os.path.isfile(manifest):
+            emit_close_refuse(target, "S6", "anchor-manifest-absent")
+            sys.stderr.write(
+                f"REFUSE(anchor-manifest-absent) {target} "
+                f"reason=the claimed --version {attach_version} names NO "
+                f"release manifest at {manifest} — a claimed-but-absent "
+                "artefact is never recorded\n")
+            return 4
+        try:
+            with open(manifest, "rb") as fh:
+                msha = hashlib.sha256(fh.read()).hexdigest()
+        except Exception:
+            msha = None
+        anchors.append({"kind": "release-manifest", "name": "manifest.json",
+                        "path": manifest,
+                        "realpath": os.path.realpath(manifest),
+                        "sha256": msha})
+    if not anchors:
+        emit_close_refuse(target, "S6", "anchor-absent")
+        sys.stderr.write(
+            f"REFUSE(anchor-absent) {target} reason=the attach receipt "
+            "must be anchored to at least one artefact the mode verified "
+            "itself — the close evidence under "
+            "<evidence-dir>/<tree-basename>/ and/or the release manifest "
+            "for --version; an unanchored receipt is the false evidence "
+            "this mode exists to prevent\n")
+        return 4
+    # ── THE KV ROW ACTION — recorded, NEVER executed (the executor stays
+    #    DB-free; the verb + seat are named so a reader knows the shape of
+    #    the execution that did NOT happen here).  The id is RESOLVED, so
+    #    the statement is the shape-B UPDATE itself (statement_kind=
+    #    retire-update) — never a SELECT+UPDATE concatenation.
+    actions = []
+    if key:
+        actions.append({
+            "key": key,
+            "partition": None,
+            "id": row_id,
+            "state_before": None,
+            "action": "retire-claim-row",
+            "statement": kv_shape_b_statement(key, row_id),
+            "statement_kind": "retire-update",
+            "resolution": None,
+            "followup_statement": None,
+            "executor": KV_RETIRE_VERB,
+            "seat": KV_RETIRE_SEAT,
+            "status": ("executor-receipted" if kv_receipt
+                       else "pending-executor"),
+            "gates": list(KV_RETIRE_GATES),
+            "receipt": kv_receipt or None,
+            "source": "operator-asserted",
+        })
+    head = attach_git_head or None
+    record = {
+        "schema": "stage-close-receipt-v1",
+        "record_kind": "attach-receipt",
+        "closed_at": None,
+        "rc": None,
+        "path": target,
+        "tree_realpath": os.path.realpath(target).rstrip("/"),
+        "version": attach_version or None,
+        "tag": tag,
+        "tip": head[:8] if head else None,
+        "git_head": head,
+        "git_dirty": None,
+        "dirty_paths": None,
+        "build_at": None,
+        "build_tool": None,
+        "binary_sha256": None,
+        "fe_sha256": None,
+        "rb_source": None,
+        "build_identity": build_identity(tag, {}),
+        "registry": {"before": None, "after": None},
+        "attestation": attestation_path,
+        "evidence_dir": evidence,
+        "anchors": anchors,
+        "kv_actions": actions,
+        "kv_receipt": kv_receipt or None,
+        "kv_retire_verification": "unverified",
+        "kv_retire_overdue": None,
+        "kv_retire_overdue_keys": [],
+        "kv_retire_reconciled_keys": [],
+        "ownership_leg": leg,
+        "ownership_leg_receipt": leg,
+        "ownership_leg_source": "operator-asserted",
+        "claim_row": ({"key": key, "id": row_id,
+                       "source": "operator-asserted"} if key else None),
+        "s2o3": {
+            "established": False,
+            "reason": "s2o3-not-consulted",
+            "guard": None,
+            "detail": {},
+        },
+        "operator_asserted": [name for name, value in (
+            ("claim_row.key", key),
+            ("claim_row.id", row_id),
+            ("ownership_leg", leg),
+            ("version", attach_version),
+            ("git_head", attach_git_head),
+        ) if value],
+        "script": attach_script_record(),
+    }
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+        tmp_path = os.path.join(out_dir, "attach-receipt.json.tmp")
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            json.dump(record, fh, indent=2)
+        os.replace(tmp_path, os.path.join(out_dir, "attach-receipt.json"))
+    except Exception as exc:
+        sys.stderr.write(
+            f"attach-record-unwritable: {out_dir} "
+            f"reason={_spacefree(str(exc))}\n")
+        emit_close_refuse(target, "S6", "attach-record-unwritable")
+        return 4
+    emit_close_line(
+        "wt-stage-attach: "
+        + " ".join(f"{k}={v}" for k, v in [
+            ("path", target),
+            ("record_kind", "attach-receipt"),
+            ("version", attach_version or "-"),
+            ("tag", tag or "-"),
+            ("git_head", head or "-"),
+            ("rc", "null"),
+            ("registry", "before:null,after:null"),
+            ("build-identity", "UNPROVEN"),
+            ("ownership-leg", leg),
+            ("claim-row", key or "-"),
+            ("claim-row-id", row_id or "-"),
+            ("kv-receipt", kv_receipt or "-"),
+            ("anchors", str(len(anchors))),
+            ("evidence", evidence),
+        ]))
+    return 0
+
+
+#: THE ATTACH PATH dispatches BEFORE the close path: the attach mode writes
+#: evidence for an ALREADY-GONE tree and NEVER opens the close path.
+if attach_receipt:
+    sys.exit(attach_mode())
 
 if close_path:
     sys.exit(close_mode())

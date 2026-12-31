@@ -110,9 +110,12 @@ LIVE_SHAPED_ROOTS = tuple(
 
 #: the flags whose NEXT argument is a path the guard inspects
 #: (--evidence-dir is the S6 attestation evidence dir, 2026-12-21 — the same
-#: escape-guard coverage: an evidence dir must never resolve live-shaped)
+#: escape-guard coverage: an evidence dir must never resolve live-shaped.
+#: --attach-receipt is the receipt-attach mode's target path (v0.33.6
+#: item-2a) — a synthetic test must never point it at a live-shaped root
+#: either; the mode only READS it, but the guard is cheaper than trust)
 _PATH_FLAGS = ("--repo", "--install-root", "--proc-root", "--census",
-               "--evidence-dir")
+               "--evidence-dir", "--attach-receipt")
 
 
 def _assert_not_live_shaped(args):
@@ -3847,3 +3850,304 @@ def test_close_attestation_build_identity_is_the_computed_value_not_the_default(
     assert rec["build_identity"] == "PROVEN", rec
     # the two records are ONE resolution — the receipt READS the attestation
     assert rec["build_identity"] == att["build_identity"], (att, rec)
+
+
+# --------------------------------------------------------------------------
+# THE RECEIPT-ATTACH MODE (--attach-receipt, v0.33.6 item-2a)
+# --------------------------------------------------------------------------
+#
+# A close receipt can only be written BY the close (--close refuses a
+# de-registered tree long before its receipt write), so a tree removed by
+# another lane — or whose close was interrupted — leaves NO machine receipt.
+# The attach mode writes that evidence as a DISTINCT RECORD KIND: file
+# `attach-receipt.json`, stdout token `wt-stage-attach:`,
+# `record_kind: "attach-receipt"`, and the rc / closed_at / registry nulls.
+# The close receipt stays EXACTLY what it was — that is the non-regression
+# proof that the two record kinds stay distinct.
+
+def _attach_install_root(fr, tmp_path, name, *, with_manifest=True,
+                         tag="v9.9.6"):
+    """A throwaway install root; `with_manifest` mints the release manifest
+    that anchors a `--version` claim (`releases/<tag>/manifest.json`)."""
+    root = base_dir(fr, tmp_path, name)
+    write_state(root, state_json("v9.9.9", "v9.9.7", [commit_ev()]))
+    if with_manifest:
+        os.makedirs(os.path.join(root, "releases", tag), exist_ok=True)
+        with open(os.path.join(root, "releases", tag, "manifest.json"),
+                  "w") as f:
+            json.dump({"binary_sha256": "e" * 64}, f)
+    return root
+
+
+def _attach_args(fr, tmp_path, gone, *, install=None, ev=None, leg=None,
+                 key=None, row_id=None, kv=None, version=None, head=None):
+    """The attach invocation.  `leg=None` OMITS the flag entirely (so the
+    empty-token case is driven with leg="", not with a missing flag)."""
+    args = ["--repo", fr["src"], "--install-root",
+            install or _attach_install_root(fr, tmp_path, "install-attach"),
+            "--attach-receipt", gone, "--evidence-dir", ev]
+    if leg is not None:
+        args += ["--ownership-leg", leg]
+    if key is not None:
+        args += ["--claim-row-key", key]
+    if row_id is not None:
+        args += ["--claim-row-id", row_id]
+    if kv is not None:
+        args += ["--kv-receipt", kv]
+    if version is not None:
+        args += ["--version", version]
+    if head is not None:
+        args += ["--git-head", head]
+    return args
+
+
+def test_attach_mode_writes_a_distinct_attach_receipt_for_an_unregistered_tree(
+        fixture_repo, tmp_path):
+    """(1) THE ATTACH MODE WORKS ON A GONE, UNREGISTERED TREE — rc=0, and
+    the record it writes is a DISTINCT kind: `attach-receipt.json` (never a
+    close receipt), `record_kind: attach-receipt`, the schema string
+    reused, rc / closed_at / registry NULL, and `script.mode == "attach"`."""
+    fr = fixture_repo
+    gone = os.path.join(str(tmp_path), "wt-stage-v9.9.6-attach-gone")
+    assert gone not in git("worktree", "list", "--porcelain", cwd=fr["src"])
+    ev = os.path.join(str(tmp_path), "ev-attach")
+    args = _attach_args(fr, tmp_path, gone, ev=ev, leg="S2-O2",
+                        key="wt.claim.cut-lane", row_id="424242",
+                        kv="rl-attach-1", version="9.9.6")
+    r = run(*args)
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    out_dir = os.path.join(ev, os.path.basename(gone))
+    rec_path = os.path.join(out_dir, "attach-receipt.json")
+    assert os.path.isfile(rec_path), sorted(os.listdir(out_dir))
+    with open(rec_path, encoding="utf-8") as f:
+        rec = json.load(f)
+    assert rec["record_kind"] == "attach-receipt", rec
+    assert rec["schema"] == "stage-close-receipt-v1", rec
+    assert rec["rc"] is None, rec
+    assert rec["closed_at"] is None, rec
+    assert rec["registry"] == {"before": None, "after": None}, rec
+    assert rec["script"]["mode"] == "attach", rec["script"]
+    assert rec["script"]["path"] == SCRIPT, rec["script"]
+    assert rec["script"]["sha256"] == hashlib.sha256(
+        open(SCRIPT, "rb").read()).hexdigest(), rec["script"]
+    # NEVER a close receipt in the attach record's own directory
+    assert not os.path.exists(os.path.join(out_dir, "close-receipt.json"))
+    # the mode removes nothing and the tree was never touched
+    assert not os.path.exists(gone)
+
+
+def test_attach_mode_refuses_an_empty_unknown_or_malformed_ownership_leg(
+        fixture_repo, tmp_path):
+    """(2) An empty, unknown or malformed `--ownership-leg` REFUSES (rc=4,
+    the house refusal line, NOTHING written).  The owner must be exactly 8
+    chars or the literal `unknown`, and the leg's registry must equal the
+    receipt's path — the emitter's own shapes, nothing else."""
+    fr = fixture_repo
+    gone = os.path.join(str(tmp_path), "wt-stage-v9.9.6-attach-leg")
+    ev = os.path.join(str(tmp_path), "ev-attach-leg")
+    rec_path = os.path.join(ev, os.path.basename(gone), "attach-receipt.json")
+    for label, leg in (
+            ("empty", ""),
+            ("unknown-token", "S9-NOPE"),
+            ("short-owner", "S2-O3(owner=abc,registry=%s)" % gone),
+            ("wrong-registry",
+             "S2-O3(owner=a1b2c3d4,registry=/elsewhere/tree)"),
+    ):
+        args = _attach_args(fr, tmp_path, gone, ev=ev, leg=leg,
+                            key="wt.claim.cut-lane", row_id="424242",
+                            kv="rl-x", version="9.9.6")
+        r = run(*args)
+        assert r.returncode == 4, (label, r.stdout, r.stderr)
+        assert not os.path.exists(rec_path), label
+        refused = [ln for ln in r.stdout.splitlines()
+                   if ln.startswith("wt-stage-refuse:")]
+        assert len(refused) == 1, (label, r.stdout)
+
+
+def test_attach_mode_refuses_a_missing_claim_row_id(fixture_repo, tmp_path):
+    """(3) A kv action whose RESOLVED row id is missing REFUSES (rc=4,
+    NOTHING written) — the key alone is not an action; and the mirror
+    (an id without its key) refuses the same way."""
+    fr = fixture_repo
+    gone = os.path.join(str(tmp_path), "wt-stage-v9.9.6-attach-rowid")
+    ev = os.path.join(str(tmp_path), "ev-attach-rowid")
+    rec_path = os.path.join(ev, os.path.basename(gone), "attach-receipt.json")
+    args = _attach_args(fr, tmp_path, gone, ev=ev, leg="S2-O2",
+                        key="wt.claim.cut-lane", kv="rl-x", version="9.9.6")
+    r = run(*args)
+    assert r.returncode == 4, (r.stdout, r.stderr)
+    assert not os.path.exists(rec_path)
+    assert "wt-stage-refuse:" in r.stdout, r.stdout
+    args2 = _attach_args(fr, tmp_path, gone, ev=ev, leg="S2-O2",
+                         row_id="424242", kv="rl-x", version="9.9.6")
+    r2 = run(*args2)
+    assert r2.returncode == 4, (r2.stdout, r2.stderr)
+    assert not os.path.exists(rec_path)
+
+
+def test_attach_mode_refuses_a_claimed_but_absent_anchor_artefact(
+        fixture_repo, tmp_path):
+    """(4) A `--version` whose release manifest does not exist is a
+    CLAIMED-BUT-ABSENT artefact: refuse (rc=4), NOTHING written.  And an
+    invocation with NO anchor at all (an empty evidence dir and no
+    --version) refuses the same way."""
+    fr = fixture_repo
+    gone = os.path.join(str(tmp_path), "wt-stage-v9.9.6-attach-anchor")
+    ev = os.path.join(str(tmp_path), "ev-attach-anchor")
+    rec_path = os.path.join(ev, os.path.basename(gone), "attach-receipt.json")
+    bare_root = _attach_install_root(fr, tmp_path, "install-attach-bare",
+                                     with_manifest=False)
+    args = _attach_args(fr, tmp_path, gone, install=bare_root, ev=ev,
+                        leg="S2-O2", key="wt.claim.cut-lane", row_id="424242",
+                        kv="rl-x", version="9.9.6")
+    r = run(*args)
+    assert r.returncode == 4, (r.stdout, r.stderr)
+    assert not os.path.exists(rec_path)
+    assert "anchor-manifest-absent" in r.stdout, r.stdout
+    args2 = _attach_args(fr, tmp_path, gone, install=bare_root, ev=ev,
+                         leg="S2-O2", key="wt.claim.cut-lane",
+                         row_id="424242", kv="rl-x")
+    r2 = run(*args2)
+    assert r2.returncode == 4, (r2.stdout, r2.stderr)
+    assert not os.path.exists(rec_path)
+    assert "anchor-absent" in r2.stdout, r2.stdout
+
+
+def test_attach_stdout_token_is_attach_and_never_the_close_token(
+        fixture_repo, tmp_path):
+    """(5) The success signal is ONE `wt-stage-attach:` line — never a
+    `wt-stage-close:` line, never the refusal token."""
+    fr = fixture_repo
+    gone = os.path.join(str(tmp_path), "wt-stage-v9.9.6-attach-token")
+    ev = os.path.join(str(tmp_path), "ev-attach-token")
+    args = _attach_args(fr, tmp_path, gone, ev=ev, leg="S2-O2",
+                        key="wt.claim.cut-lane", row_id="424242",
+                        kv="rl-x", version="9.9.6")
+    r = run(*args)
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    attach_lines = [ln for ln in r.stdout.splitlines()
+                    if ln.startswith("wt-stage-attach:")]
+    assert len(attach_lines) == 1, r.stdout
+    close_lines = [ln for ln in r.stdout.splitlines()
+                   if ln.startswith("wt-stage-close:")]
+    assert close_lines == [], r.stdout
+    assert "wt-stage-close:" not in r.stdout, r.stdout
+    assert "wt-stage-refuse:" not in r.stdout, r.stdout
+
+
+def test_attach_kv_action_carries_the_row_id_and_the_shape_b_statement(
+        fixture_repo, tmp_path):
+    """(6) The recorded kv action carries the SUPPLIED row id and the
+    shape-B statement (the RESOLVED-id form — the UPDATE, not the SELECT)
+    with status=executor-receipted and the receipt token verbatim; the
+    operator-supplied values are labelled as ASSERTIONS, not provenance."""
+    fr = fixture_repo
+    gone = os.path.join(str(tmp_path), "wt-stage-v9.9.6-attach-kv")
+    ev = os.path.join(str(tmp_path), "ev-attach-kv")
+    args = _attach_args(fr, tmp_path, gone, ev=ev, leg="S2-O2",
+                        key="wt.claim.cut-lane", row_id="424242",
+                        kv="rl-42", version="9.9.6")
+    r = run(*args)
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    with open(os.path.join(ev, os.path.basename(gone),
+                           "attach-receipt.json"), encoding="utf-8") as f:
+        rec = json.load(f)
+    assert len(rec["kv_actions"]) == 1, rec
+    action = rec["kv_actions"][0]
+    assert action["key"] == "wt.claim.cut-lane", action
+    assert action["id"] == "424242", action
+    assert action["statement"] == (
+        "UPDATE shared_context_metadata SET meta_value = "
+        "jsonb_set(meta_value,'{state}','\"retired\"') "
+        "WHERE id = 424242 AND meta_key = 'wt.claim.cut-lane';"), action
+    assert action["statement_kind"] == "retire-update", action
+    assert action["status"] == "executor-receipted", action
+    assert action["receipt"] == "rl-42", action
+    assert action["executor"] == "ens_db_repair_execute", action
+    assert action["seat"] == "maintenancer", action
+    assert rec["kv_receipt"] == "rl-42", rec
+    assert rec["claim_row"] == {"key": "wt.claim.cut-lane",
+                                "id": "424242",
+                                "source": "operator-asserted"}, rec
+    assert rec["ownership_leg_source"] == "operator-asserted", rec
+    assert "claim_row.key" in rec["operator_asserted"], rec
+    assert "ownership_leg" in rec["operator_asserted"], rec
+
+
+def test_attach_kv_action_without_a_kv_receipt_refuses(fixture_repo, tmp_path):
+    """(7) A kv action WITHOUT `--kv-receipt` REFUSES (rc=4, NOTHING
+    written) — the receipt cannot record a pending executor action."""
+    fr = fixture_repo
+    gone = os.path.join(str(tmp_path), "wt-stage-v9.9.6-attach-nokv")
+    ev = os.path.join(str(tmp_path), "ev-attach-nokv")
+    rec_path = os.path.join(ev, os.path.basename(gone), "attach-receipt.json")
+    args = _attach_args(fr, tmp_path, gone, ev=ev, leg="S2-O2",
+                        key="wt.claim.cut-lane", row_id="424242",
+                        version="9.9.6")
+    r = run(*args)
+    assert r.returncode == 4, (r.stdout, r.stderr)
+    assert not os.path.exists(rec_path)
+    assert "kv-receipt-required" in r.stdout, r.stdout
+
+
+def test_attach_accepts_the_owner_unknown_token_the_emitter_produces(
+        fixture_repo, tmp_path):
+    """(8) `owner=unknown` is ACCEPTED — the token the close emitter itself
+    produces (`owner[:8] or 'unknown'`).  The S2-O3 token is recorded
+    VERBATIM while `s2o3` stays the not-consulted record: the per-leg
+    detail cannot be re-verified against a gone tree."""
+    fr = fixture_repo
+    gone = os.path.join(str(tmp_path), "wt-stage-v9.9.6-attach-unknown")
+    ev = os.path.join(str(tmp_path), "ev-attach-unknown")
+    leg = "S2-O3(owner=unknown,registry=%s)" % gone
+    args = _attach_args(fr, tmp_path, gone, ev=ev, leg=leg,
+                        key="wt.claim.cut-lane", row_id="424242",
+                        kv="rl-x", version="9.9.6")
+    r = run(*args)
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    with open(os.path.join(ev, os.path.basename(gone),
+                           "attach-receipt.json"), encoding="utf-8") as f:
+        rec = json.load(f)
+    assert rec["ownership_leg"] == leg, rec
+    assert rec["s2o3"] == {"established": False,
+                           "reason": "s2o3-not-consulted",
+                           "guard": None, "detail": {}}, rec
+    # the 8-char owner form the emitter produces for a RESOLVED creator
+    gone2 = os.path.join(str(tmp_path), "wt-stage-v9.9.6-attach-owner8")
+    ev2 = os.path.join(str(tmp_path), "ev-attach-owner8")
+    leg2 = "S2-O3(owner=a1b2c3d4,registry=%s)" % gone2
+    args2 = _attach_args(fr, tmp_path, gone2, ev=ev2, leg=leg2,
+                         key="wt.claim.cut-lane", row_id="424242",
+                         kv="rl-x", version="9.9.6")
+    r2 = run(*args2)
+    assert r2.returncode == 0, (r2.stdout, r2.stderr)
+    with open(os.path.join(ev2, os.path.basename(gone2),
+                           "attach-receipt.json"), encoding="utf-8") as f:
+        rec2 = json.load(f)
+    assert rec2["ownership_leg"] == leg2, rec2
+
+
+def test_close_receipt_script_gains_mode_close_and_the_close_shape_is_unchanged(
+        fixture_repo, tmp_path):
+    """THE NON-REGRESSION PROOF: the close path's OWN receipt keeps its
+    shape — schema, rc==0, registry.after == registry.before - 1 — and its
+    `script` dict gains ONLY `mode: "close"` (path + sha256 unchanged, the
+    attestation record untouched, no record_kind marker)."""
+    fr = fixture_repo
+    inst = _identity_install_root(fr, tmp_path, "install-close-mode",
+                                  "f" * 64)
+    att, rec = _identity_close(fr, tmp_path,
+                               "wt-stage-v9.9.6-close-mode", inst, "f" * 64)
+    assert rec["schema"] == "stage-close-receipt-v1", rec
+    assert rec["rc"] == 0, rec
+    assert rec["registry"]["after"] == rec["registry"]["before"] - 1, rec
+    assert rec["script"]["mode"] == "close", rec["script"]
+    assert rec["script"]["path"] == SCRIPT, rec["script"]
+    assert rec["script"]["sha256"] == hashlib.sha256(
+        open(SCRIPT, "rb").read()).hexdigest(), rec["script"]
+    assert set(rec["script"].keys()) == {"path", "sha256", "mode"}, rec
+    # the close receipt carries NO attach marker — the record kinds stay
+    # distinct
+    assert "record_kind" not in rec, sorted(rec.keys())
+    # the S6 ATTESTATION's script dict is unchanged ({path, sha256})
+    assert set(att["script"].keys()) == {"path", "sha256"}, att["script"]
