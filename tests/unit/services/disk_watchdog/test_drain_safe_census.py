@@ -368,6 +368,7 @@ def test_the_default_is_inert(engine, monkeypatch):
     notice says so — the census is never pointed at an implicit repo."""
     svc = _service(engine, job_service=FakeJobQueueService(), live_rows=[])
     assert not str(getattr(svc.config, "stage_tree_repo", "") or "")
+    monkeypatch.delenv("ENSEMBLE_STAGE_TREE_REPO", raising=False)
 
     def _boom(*_a, **_k):
         raise AssertionError("the census ran with the managed key UNSET")

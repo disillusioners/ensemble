@@ -296,7 +296,7 @@ def _code_without_comments(source: str) -> str:
 
 
 @pytest.mark.asyncio
-async def test_pin1a_no_rendered_notice_body_carries_a_fake_zero(engine):
+async def test_pin1a_no_rendered_notice_body_carries_a_fake_zero(engine, monkeypatch):
     """Every notice the service renders in the pinned scenarios carries
     NO ``0.0000``/``0B`` pair — the fake zero is GONE."""
     svc = _service(engine)
@@ -309,6 +309,7 @@ async def test_pin1a_no_rendered_notice_body_carries_a_fake_zero(engine):
     # (2) the on-loop hand-off FAILURE notice (NOT a disk reading)
     await svc._alert_handoff_failure(RuntimeError("boom"))
     # (3) the census DISABLED notice (a CONFIG state, not a reading)
+    monkeypatch.delenv("ENSEMBLE_STAGE_TREE_REPO", raising=False)
     svc._notice_stage_tree_disabled()
     await _drain(svc)
     # (4) a MEASUREMENT-BEARING notice (the sampler's real reading)
@@ -367,11 +368,12 @@ def test_pin1b_no_package_file_holds_the_literal_fake_zero_placeholders():
 
 
 @pytest.mark.asyncio
-async def test_pin2a_the_census_disabled_notice_is_untouched(engine):
+async def test_pin2a_the_census_disabled_notice_is_untouched(engine, monkeypatch):
     """The DISABLED-census notice keeps its text / severity / alert key
     / once-per-arm cadence and now carries the NO-MEASUREMENT line."""
     svc = _service(engine)
     svc.bind_loop(asyncio.get_running_loop())
+    monkeypatch.delenv("ENSEMBLE_STAGE_TREE_REPO", raising=False)
 
     svc._notice_stage_tree_disabled()
     await _drain(svc)
