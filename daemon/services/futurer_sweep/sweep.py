@@ -27,6 +27,10 @@ _INGESTED_BATCHES: set[str] = set()
 # Bounded scan limit for DONE consult batches (newest-completed first).
 INGEST_SCAN_LIMIT = 500
 
+# Bounded presentation of the census reasons in the tick detail.
+MAX_CENSUS_REASONS = 3
+MAX_CENSUS_REASON_CHARS = 120
+
 
 @dataclass(frozen=True)
 class SweepStatus:
@@ -59,6 +63,31 @@ def _utc_hour_id(now: datetime | None = None) -> str:
 def _utc_now_iso(now: datetime | None = None) -> str:
     moment = now or datetime.now(timezone.utc)
     return moment.isoformat()
+
+
+def _census_reasons(census: Any) -> list[str]:
+    """The per-source REASON a census could not produce a denominator.
+
+    The disposition names the CLASS of unknown; the per-source reason — a
+    capped board page, a failed scope probe — lives only on the read.
+    Without it an operator sees THAT the sweep is dark and never WHY, and
+    the 200-item cap is now REACHABLE (the board read is unbound), so the
+    sweep goes dark exactly when the board is busiest.  Deduped,
+    order-preserving and bounded so the detail stays ONE short clause.
+    """
+    reasons: list[str] = []
+    for read in census or []:
+        error = getattr(read, "error", None)
+        if not error:
+            continue
+        text = " ".join(str(error).split())
+        if not text:
+            continue
+        if len(text) > MAX_CENSUS_REASON_CHARS:
+            text = text[:MAX_CENSUS_REASON_CHARS] + "..."
+        if text not in reasons:
+            reasons.append(text)
+    return reasons[:MAX_CENSUS_REASONS]
 
 
 async def run_tick(manager: Any, *, now: datetime | None = None) -> SweepStatus:
@@ -305,6 +334,11 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
     selection = select_subjects(sources)
     subjects = list(selection.subjects or [])
     disposition = selection.disposition
+    # The CENSUS REASON(S): the disposition names the CLASS of unknown and
+    # the reason names the CAUSE.  Carried into the detail on BOTH paths
+    # so an unreadable read is DIAGNOSABLE from the tick's own output.
+    reasons = _census_reasons(getattr(selection, "census", None))
+    reasons_clause = ("; reasons=%s" % ", ".join(reasons)) if reasons else ""
     if not subjects:
         # The BARE "no subjects selected" is reserved for a disposition of
         # None; a named disposition is carried VERBATIM so the tick never
@@ -314,6 +348,7 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
             if disposition is None
             else "no subjects selected; disposition=%s" % disposition
         )
+        detail = "%s%s" % (detail, reasons_clause)
         return SweepStatus(
             status="NO_SUBJECTS",
             detail=detail,
@@ -349,6 +384,7 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
     detail = "consult=%s" % (consult_status or "unknown")
     if disposition is not None:
         detail = "%s; disposition=%s" % (detail, disposition)
+    detail = "%s%s" % (detail, reasons_clause)
     return SweepStatus(
         status="DISPATCH_SCHEDULED",
         detail=detail,
