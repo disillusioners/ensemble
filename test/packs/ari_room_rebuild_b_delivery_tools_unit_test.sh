@@ -12,8 +12,8 @@
 #   tests/unit/tools/test_instance_auto_join.py                       (all)
 #   tests/unit/services/futurer_sweep/test_delivery.py                (all)
 #   tests/unit/services/futurer_sweep/test_sweep_tick.py              (all)
-#   Total: 168 nodes (test_instance_auto_join.py contributes 168 of its
-#   169; test_spawn_site_enumeration is a PRE-EXISTING base red — one of
+#   Total: 174 nodes (test_instance_auto_join.py contributes 19 of its
+#   20; test_spawn_site_enumeration is a PRE-EXISTING base red — one of
 #   the lane's five accepted base reds — and is deselected so this gate
 #   is green. The test itself remains in the file and is reported as a
 #   base red in PACKS.md.)
@@ -25,7 +25,7 @@
 set -u
 
 PACK_NAME="ari_room_rebuild_b_delivery_tools_unit_test"
-EXPECTED_NODES=168
+EXPECTED_NODES=174
 
 echo "=== Test Pack: ${PACK_NAME} ==="
 
