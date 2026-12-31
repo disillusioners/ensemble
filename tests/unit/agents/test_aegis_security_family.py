@@ -2988,6 +2988,14 @@ while [ $# -gt 0 ]; do
         *) shift ;;
     esac
 done
+# The marker (opt-in: STUB_CURL_MARKER unset => no marker at all) is written
+# as the stub's FIRST executable action, BEFORE the STUB_CURL_SLEEP sleep.
+# Its existence therefore proves the install already REACHED the fetch: the
+# lock nonce is assigned, the staging root is assigned, nothing is promoted
+# yet and the shell is EXECUTING an already-parsed statement.
+if [ -n "${STUB_CURL_MARKER:-}" ]; then
+    : > "$STUB_CURL_MARKER"
+fi
 if [ -n "${STUB_CURL_SLEEP:-}" ]; then
     sleep "$STUB_CURL_SLEEP"
 fi
@@ -3132,6 +3140,10 @@ def _install_fixture(
     env["TMPDIR"] = str(roots["tmp"])
     env["STUB_CURL_MODE"] = mode
     env["STUB_CURL_BODY"] = str(body_path)
+    # The fetch marker is opt-in per leg: the stub only writes it when the
+    # leg sets STUB_CURL_MARKER, so an inherited value must not leak into
+    # the legs that reuse the stub.
+    env.pop("STUB_CURL_MARKER", None)
     if sleep_secs:
         env["STUB_CURL_SLEEP"] = sleep_secs
     for _k in [k for k in env if k.startswith("POSTGRES_")]:
@@ -3234,6 +3246,28 @@ def _wait_for_owner_record(lock_dir: Path, timeout: float = 20.0) -> bool:
             fields = owner.read_text(encoding="utf-8").split()
             if len(fields) >= 2:
                 return True
+        time.sleep(0.02)
+    return False
+
+
+def _wait_for_stub_marker(marker: Path, timeout: float = 20.0) -> bool:
+    """Wait until the stub curl has reached its FIRST executable action.
+
+    WHY: the owner record is written BEFORE the install assigns the lock
+    nonce and long before the fetch, so a signal that lands right after the
+    owner record can hit the shell at a command boundary — the ownership
+    check then refuses the release (the lock survives) or the deferred-trap
+    machinery mis-parses the trap action (the child exits 2 instead of
+    130/143). The stub curl's marker is written only once the install is
+    already EXECUTING the fetch: the nonce IS assigned, the staging root IS
+    assigned, nothing is promoted yet and the shell is running a fully
+    parsed statement. The marker is the fixture's own channel (the stub
+    writes it), so nothing outside the fixture is involved.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if marker.exists():
+            return True
         time.sleep(0.02)
     return False
 
@@ -3433,10 +3467,20 @@ class TestFinalRoundSignalTermination:
         import signal as signal_mod
 
         fixture = _install_fixture(tmp_path, "cracker", tag="S", sleep_secs="8")
+        # The marker lives under the fixture root: unique per test AND per
+        # parametrisation. It is handed to the child through the fixture's own
+        # env channel (the stub curl writes it), so the signal leg can wait
+        # for the install to reach the fetch before it signals.
+        marker = fixture["root"] / "fetch-reached.marker"
+        fixture["env"]["STUB_CURL_MARKER"] = str(marker)
         proc = _start_install(shell, "cracker", fixture)
         assert _wait_for_owner_record(fixture["lock_dir"]), (
             "the install never took the lock (or never recorded its "
             "ownership) — the signal leg cannot discriminate"
+        )
+        assert _wait_for_stub_marker(marker), (
+            "the install never reached the fetch — the signal leg cannot "
+            "discriminate the handler's behaviour before the fetch"
         )
         os.killpg(os.getpgid(proc.pid), getattr(signal_mod, signal_name))
         out, err = proc.communicate(timeout=60)
