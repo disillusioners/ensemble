@@ -89,6 +89,11 @@ The sha256 pins are **mandatory**: fill them from the vendor's signed checksum m
 
 ```sh
 STAGE="$(mktemp -d)"
+# The release is OWNERSHIP-CHECKED: it removes ONLY the lock this run owns
+# — the owner record's nonce must match the nonce this run minted. A lock
+# whose owner record is ABSENT is released only while the lock dir is still
+# the one this run created (its inode and mtime unchanged since the mkdir).
+# A foreign owner's lock is left INTACT and reported.
 trap 'rm -rf "$STAGE"; aegis_release_install_lock' EXIT INT TERM
 curl -fsSL -o "$STAGE/hashcat.7z" "$HASHCAT_URL"
 # sha256 gate BEFORE any promotion — mismatch aborts, deletes, promotes nothing
@@ -123,6 +128,11 @@ mv "$TMPCFG" "$AEGIS_CONFIG_HOME/credential-bench.env" || {
     exit 1
 }
 trap - EXIT
+# The release removes ONLY the lock this run owns: the owner record's nonce
+# must match the nonce this run minted, and a lock with no owner record is
+# released only while the lock dir is still the one this run created (its
+# inode and mtime unchanged since the mkdir). A foreign owner's lock is
+# left INTACT and reported.
 aegis_release_install_lock
 ```
 
@@ -131,6 +141,8 @@ The probe-visible config is written **only after** verify passes — a config wr
 ### Step 5 — Attempt cap + lock lifecycle
 
 Self-heal runs at most **TWICE per session**; beyond the cap the cold path stops attempting and reports. The install lock is directory-based and released on **every** exit path — success, verify failure, checksum mismatch — via the trap above. A lock older than the staleness window is treated as abandoned and cleared.
+
+The release is **ownership-checked and never removes a foreign lock**. It has exactly two branches: an owner record that is **present and complete** (`<pid> <nonce>`) is proof of ownership when its nonce matches the nonce this run minted — the minted nonce counts only when the record's pid is this run's pid; and an owner record that is **absent** releases the lock only while the lock directory is still the one this run created (its inode and mtime unchanged since the `mkdir` — the acquire → owner-write window). A **truncated** owner record, a foreign pid/nonce, and an absent record whose directory identity moved are all refused: the lock is left intact and reported (`WARN: install lock is owned by another run — left intact`). The owner record itself is written atomically (a temp file that is a sibling of the lock dir, renamed into it), so a truncated write is never read as "absent".
 
 ## Bench surface (run time — class (ii) only, synthetic corpora only)
 

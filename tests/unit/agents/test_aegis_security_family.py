@@ -3503,6 +3503,372 @@ class TestFinalRoundSignalTermination:
         )
 
 
+class TestFinalRoundInstallLockOwnershipProof:
+    """Item 04 — the install lock's ownership proof is settled BEFORE the
+    owner record becomes VISIBLE, and the release's two-branch ownership
+    test NEVER releases a foreign lock.
+
+    The acquire mints the nonce first, captures the lock dir's identity
+    (inode + mtime) at the moment its own mkdir wins, and assigns
+    ``_AEGIS_OWNED_NONCE`` BEFORE the owner record is written. The owner
+    record itself is written ATOMICALLY — into a temp file that is a
+    SIBLING of the lock dir, renamed into it — so "absent" and "complete"
+    are distinguishable and a truncated write is never read as "absent".
+
+    The release's ownership test has exactly TWO branches: a PRESENT and
+    COMPLETE record (the nonce must be ours; the minted nonce counts only
+    when the record's pid is ours too) and an ABSENT record (the lock
+    dir's current inode + mtime must still equal the pair captured at
+    mkdir-win time). Everything else REFUSES and leaves the lock intact.
+
+    The legs drive the SHIPPED library: they source it and call its own
+    functions, and they use PATH-shadowing stubs for the two externals the
+    lock path touches (``mv`` — the owner write's rename — and ``stat`` —
+    the identity capture). No fixture of the v0.33.5 lane is modified.
+    """
+
+    # The stub mv that never lands: the owner record stays ABSENT, which is
+    # exactly the state the acquire -> owner-write window leaves behind.
+    _STUB_MV_FAIL = """#!/bin/sh
+# stub mv — the owner write NEVER lands: the owner record stays ABSENT.
+exit 1
+"""
+
+    # The stub mv that BLOCKS: the acquire is held inside the acquire ->
+    # owner-write window (the owner record is still ABSENT) until the leg
+    # signals it.
+    _STUB_MV_BLOCK = """#!/bin/sh
+# stub mv — the owner write BLOCKS: the acquire is held inside the
+# acquire -> owner-write window until the leg signals it.
+: > "${AEGIS_TEST_STUB_MARKER:-/nonexistent}"
+sleep 30
+exit 1
+"""
+
+    # The stub stat that FAILS: the identity capture yields an EMPTY pair.
+    _STUB_STAT_FAIL = """#!/bin/sh
+# stub stat — the identity stat FAILS: the captured pair stays EMPTY.
+exit 1
+"""
+
+    def _stub_dir(self, fixture: dict, tag: str, stubs: dict) -> Path:
+        """A PATH-shadowing stub dir — the stubs come FIRST in the PATH."""
+        d = fixture["root"] / f"stubs-{tag}"
+        d.mkdir(exist_ok=True)
+        for name, body in stubs.items():
+            _write_stub(d / name, body)
+        return d
+
+    def _env(self, fixture: dict, stub_dir: Path | None = None,
+             extra: dict | None = None) -> dict:
+        env = dict(fixture["env"])
+        if stub_dir is not None:
+            env["PATH"] = f"{stub_dir}:{env['PATH']}"
+        if extra:
+            env.update(extra)
+        return env
+
+    def _run(self, shell: str, fixture: dict, body: str, env: dict,
+             timeout: int = 60) -> subprocess.CompletedProcess:
+        """Run a shell snippet that SOURCES the library.
+
+        The lock functions are shell functions: the acquire and the release
+        must happen in the SAME shell, or the ownership proof this run
+        settled is not the one the release consults.
+        """
+        script = fixture["root"] / f"lock_probe-{Path(shell).name}.sh"
+        script.write_text('. "$1"\n' + body, encoding="utf-8")
+        return subprocess.run(
+            [shell, str(script), str(_lib_path("cracker"))],
+            capture_output=True, text=True, timeout=timeout,
+            env=env, cwd=str(fixture["root"]),
+        )
+
+    @staticmethod
+    def _field(stdout: str, name: str) -> str | None:
+        for line in stdout.splitlines():
+            if line.startswith(f"{name}="):
+                return line.split("=", 1)[1]
+        return None
+
+    @pytest.mark.parametrize("shell", FINAL_SHELLS, ids=["dash", "bash"])
+    def test_a_signal_in_the_owner_write_window_releases_the_owned_lock(
+        self, tmp_path, shell
+    ):
+        """A signal delivered BETWEEN the mkdir and the owner write must still
+        RELEASE the lock this run owns.
+
+        The old order wrote the owner record BEFORE it assigned the nonce, so
+        a signal in that window left the lock un-released: the release
+        compared the lock's nonce against an unset nonce and refused ("owned
+        by another run"). The proof is now settled before the record becomes
+        visible, so the release in that window finds the lock dir still
+        provably the one this run created and removes it."""
+        import signal as signal_mod
+
+        fixture = _install_fixture(tmp_path, "cracker", tag="W")
+        stub_dir = self._stub_dir(fixture, "block", {"mv": self._STUB_MV_BLOCK})
+        marker = fixture["root"] / "owner-write.marker"
+        env = self._env(fixture, stub_dir, {"AEGIS_TEST_STUB_MARKER": str(marker)})
+        script = fixture["root"] / f"window_probe-{Path(shell).name}.sh"
+        script.write_text(
+            '. "$1"\n'
+            "trap 'aegis_install_signal TERM' TERM\n"
+            "aegis_acquire_install_lock\n"
+            'echo "ACQUIRE-RC=$?"\n',
+            encoding="utf-8",
+        )
+        proc = subprocess.Popen(
+            [shell, str(script), str(_lib_path("cracker"))],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            env=env, cwd=str(fixture["root"]), start_new_session=True,
+        )
+        try:
+            assert _wait_for(marker, timeout=20.0), (
+                "the acquire never reached the owner write — the window leg "
+                "cannot discriminate"
+            )
+            os.killpg(os.getpgid(proc.pid), signal_mod.SIGTERM)
+            out, err = proc.communicate(timeout=60)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=30)
+        assert proc.returncode == 143, (
+            f"the install did not terminate with the signal's status "
+            f"(expected 143): rc={proc.returncode} stdout={out!r} stderr={err!r}"
+        )
+        assert not fixture["lock_dir"].exists(), (
+            "the signal in the owner-write window left the install lock behind "
+            "— the owned lock was not released"
+        )
+        assert "left intact" not in out, (
+            f"the release refused the lock this run owns: stdout={out!r}"
+        )
+
+    @pytest.mark.parametrize("shell", FINAL_SHELLS, ids=["dash", "bash"])
+    def test_a_foreign_lock_is_never_released(self, tmp_path, shell):
+        """A FOREIGN owner's lock is NEVER released — and the minted nonce does
+        not buy a foreign record the right to be removed."""
+        fixture = _install_fixture(tmp_path, "cracker", tag="F")
+        lock = fixture["lock_dir"]
+        lock.mkdir(parents=True, exist_ok=True)
+        # (i) a foreign pid AND a foreign nonce
+        (lock / "owner").write_text(
+            "99999999 foreign-nonce-from-another-run\n", encoding="utf-8"
+        )
+        result = self._run(
+            shell, fixture, "aegis_release_install_lock\n", self._env(fixture)
+        )
+        assert lock.is_dir(), (
+            "the release REMOVED a lock owned by another run — the release is "
+            "not ownership-checked"
+        )
+        assert "left intact" in result.stdout, (
+            f"the refusal was not reported: stdout={result.stdout!r}"
+        )
+        # (ii) OUR minted nonce carried by a FOREIGN pid — the minted nonce
+        # counts only when the record's pid is this run's pid
+        (lock / "owner").write_text("99999999 our-minted-nonce\n", encoding="utf-8")
+        result = self._run(
+            shell, fixture,
+            '_AEGIS_MINTED_NONCE="our-minted-nonce"\n'
+            'aegis_release_install_lock\n',
+            self._env(fixture),
+        )
+        assert lock.is_dir(), (
+            "the release REMOVED a lock whose owner record carries our minted "
+            "nonce but a FOREIGN pid"
+        )
+        assert (lock / "owner").read_text(encoding="utf-8") == (
+            "99999999 our-minted-nonce\n"
+        ), "the foreign lock's owner record was rewritten"
+
+    @pytest.mark.parametrize("shell", FINAL_SHELLS, ids=["dash", "bash"])
+    def test_a_truncated_owner_record_is_refused(self, tmp_path, shell):
+        """A TRUNCATED owner record is NOT proof of ownership: the release
+        refuses and leaves the lock INTACT.
+
+        Two truncation shapes are exercised: the nonce never landed (the
+        record is the pid alone) and the terminating newline never landed
+        (the record carries the nonce but is UNTERMINATED). The second shape
+        carries the nonce THIS run owns, so a reader that accepted an
+        unterminated record would remove the lock."""
+        fixture = _install_fixture(tmp_path, "cracker", tag="T")
+        lock = fixture["lock_dir"]
+        lock.mkdir(parents=True, exist_ok=True)
+        body = (
+            '_AEGIS_OWNED_NONCE="our-minted-nonce"\n'
+            "aegis_release_install_lock\n"
+        )
+        # (i) the pid alone — the nonce never landed
+        (lock / "owner").write_text("99999999\n", encoding="utf-8")
+        result = self._run(shell, fixture, body, self._env(fixture))
+        assert lock.is_dir(), (
+            "the release REMOVED a lock whose owner record is truncated"
+        )
+        assert "left intact" in result.stdout, (
+            f"the refusal was not reported: stdout={result.stdout!r}"
+        )
+        # (ii) the nonce landed but the terminating newline did not
+        (lock / "owner").write_text("99999999 our-minted-nonce", encoding="utf-8")
+        result = self._run(shell, fixture, body, self._env(fixture))
+        assert lock.is_dir(), (
+            "the release REMOVED a lock whose owner record was never terminated"
+        )
+        assert "left intact" in result.stdout, (
+            f"the refusal was not reported: stdout={result.stdout!r}"
+        )
+
+    @pytest.mark.parametrize("shell", FINAL_SHELLS, ids=["dash", "bash"])
+    def test_an_absent_owner_record_with_a_changed_identity_is_refused(
+        self, tmp_path, shell
+    ):
+        """An ABSENT owner record is released ONLY while the lock dir is still
+        the one this run created: its inode and mtime must still equal the
+        pair captured at mkdir-win time."""
+        fixture = _install_fixture(tmp_path, "cracker", tag="D")
+        stub_dir = self._stub_dir(fixture, "mvfail", {"mv": self._STUB_MV_FAIL})
+        env = self._env(fixture, stub_dir)
+        # (i) the dir's mtime MOVED after the capture (the owner write never
+        # lands, so the record is ABSENT and the identity is the only proof)
+        result = self._run(
+            shell, fixture,
+            "aegis_acquire_install_lock\n"
+            'touch -t 200001010000 "$(_aegis_lock_dir)"\n'
+            "aegis_release_install_lock\n",
+            env,
+        )
+        assert fixture["lock_dir"].is_dir(), (
+            "the release REMOVED a lock whose directory identity changed after "
+            "the capture — the ownership proof was not consulted"
+        )
+        assert "left intact" in result.stdout, (
+            f"the refusal was not reported: stdout={result.stdout!r}"
+        )
+        # (ii) the captured pair is not the dir's identity
+        lock = fixture["lock_dir"]
+        lock.mkdir(parents=True, exist_ok=True)
+        result = self._run(
+            shell, fixture,
+            "_AEGIS_OWN_DIR_INODE=1\n"
+            "_AEGIS_OWN_DIR_MTIME=1\n"
+            "aegis_release_install_lock\n",
+            env,
+        )
+        assert lock.is_dir(), (
+            "the release REMOVED a lock whose captured identity is not the "
+            "dir's identity"
+        )
+        assert "left intact" in result.stdout, (
+            f"the refusal was not reported: stdout={result.stdout!r}"
+        )
+
+    @pytest.mark.parametrize("shell", FINAL_SHELLS, ids=["dash", "bash"])
+    def test_an_absent_owner_record_with_an_empty_identity_is_refused(
+        self, tmp_path, shell
+    ):
+        """An unset or FAILED identity pair ALWAYS refuses: an empty pair
+        never compares equal to an empty current pair."""
+        fixture = _install_fixture(tmp_path, "cracker", tag="E")
+        stub_dir = self._stub_dir(
+            fixture, "bothfail",
+            {"mv": self._STUB_MV_FAIL, "stat": self._STUB_STAT_FAIL},
+        )
+        env = self._env(fixture, stub_dir)
+        result = self._run(
+            shell, fixture,
+            "aegis_acquire_install_lock\n"
+            "aegis_release_install_lock\n",
+            env,
+        )
+        assert fixture["lock_dir"].is_dir(), (
+            "the release REMOVED a lock whose ownership proof was never "
+            "captured — an empty identity pair must always refuse"
+        )
+        assert "left intact" in result.stdout, (
+            f"the refusal was not reported: stdout={result.stdout!r}"
+        )
+
+    @pytest.mark.parametrize("shell", FINAL_SHELLS, ids=["dash", "bash"])
+    def test_the_release_removes_the_leftover_sibling_temp_file(self, tmp_path, shell):
+        """The owner write's temp file is a SIBLING of the lock dir, and the
+        release removes the leftover this run owns."""
+        fixture = _install_fixture(tmp_path, "cracker", tag="X")
+        stub_dir = self._stub_dir(fixture, "mvfail", {"mv": self._STUB_MV_FAIL})
+        env = self._env(fixture, stub_dir)
+        result = self._run(
+            shell, fixture,
+            "aegis_acquire_install_lock\n"
+            'echo "TEMP-PATH=$(_aegis_lock_dir).owner.tmp.$$"\n'
+            'echo "TEMP-EXISTS=$([ -f "$(_aegis_lock_dir).owner.tmp.$$" ] '
+            '&& echo YES || echo NO)"\n'
+            "aegis_release_install_lock\n",
+            env,
+        )
+        temp_path = self._field(result.stdout, "TEMP-PATH")
+        assert temp_path, (
+            f"the child never reported its temp path: stdout={result.stdout!r}"
+        )
+        assert self._field(result.stdout, "TEMP-EXISTS") == "YES", (
+            "the acquire left no temp file behind — the cleanup leg cannot "
+            "discriminate"
+        )
+        temp = Path(temp_path)
+        assert temp.parent == fixture["lock_dir"].parent, (
+            "the owner write's temp file is not a SIBLING of the lock dir"
+        )
+        assert not temp.exists(), (
+            f"the release left the owner write's temp file behind: {temp}"
+        )
+
+    @pytest.mark.parametrize("shell", FINAL_SHELLS, ids=["dash", "bash"])
+    def test_the_owner_write_never_creates_its_temp_file_inside_the_lock_dir(
+        self, tmp_path, shell
+    ):
+        """The temp file is NEVER created inside the lock dir.
+
+        A file created there MOVES the lock dir's mtime, and the release's
+        owner-absent branch compares that mtime against the pair captured at
+        mkdir-win time: a moved mtime would make the release REFUSE and
+        strand the very lock the owner write exists to protect. The leg
+        therefore reads the dir's mtime AFTER the acquire and compares it
+        with the pair the acquire captured."""
+        fixture = _install_fixture(tmp_path, "cracker", tag="Y")
+        stub_dir = self._stub_dir(fixture, "mvfail", {"mv": self._STUB_MV_FAIL})
+        env = self._env(fixture, stub_dir)
+        result = self._run(
+            shell, fixture,
+            "aegis_acquire_install_lock\n"
+            'echo "CAPTURED-MTIME=$_AEGIS_OWN_DIR_MTIME"\n'
+            '_aegis_lock_dir_identity "$(_aegis_lock_dir)"\n'
+            'echo "CURRENT-MTIME=$_ldi_mtime"\n'
+            "_n=0\n"
+            'for _f in "$(_aegis_lock_dir)"/*; do\n'
+            '  [ -e "$_f" ] || continue\n'
+            "  _n=$((_n+1))\n"
+            "done\n"
+            'echo "DIR-ENTRIES=$_n"\n',
+            env,
+        )
+        captured = self._field(result.stdout, "CAPTURED-MTIME")
+        current = self._field(result.stdout, "CURRENT-MTIME")
+        assert captured, (
+            f"the acquire captured no identity: stdout={result.stdout!r}"
+        )
+        assert current, (
+            f"the lock dir's identity could not be read: stdout={result.stdout!r}"
+        )
+        assert captured == current, (
+            "the lock dir's mtime moved during the acquire — something was "
+            "created INSIDE the lock dir (the temp file must be a SIBLING)"
+        )
+        assert self._field(result.stdout, "DIR-ENTRIES") == "0", (
+            "the lock dir holds entries after the acquire — the owner write's "
+            "temp file was created inside the lock dir"
+        )
+
+
 class TestFinalRoundSourcedLibExit:
     """Item 3 — a refusal in a SOURCED library returns; it never kills the
     caller's shell. A DIRECTLY EXECUTED library still exits non-zero."""
