@@ -29,6 +29,15 @@ Four groups, mirroring the fix1 commission (branch
   LIMIT is on its OWN line, the comment text is not interpolated, and
   the bound is proven where it lives — the DB returns the capped rows,
   not every matching row.
+* **(vi) dollar-quote immunity (fix2/v0.33.6)** — a ``$tag$``/``$$``
+  literal is a quoted literal END TO END: a ``--`` inside one is not a
+  comment (the tail survives verbatim), a ``;`` inside one does not
+  terminate the statement (the tail runs to the FINAL ``;`` — the same
+  cure covers a ``;`` inside a ``'``-quoted literal, a deliberate
+  disclosed consequence), an UNTERMINATED dollar literal truncates the
+  tail at the literal's start (the analogue of the unterminated ``/*``
+  pin — no dangling ``$tag$`` reaches the shadow SELECT), and the
+  ``$$`` empty-tag form is recognised.
 
 Engine: file-backed SQLite at ``tmp_path`` (WAL + busy_timeout),
 mirroring ``test_ens_db_repair_idempotent.py`` — the pins are
@@ -53,6 +62,9 @@ import daemon.tools.ens_db_tools as ens_db_tools
 from daemon.repositories.ens_db.models import RepairLog
 from daemon.tools.ens_db_tools import (
     _capture_pre_image_sqlite_safe,
+    _dollar_quote_opener,
+    _scan_where_tail_end,
+    _strip_sql_comments,
     create_ens_db_tools,
 )
 
@@ -604,6 +616,181 @@ class TestLimitImmunityToCommentTail:
         assert rows[0]["id"] == 1
         with engine.connect() as conn:
             assert conn.execute(text("SELECT COUNT(*) FROM preimg_t")).scalar() == 2
+
+
+# ── (vi) fix2 — dollar-quoted literals are quoted literals end to end ────
+
+
+class TestDollarQuoteLiteralImmunity:
+    """A ``$tag$``/``$$`` literal is a quoted literal END TO END (fix2).
+
+    Pre-fix2 holes, both in the pre-image builder of
+    ``ens_db_repair_execute``:
+
+    * HOLE A — ``_strip_sql_comments`` was quote-aware for ``'``/``"``
+      only, so a ``--`` INSIDE a dollar literal was treated as a line
+      comment: ``WHERE note = $note$ a -- b $note$ AND id=2`` captured
+      the truncated tail ``note = $note$ a`` — an UNTERMINATED literal
+      interpolated into the shadow SELECT, which failed, rolled back to
+      the savepoint, and reported ``PRE-IMAGE: unavailable``.
+    * HOLE B — the WHERE boundary came from the non-greedy
+      ``(?:;|$)`` regex, so a ``;`` INSIDE a literal (dollar-quoted or
+      ``'``-quoted) terminated the statement early and the predicate
+      was truncated mid-literal.
+
+    Both are cured by recognising the literal end to end: the opener
+    (``$$`` or ``$tag$``, tag ``[A-Za-z_][A-Za-z0-9_]*``) and every
+    byte through the matching closer are copied VERBATIM
+    (:func:`daemon.tools.ens_db_tools._dollar_quote_opener` is the ONE
+    shared scanner), and the boundary scan stops only at a ``;``
+    OUTSIDE any literal
+    (:func:`daemon.tools.ens_db_tools._scan_where_tail_end`).
+
+    Engine note (honest): SQLite has NO dollar-quoted strings, so a
+    shadow SELECT that carries a (surviving) dollar literal cannot
+    execute here — the helper's outcome on SQLite is the fail-closed
+    ``None`` (the savepoint-guarded shape), and the REGRESSION PIN is
+    STRUCTURAL: the recorded shadow SQL must carry the tail verbatim,
+    end to end. On PostgreSQL the same tail parses as ONE statement.
+    The UNTERMINATED pin is effective on SQLite: the truncated tail is
+    plain SQLite-parseable SQL, so the capture actually runs and the
+    row bound is proven at the DB — and the ``;``-inside-a-single-quote
+    leg runs too (SQLite parses it), capturing an EMPTY match rather
+    than the pre-fix2 ``None``.
+
+    Plantable mutation: drop the dollar branch in
+    ``_strip_sql_comments`` (or revert the boundary scan to the
+    ``(?:;|$)`` regex) ⇒ every pin in this class REDs.
+    """
+
+    def test_line_comment_inside_dollar_literal_is_not_a_comment(
+        self, engine: Engine
+    ) -> None:
+        """HOLE A — a ``--`` inside a dollar literal is literal text:
+        the tail survives verbatim, end to end."""
+        sql = "UPDATE preimg_t SET n = 5 WHERE note = $note$ a -- b $note$ AND id = 2"
+        # Direct pin — the stripper recognises the literal end to end
+        # (pre-fix2 it truncated at the ``--``: ' note = $note$ a ').
+        assert ens_db_tools._strip_sql_comments(
+            " note = $note$ a -- b $note$ AND id=2"
+        ) == " note = $note$ a -- b $note$ AND id=2"
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(session, sql, engine)
+            shadow = session.executed_sql[-1]
+            assert shadow == (
+                "SELECT * FROM PREIMG_T WHERE note = $note$ a -- b $note$"
+                " AND id = 2\nLIMIT 100"
+            ), shadow
+            assert shadow.splitlines()[-1].strip() == "LIMIT 100", shadow
+        # Honest SQLite outcome — the dollar-literal shadow SELECT
+        # cannot parse on SQLite (no dollar-quoted strings): fail-closed
+        # None (savepoint-guarded; the structural pin above is the
+        # regression pin).
+        assert rows is None
+
+    def test_semicolon_inside_dollar_literal_does_not_terminate_the_statement(
+        self, engine: Engine
+    ) -> None:
+        """HOLE B — a ``;`` inside a dollar literal does NOT terminate
+        the statement: the captured tail runs to the FINAL ``;``."""
+        sql = "UPDATE preimg_t SET n = 5 WHERE note = $t$ a; b $t$ AND id = 2;"
+        # Direct pin — the boundary scan ends the tail AT the final
+        # ``;`` (pre-fix2 the non-greedy ``(?:;|$)`` regex stopped at
+        # the first one, inside the literal).
+        assert _scan_where_tail_end(sql, sql.index("WHERE") + 5) == sql.rfind(";")
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(session, sql, engine)
+            shadow = session.executed_sql[-1]
+            assert shadow == (
+                "SELECT * FROM PREIMG_T WHERE note = $t$ a; b $t$"
+                " AND id = 2\nLIMIT 100"
+            ), shadow
+            assert shadow.splitlines()[-1].strip() == "LIMIT 100", shadow
+        # Honest SQLite outcome — see the class docstring: the
+        # dollar-literal shadow SELECT cannot parse on SQLite.
+        assert rows is None
+
+    def test_semicolon_inside_single_quoted_literal_also_runs_to_the_final_one(
+        self, engine: Engine
+    ) -> None:
+        """The disclosed consequence of the same scan — a ``;`` inside a
+        ``'``-quoted literal no longer truncates the predicate
+        mid-literal. DB-effective on SQLite: the capture runs and
+        reports the EMPTY match (``[]``, not ``None``)."""
+        sql = "UPDATE preimg_t SET n = 5 WHERE note = 'a; b' AND id = 2;"
+        assert _scan_where_tail_end(sql, sql.index("WHERE") + 5) == sql.rfind(";")
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(session, sql, engine)
+            shadow = session.executed_sql[-1]
+            assert shadow == (
+                "SELECT * FROM PREIMG_T WHERE note = 'a; b' AND id = 2\nLIMIT 100"
+            ), shadow
+        assert rows == [], rows  # captured EMPTY match — not None
+
+    def test_unterminated_dollar_literal_truncates_tail_and_keeps_limit(
+        self, engine: Engine
+    ) -> None:
+        """An UNTERMINATED dollar literal truncates the tail at the
+        literal's START — the analogue of
+        ``test_unterminated_block_comment_truncates_tail_but_keeps_limit``.
+        No dangling ``$tag$`` reaches the shadow SELECT and the LIMIT
+        stays on its own line (the capture is DB-effective here)."""
+        TestLimitImmunityToCommentTail._seed_wide_table(engine)
+        sql = (
+            "UPDATE preimg_big SET n = 5 WHERE id <= 150 "
+            "$note$ unterminated dollar literal never closes"
+        )
+        # Direct pin — truncation happens at the literal's START.
+        assert ens_db_tools._strip_sql_comments(
+            " id <= 150 $note$ unterminated"
+        ) == " id <= 150 "
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(session, sql, engine)
+            shadow = session.executed_sql[-1]
+            assert "$" not in shadow, shadow
+            assert shadow == (
+                "SELECT * FROM PREIMG_BIG WHERE id <= 150\nLIMIT 100"
+            ), shadow
+            assert shadow.splitlines()[-1].strip() == "LIMIT 100", shadow
+            # The LIMIT is EFFECTIVE — the DB returned the bounded 100
+            # rows, not all 150 matching rows.
+            assert TestLimitImmunityToCommentTail._db_row_count(
+                session, shadow
+            ) == 100, shadow
+        assert rows is not None and len(rows) == 100
+
+    def test_empty_tag_dollar_quote_form_is_recognised(
+        self, engine: Engine
+    ) -> None:
+        """The ``$$`` (empty tag) form is recognised too — scanner
+        contract pins plus the capture-level structural pin."""
+        # Scanner contract: ``$$`` empty tag; ``$tag$`` tagged; a bare
+        # ``$`` (the ``$1`` parameter placeholder) is NOT an opener.
+        assert ens_db_tools._dollar_quote_opener("$$ x $$", 0) == ("", 2)
+        assert ens_db_tools._dollar_quote_opener("$note$ x $note$", 0) == (
+            "note",
+            6,
+        )
+        assert ens_db_tools._dollar_quote_opener("$1$", 0) is None
+        assert ens_db_tools._dollar_quote_opener("id = 2", 0) is None
+        # Direct pin — a ``--`` inside a ``$$`` literal is literal text.
+        assert ens_db_tools._strip_sql_comments(
+            " note = $$ a -- b $$ AND id=2"
+        ) == " note = $$ a -- b $$ AND id=2"
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(
+                session,
+                "UPDATE preimg_t SET n = 5 WHERE note = $$ a -- b $$ AND id = 2",
+                engine,
+            )
+            shadow = session.executed_sql[-1]
+            assert shadow == (
+                "SELECT * FROM PREIMG_T WHERE note = $$ a -- b $$"
+                " AND id = 2\nLIMIT 100"
+            ), shadow
+            assert shadow.splitlines()[-1].strip() == "LIMIT 100", shadow
+        # Honest SQLite outcome — see the class docstring.
+        assert rows is None
 
 
 # ── (iv) preview — honest PRE-IMAGE line in dry-run output ───────────────
