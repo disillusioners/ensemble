@@ -1552,7 +1552,7 @@ class BashInputSchema(BaseModel):
       deliberately the NARROWER environment: a name outside the
       allow-list does NOT reach the child even though it is in the merged
       request env.
-    * **tracked lane** (``linux_tracked.py:131``/``:142``) — the child
+    * **tracked lane** (``linux_tracked.py:131``/``:141``) — the child
       inherits the FULL merged request env, unchanged.
     * **no-enforcer path** (no containment lane armed) — the child
       inherits the FULL merged request env, unchanged.
@@ -1770,7 +1770,7 @@ async def bash(
             #     ownership stamp ENSEMBLE_BASH_TRACKING_ID; the unit's
             #     Environment= property is world-readable, so this lane
             #     is deliberately the NARROWER environment.
-            #   * tracked lane (linux_tracked.py:131/:142) — the child
+            #   * tracked lane (linux_tracked.py:131/:141) — the child
             #     inherits the FULL merged request env, unchanged.
             #   * no-enforcer path (no lane armed) — the child inherits
             #     the FULL merged request env, unchanged.
