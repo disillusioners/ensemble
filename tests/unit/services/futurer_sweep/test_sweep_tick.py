@@ -1,13 +1,17 @@
 """Sweep tick tests (re-derived)."""
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, AsyncMock, patch
 
 import pytest
 from sqlmodel import SQLModel
 
 from tests.helpers.room_harness import make_room_engine
+from tests.unit.services.futurer_sweep.test_subjects import FakeBoardService
 
 import daemon.constants as dc
 
@@ -524,3 +528,258 @@ async def test_a_bare_manager_degrades_to_the_append_only_delivery(tmp_path, mon
     for kwargs in captured:
         assert kwargs["room_service"] is None
         assert kwargs["delivery_service"] is None
+
+
+# ── the BOUND READ and the DISPOSITION (the quiet-hour defect) ──────────
+#
+# The sweep binds its ONLY live subject source — the board — to a scope
+# that may not be able to hold a single row, and then reports the
+# resulting zero as a QUIET HOUR.  The nodes below pin the cure:
+#
+# * the READ is bound to the WHOLE board; the WRITE scope is separate;
+# * a source that cannot hold a row is UNREADABLE, never a quiet zero;
+# * the tick PROPAGATES the selection's disposition — a bare
+#   ``NO_SUBJECTS`` is never the whole story;
+# * the three stub sources are gone from the live selection;
+# * and NO privilege is widened on the way.
+
+#: The plane WRITE verbs — the consult profile must never gain one.
+_PLANE_WRITE_PREFIXES = (
+    "plane_attach_",
+    "plane_complete_",
+    "plane_create_",
+    "plane_delete_",
+    "plane_import_",
+    "plane_manage_",
+    "plane_modify_",
+    "plane_remove_",
+    "plane_set_",
+    "plane_transition_",
+    "plane_unlink_",
+    "plane_update_",
+    "plane_upload_",
+)
+
+
+def _open_board_items(count: int, *, project_id: str | None) -> list[dict[str, Any]]:
+    """``count`` open board rows in the canonical item shape."""
+    return [
+        {
+            "id": "wi-%04d" % index,
+            "title": "item %d" % index,
+            "status": "todo",
+            "priority": 1,
+            "project_id": project_id,
+            "tags": [],
+        }
+        for index in range(count)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_capped_board_read_is_reported_with_its_disposition(tmp_path, monkeypatch):
+    """A CAPPED board page is NOT a quiet hour — the tick carries the disposition.
+
+    The manager has NO ``project_id`` (an UNSET mock attribute would be
+    truthy and would poison the binding), so the read resolves through the
+    fallback.  The board page is capped, so the denominator is UNKNOWN —
+    the tick must say so instead of reporting a bare ``NO_SUBJECTS``.
+    """
+    mgr, eng = _manager(tmp_path)
+    _arm_and_fire(monkeypatch)
+    mgr.project_id = None
+    # 201 open items ⇒ the +1 probe trips at the 200 cap.
+    mgr.board_service = FakeBoardService(
+        _open_board_items(201, project_id=dc.SYSTEM_DEFAULT_PROJECT_ID)
+    )
+
+    status = await run_tick(mgr)
+
+    assert status.status == "NO_SUBJECTS"
+    disposition = getattr(status, "disposition", None)
+    assert disposition is not None, (
+        "the tick must carry the selection's disposition — a capped read is "
+        "an UNKNOWN denominator, not a quiet hour"
+    )
+    assert disposition in (status.detail or ""), (
+        "the tick must not report a BARE 'no subjects selected' — the "
+        "disposition must appear VERBATIM in the detail"
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_board_read_is_bound_to_the_whole_board_not_to_a_scope(tmp_path, monkeypatch):
+    """An item NO project-scoped read can see must still be FOUND.
+
+    The item carries ``project_id=None`` — a project-scoped read can
+    never see it, and the manager has no ``project_id`` of its own.  The
+    READ must be bound to the whole board, so the item is found and the
+    tick schedules a consult.
+    """
+    mgr, eng = _manager(tmp_path)
+    _arm_and_fire(monkeypatch)
+    mgr.project_id = None
+    mgr.board_service.create_item(
+        title="unscoped", body_md="b", project_id=None, tags=[],
+        created_by_instance="x",
+    )
+
+    status = await run_tick(mgr)
+
+    assert status.status == "DISPATCH_SCHEDULED", (
+        "the whole-board read must find an item no project-scoped read can see"
+    )
+    assert status.subjects >= 1
+    assert status.consult, "the dispatch leg must report a TYPED consult status"
+    assert not status.consult.startswith("CONSULT_DISPATCH_FAILED:"), (
+        "the consult status must be TYPED, not an exception blob"
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_dispatch_leg_reaches_the_typed_unstaged_bundle_status(tmp_path, monkeypatch):
+    """THE KNOWN-GAP PIN: the dispatch leg is reached and the consult is UNSTAGED.
+
+    The sweep hardcodes ``staged_root=None`` and NO staged root exists
+    anywhere in the daemon (the host root is the host's call — plan
+    DISAGREEMENTS 2), so the dispatch fails CLOSED with the typed
+    ``CONSULT_BUNDLE_UNSTAGED``.
+
+    The board item is created under the project the manager is bound to
+    TODAY, so the dispatch leg IS reached today: this node pins the
+    KNOWN GAP (no staged root), not the binding defect, and the NEXT
+    cut's change flips it visibly.
+    """
+    from daemon.services.futurer_sweep.consult import CONSULT_BUNDLE_UNSTAGED
+
+    mgr, eng = _manager(tmp_path)
+    _arm_and_fire(monkeypatch)
+    mgr.project_id = None
+    # A fake job-queue service: the dispatch fails at ``_prepare`` BEFORE
+    # the queue is touched, so a minimal stand-in suffices.
+    mgr.job_queue_service = MagicMock()
+    mgr._job_queue_service = mgr.job_queue_service
+    mgr.board_service.create_item(
+        title="visible", body_md="b", project_id=dc.SYSTEM_DEFAULT_PROJECT_ID,
+        tags=[], created_by_instance="x",
+    )
+
+    status = await run_tick(mgr)
+
+    assert status.status == "DISPATCH_SCHEDULED", "the dispatch leg must be reached"
+    assert status.subjects >= 1
+    assert status.consult == CONSULT_BUNDLE_UNSTAGED
+
+
+@pytest.mark.asyncio
+async def test_the_tick_hands_no_silent_empty_source_to_the_selector(tmp_path, monkeypatch):
+    """NO source may report an empty AND complete AND error-free read.
+
+    A source that fabricates a COMPLETE read of an EMPTY population turns
+    "I read nothing" into "there was nothing to do".  The live selection
+    must not carry the stubbed ``mission`` / ``anomaly`` / ``lane``
+    sources, and no source may report a silent empty.
+    """
+    import daemon.services.futurer_sweep.sweep as sweep_module
+
+    mgr, eng = _manager(tmp_path)
+    _arm_and_fire(monkeypatch)
+    # The board MUST hold at least one OPEN item — otherwise the board
+    # read is itself empty and the assertion below would be vacuous.
+    mgr.board_service.create_item(
+        title="open", body_md="b", project_id=dc.SYSTEM_DEFAULT_PROJECT_ID,
+        tags=[], created_by_instance="x",
+    )
+
+    captured: list[list[Any]] = []
+    real_select = sweep_module.select_subjects
+
+    def _capture(sources, **kwargs):
+        captured.append(list(sources))
+        return real_select(sources, **kwargs)
+
+    monkeypatch.setattr(sweep_module, "select_subjects", _capture)
+
+    await run_tick(mgr)
+
+    assert captured, "the tick must hand its sources to the selector"
+    sources = captured[0]
+    for source in sources:
+        kind = getattr(source, "kind", None)
+        assert kind not in ("mission", "anomaly", "lane"), (
+            "the stubbed %r source must not be in the live selection" % kind
+        )
+    for source in sources:
+        read = source.read()
+        silent_empty = (
+            not read.rows and read.complete is True and read.error is None
+        )
+        assert not silent_empty, (
+            "source %r reported an EMPTY and COMPLETE and ERROR-FREE read — "
+            "a fabricated complete read of an empty population"
+            % getattr(source, "kind", None)
+        )
+
+
+@pytest.mark.asyncio
+async def test_the_consult_dispatch_widens_no_privilege(tmp_path, monkeypatch):
+    """NO tools override, NO new privileged category, and the grant is unchanged.
+
+    The consult dispatch is a daemon-side read of the board; it must add
+    NO privilege seam: the dispatcher is constructed with no tools
+    override, ``futurer-history`` stays a NON-privileged category, and
+    the consult profile keeps exactly its bounded READ grant.
+    """
+    import daemon.services.futurer_sweep.sweep as sweep_module
+
+    mgr, eng = _manager(tmp_path)
+    _arm_and_fire(monkeypatch)
+    mgr.job_queue_service = MagicMock()
+    mgr._job_queue_service = mgr.job_queue_service
+    mgr.board_service.create_item(
+        title="open", body_md="b", project_id=dc.SYSTEM_DEFAULT_PROJECT_ID,
+        tags=[], created_by_instance="x",
+    )
+
+    captured: list[dict[str, Any]] = []
+    real_dispatcher = sweep_module.ConsultDispatcher
+
+    class _SpyDispatcher(real_dispatcher):
+        def __init__(self, *args, **kwargs):
+            captured.append(dict(kwargs))
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(sweep_module, "ConsultDispatcher", _SpyDispatcher)
+
+    status = await run_tick(mgr)
+
+    assert status.status == "DISPATCH_SCHEDULED", "the dispatch leg must be reached"
+    assert captured, "the dispatcher must have been constructed"
+    for kwargs in captured:
+        assert "tools" not in kwargs, (
+            "the consult dispatch must add NO tools override"
+        )
+        assert "tool_overrides" not in kwargs, (
+            "the consult dispatch must add NO tools override"
+        )
+
+    from daemon.tools._tool_registry import PRIVILEGED_TOOL_CATEGORIES
+
+    assert "futurer-history" not in PRIVILEGED_TOOL_CATEGORIES, (
+        "the futurer-history category must stay NON-privileged"
+    )
+
+    meta_path = (
+        Path(__file__).resolve().parents[4] / "agents" / "futurer[consult]" / "meta.json"
+    )
+    assert meta_path.exists(), "the futurer consult profile must exist: %s" % meta_path
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    allow = list(meta["tools"]["allow"])
+    for required in ("board_get", "board_list", "futurer_history_read"):
+        assert required in allow, "the consult profile must keep %r" % required
+    plane_allows = [name for name in allow if name.startswith("plane_")]
+    assert plane_allows, "the consult profile must keep the bounded plane READS"
+    for name in plane_allows:
+        assert not name.startswith(_PLANE_WRITE_PREFIXES), (
+            "the consult profile must not gain the plane WRITE verb %r" % name
+        )
