@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -1051,3 +1052,90 @@ def test_retire_runbook_states_the_not_owned_close_exception_and_the_one_model(
     assert "THE THREE OWNERSHIP LEGS, ONE MODEL (2026-12-28" in flat
     assert "an OPERATOR/HUMAN check, NEVER an executor leg" in flat
     assert "is THE executor-read leg" in flat
+
+# ---------------------------------------------------------------------------
+# NEW (item 7): the producer-side self-check refuses a payload lacking `role`
+# ---------------------------------------------------------------------------
+
+
+def test_helper_refuses_to_print_a_payload_lacking_role(
+    stage_repo: Path, tmp_path: Path
+) -> None:
+    """A payload without `role` is refused: no payload block, invalid line printed."""
+    stage_path = tmp_path / "ensemble-src-wt-stage-v0.33.1"
+    helper_text = HELPER.read_text(encoding="utf-8")
+    malformed = helper_text.replace('"role":"release-stage",', "")
+    assert malformed != helper_text, "the fixture must actually drop `role`"
+    malformed_helper = tmp_path / "create_stage_tree_norole.sh"
+    malformed_helper.write_text(malformed, encoding="utf-8")
+    malformed_helper.chmod(0o755)
+
+    proc = subprocess.run(
+        [
+            "sh",
+            str(malformed_helper),
+            "--version",
+            "0.33.1",
+            "--owner-instance",
+            OWNER_INSTANCE,
+            "--repo",
+            str(stage_repo),
+            "--stage-path",
+            str(stage_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode != 0, proc.stdout
+    assert not _has_payload(proc.stdout), proc.stdout
+    # Left-behind notice: the tree exists, carries NO claim row.
+    assert "wt-stage-create-left-behind:" in proc.stderr, proc.stderr
+    assert "state=TREE-EXISTS" in proc.stderr, proc.stderr
+    assert "claim-row=NONE" in proc.stderr, proc.stderr
+    assert str(stage_path) in proc.stderr or "ensemble-src-wt-stage" in proc.stderr
+    assert "wt-claim-payload-invalid" in proc.stderr, proc.stderr
+    assert "missing=" in proc.stderr, proc.stderr
+    assert "role" in proc.stderr, proc.stderr
+    assert PAYLOAD_BEGIN not in proc.stdout
+    assert PAYLOAD_END not in proc.stdout
+    assert "wt-claim-write:" not in proc.stdout
+def test_helper_reports_unavailable_interpreter_distinctly(
+    stage_repo: Path, tmp_path: Path
+) -> None:
+    """When python3 is absent, the helper must not blame the payload."""
+    stage_path = tmp_path / "ensemble-src-wt-stage-v0.33.1"
+    fakebin = tmp_path / "fakebin"
+    fakebin.mkdir()
+    for name in ("sh", "git", "date", "basename", "dirname", "grep"):
+        src = shutil.which(name)
+        if src:
+            (fakebin / name).symlink_to(src)
+
+    proc = subprocess.run(
+        [
+            "sh",
+            str(HELPER),
+            "--version",
+            "0.33.1",
+            "--owner-instance",
+            OWNER_INSTANCE,
+            "--repo",
+            str(stage_repo),
+            "--stage-path",
+            str(stage_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": str(fakebin), "HOME": str(tmp_path)},
+    )
+
+    assert proc.returncode != 0, proc.stdout
+    assert not _has_payload(proc.stdout), proc.stdout
+    assert "wt-stage-create-left-behind:" in proc.stderr, proc.stderr
+    assert "wt-claim-payload-check-unavailable" in proc.stderr, proc.stderr
+    assert "no-python3" in proc.stderr, proc.stderr
+    # The misleading all-keys blame must NOT appear.
+    assert "missing=path,slug" not in proc.stderr, proc.stderr
