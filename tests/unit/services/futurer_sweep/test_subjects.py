@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 
+from daemon.services.board_service import DEFAULT_LIMIT, MAX_LIMIT
 from daemon.services.futurer_sweep import subjects as subjects_module
 from daemon.services.futurer_sweep.subjects import (
     DISPOSITION_UNREADABLE,
@@ -372,3 +373,236 @@ def test_every_kind_has_a_fact_priority_order(kind: str) -> None:
     """Every kind declares which facts survive the truncation."""
     assert kind in subjects_module.FACT_PRIORITY
     assert subjects_module.FACT_PRIORITY[kind]
+
+
+# ── the SCOPE-CAPABILITY PROBE ───────────────────────────────────────────
+#
+# The board read may be BOUND to a scope.  A scope that holds NO row of
+# ANY status cannot hold an OPEN row either, so its zero is NOT a quiet
+# hour — the denominator is UNKNOWN, the read is UNREADABLE, and the
+# selection must carry the named unknown instead of a fabricated "nothing
+# to do".
+#
+# The discriminator is rows of ANY status — a scope that holds a ``done``
+# item but no open one is GENUINELY quiet (the pin below).
+
+
+class FakeBoardService:
+    """A stand-in for :class:`BoardService` honouring the list contract.
+
+    The contract is mirrored from ``daemon/services/board_service.py``
+    (``list_items`` at ``:314-426``): the filters are keyword-only, the
+    status filter expands ``"open"`` to the three non-terminal statuses
+    and any OTHER status is an equality, a FALSY ``project_id`` means NO
+    filter while a TRUTHY one is a STRICT equality, the limit is clamped
+    to 1..200 and ``has_more`` is the ``+1`` probe over the FILTERED set
+    (the same shape the real service returns).
+
+    Every call is recorded in :attr:`calls` — a test can then assert that
+    a read was UNBOUND (``project_id is None``).
+    """
+
+    def __init__(self, items: list[dict[str, Any]] | None = None) -> None:
+        self.items = [dict(item) for item in (items or [])]
+        #: Every call, in order.
+        self.calls: list[dict[str, Any]] = []
+
+    def list_items(
+        self,
+        *,
+        status: str | None = None,
+        project_id: str | None = None,
+        tag: str | None = None,
+        due_before: str | None = None,
+        limit: int = DEFAULT_LIMIT,
+        with_notes: bool = False,
+    ) -> dict[str, Any]:
+        self.calls.append(
+            {
+                "status": status,
+                "project_id": project_id,
+                "tag": tag,
+                "due_before": due_before,
+                "limit": limit,
+                "with_notes": with_notes,
+            }
+        )
+        rows = list(self.items)
+        if status is not None:
+            if status == "open":
+                rows = [
+                    row
+                    for row in rows
+                    if row.get("status") in subjects_module.BOARD_OPEN_STATUSES
+                ]
+            else:
+                rows = [row for row in rows if row.get("status") == status]
+        if project_id:
+            rows = [row for row in rows if row.get("project_id") == project_id]
+        bounded = max(1, min(int(limit), MAX_LIMIT))
+        has_more = len(rows) > bounded
+        page = rows[:bounded]
+        return {
+            "items": [dict(row) for row in page],
+            "count": len(page),
+            "has_more": has_more,
+            "applied_limit": bounded,
+        }
+
+
+def _board_item(
+    item_id: str,
+    *,
+    status: str = "todo",
+    project_id: str | None = None,
+    priority: int = 1,
+) -> dict[str, Any]:
+    """One board row in the canonical item shape."""
+    return {
+        "id": item_id,
+        "title": item_id,
+        "status": status,
+        "priority": priority,
+        "project_id": project_id,
+        "tags": [],
+    }
+
+
+def test_a_scope_that_cannot_hold_rows_is_unreadable_not_quiet() -> None:
+    """A bound scope holding NO row of ANY status ⇒ UNREADABLE, never quiet.
+
+    The whole board elsewhere is NON-empty — only the BOUND scope is
+    empty.  The scope-capability probe must catch that: the denominator
+    is UNKNOWN, the read is unreadable, and the selection carries the
+    named unknown instead of a fabricated quiet hour.
+    """
+    board = FakeBoardService(
+        [
+            _board_item("wi-elsewhere", status="todo", project_id="scope-other"),
+            _board_item("wi-elsewhere-done", status="done", project_id="scope-other"),
+        ]
+    )
+    source = BoardItemSource(board, project_id="scope-x")
+
+    read = source.read()
+    assert read.complete is False, (
+        "a scope that holds NO row of any status cannot be a COMPLETE read"
+    )
+    assert read.eligible is None, (
+        "the denominator of a scope that cannot hold a row is UNKNOWN"
+    )
+    assert read.error, "an unreadable scope carries a TYPED error"
+    assert "scope" in (read.error or "").lower(), (
+        "the scope error must name the scope it could not read"
+    )
+    assert read.unreadable is True
+
+    result = select_subjects([source])
+    assert result.disposition is not None, (
+        "an unreadable source forces a named disposition"
+    )
+    assert result.subjects == [], "an unreadable source contributes no subjects"
+
+    # The named constant the fix defines — asserted by EXISTENCE, never by
+    # its literal (the literal is not load-bearing for the contract).
+    assert getattr(subjects_module, "BOARD_SCOPE_EMPTY", None) is not None, (
+        "the scope error must be a NAMED constant on the subjects module"
+    )
+
+
+def test_a_scope_that_holds_rows_but_none_open_is_genuinely_quiet() -> None:
+    """A bound scope WITH rows but NO open item ⇒ a genuine quiet hour.
+
+    This node keeps A1 honest: the probe discriminates on rows of ANY
+    status, so a scope that CAN hold rows reports ``complete=True`` and
+    ``eligible=0`` — NOT a named unknown.
+    """
+    board = FakeBoardService(
+        [_board_item("wi-done", status="done", project_id="scope-quiet")]
+    )
+    source = BoardItemSource(board, project_id="scope-quiet")
+
+    read = source.read()
+    assert read.complete is True, "a scope that holds rows is a COMPLETE read"
+    assert read.eligible == 0, "no open item in scope ⇒ zero ELIGIBLE"
+    assert read.error is None, "a genuinely quiet scope carries NO error"
+    assert read.unreadable is False
+
+    result = select_subjects([source])
+    assert result.disposition is None, (
+        "a genuinely quiet scope is NOT a named unknown"
+    )
+    assert result.subjects == []
+
+
+def test_a_capped_scope_read_is_unreadable_and_names_the_cap() -> None:
+    """More than 200 open items in scope ⇒ a CAPPED (incomplete) read.
+
+    The board list caps at 200 with NO offset, so a capped page IS an
+    incomplete scan — the denominator is unknown and the cap is named.
+    """
+    board = FakeBoardService(
+        [
+            _board_item("wi-%04d" % index, status="todo", project_id="scope-big")
+            for index in range(201)
+        ]
+    )
+    read = BoardItemSource(board, project_id="scope-big").read()
+    assert read.complete is False
+    assert read.eligible is None
+    assert read.unreadable is True
+    assert "board list capped at 200" in (read.error or ""), (
+        "the capped read must name the 200 cap"
+    )
+
+
+def test_an_empty_census_is_a_named_disposition_not_a_quiet_hour() -> None:
+    """A selection that read NOTHING is not a quiet hour.
+
+    ``select_subjects([])`` — no source at all — must carry a named
+    disposition.  A tick that read nothing has an UNKNOWN denominator,
+    and "nothing was read" is not "there was nothing to do".
+    """
+    result = select_subjects([])
+    assert result.subjects == []
+    assert result.disposition is not None, (
+        "an empty census must carry a NAMED disposition, not a quiet hour"
+    )
+    assert isinstance(result.disposition, str)
+    assert result.disposition.strip(), "the named disposition is not empty"
+
+
+# ── the probe's own failure ────────────────────────────────────────────────
+
+
+class _ProbeRaisingBoard(FakeBoardService):
+    """A board that raises ONLY on the scope-capability probe call (status=None)."""
+
+    def list_items(self, *, status=None, **kwargs):
+        if status is None:
+            raise RuntimeError("probe query blew up")
+        return super().list_items(status=status, **kwargs)
+
+
+def test_a_failing_probe_is_unreadable_and_names_the_probe() -> None:
+    """A probe that RAISES leaves the read UNREADABLE — and the error names the probe.
+
+    The main ``status="open"`` read succeeds; only the ``status=None``
+    probe query blows up.  The denominator is UNKNOWN either way — the
+    read must be UNREADABLE (never a guessed eligible count) and the
+    error must NAME the probe so the tick's detail points at the probe,
+    not at an ambiguous board failure.
+    """
+    board = _ProbeRaisingBoard(
+        [_board_item("wi-other", status="todo", project_id="scope-other")]
+    )
+    source = BoardItemSource(board, project_id="scope-x")
+    read = source.read()
+    assert read.unreadable is True, (
+        "a probe that raised leaves the denominator UNKNOWN"
+    )
+    assert read.complete is False, "a failed probe is not a COMPLETE read"
+    assert read.eligible is None, "the denominator of a failed probe is UNKNOWN"
+    assert "probe" in (read.error or "").lower(), (
+        "the error must NAME the probe: %r" % (read.error,)
+    )

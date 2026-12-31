@@ -14,13 +14,7 @@ from daemon.services.system_schedules.registry import EMPRESS_LOVELY_CARE_SWEEP
 
 from .consult import ConsultDispatcher, CONSULT_TRIGGER, read_batch_consults
 from .delivery import deliver_to_room
-from .subjects import (
-    AnomalySource,
-    BoardItemSource,
-    LaneSource,
-    MissionSource,
-    select_subjects,
-)
+from .subjects import BoardItemSource, select_subjects
 from .writer import DaemonSweepWriter, Advice
 
 __all__ = ["SweepStatus", "run_tick"]
@@ -33,6 +27,10 @@ _INGESTED_BATCHES: set[str] = set()
 # Bounded scan limit for DONE consult batches (newest-completed first).
 INGEST_SCAN_LIMIT = 500
 
+# Bounded presentation of the census reasons in the tick detail.
+MAX_CENSUS_REASONS = 3
+MAX_CENSUS_REASON_CHARS = 120
+
 
 @dataclass(frozen=True)
 class SweepStatus:
@@ -42,6 +40,7 @@ class SweepStatus:
     delivery: str | None = None
     consult: str | None = None
     batch_id: str = ""
+    disposition: str | None = None
 
     def to_json(self) -> str:
         payload = {
@@ -51,6 +50,7 @@ class SweepStatus:
             "delivery": self.delivery,
             "consult": self.consult,
             "batch_id": self.batch_id,
+            "disposition": self.disposition,
         }
         return json.dumps(payload)
 
@@ -63,6 +63,31 @@ def _utc_hour_id(now: datetime | None = None) -> str:
 def _utc_now_iso(now: datetime | None = None) -> str:
     moment = now or datetime.now(timezone.utc)
     return moment.isoformat()
+
+
+def _census_reasons(census: Any) -> list[str]:
+    """The per-source REASON a census could not produce a denominator.
+
+    The disposition names the CLASS of unknown; the per-source reason — a
+    capped board page, a failed scope probe — lives only on the read.
+    Without it an operator sees THAT the sweep is dark and never WHY, and
+    the 200-item cap is now REACHABLE (the board read is unbound), so the
+    sweep goes dark exactly when the board is busiest.  Deduped,
+    order-preserving and bounded so the detail stays ONE short clause.
+    """
+    reasons: list[str] = []
+    for read in census or []:
+        error = getattr(read, "error", None)
+        if not error:
+            continue
+        text = " ".join(str(error).split())
+        if not text:
+            continue
+        if len(text) > MAX_CENSUS_REASON_CHARS:
+            text = text[:MAX_CENSUS_REASON_CHARS] + "..."
+        if text not in reasons:
+            reasons.append(text)
+    return reasons[:MAX_CENSUS_REASONS]
 
 
 async def run_tick(manager: Any, *, now: datetime | None = None) -> SweepStatus:
@@ -120,9 +145,14 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
 
     import daemon.constants as dc
 
-    project_id = getattr(manager, "project_id", None) or dc.SYSTEM_DEFAULT_PROJECT_ID
-    if project_id is None:
-        project_id = ""
+    # The WRITE scope.  The anchor, the INGEST scan and the consult
+    # DISPATCHER all share ONE scope: the dispatcher's ``project_id`` is
+    # the idempotency key AND the scope the ingest scan reads back, and
+    # the queue lookup is project-scoped.  The SUBJECT READ is a
+    # DIFFERENT thing and is NOT bound to it (step 4).
+    write_project_id = getattr(manager, "project_id", None) or dc.SYSTEM_DEFAULT_PROJECT_ID
+    if write_project_id is None:
+        write_project_id = ""
 
     # 3. INGEST finished consults since the last tick.
     delivery_status: str | None = None
@@ -136,7 +166,7 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
         writer = DaemonSweepWriter(
             board_service=board_service,
             pok_service=pok_service,
-            project_id=str(project_id or ""),
+            project_id=str(write_project_id or ""),
             author_instance="daemon:futurer-sweep",
         )
 
@@ -146,7 +176,7 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
             from daemon.repositories.job_queue.repository import JobRepository
 
             rows = JobRepository(engine).list_done_by_project(
-                project_id, limit=INGEST_SCAN_LIMIT
+                write_project_id, limit=INGEST_SCAN_LIMIT
             )
             for row in rows or []:
                 metadata = dict(getattr(row, "job_metadata", None) or {})
@@ -287,22 +317,45 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
                 )
 
     # 4. SELECT subjects.
+    #
+    # The board is ONE global namespace, so the READ is bound to the
+    # WHOLE board (NO ``project_id``): a project-scoped read is not a
+    # narrower view but an arbitrary slice that cannot see the rows
+    # carrying a NULL project.  The WRITE scope above is a different
+    # thing and does NOT narrow the read.
+    #
+    # The three stubbed sources (mission / anomaly / lane) are GONE: each
+    # fabricated a COMPLETE read of an EMPTY population, which turned
+    # "I read nothing" into "there was nothing to do".
     sources = []
     if board_service is not None:
-        sources.append(BoardItemSource(board_service, project_id=project_id))
-    sources.append(MissionSource(lambda: []))
-    sources.append(AnomalySource(lambda: []))
-    sources.append(LaneSource(lambda: {}))
+        sources.append(BoardItemSource(board_service))
 
     selection = select_subjects(sources)
     subjects = list(selection.subjects or [])
+    disposition = selection.disposition
+    # The CENSUS REASON(S): the disposition names the CLASS of unknown and
+    # the reason names the CAUSE.  Carried into the detail on BOTH paths
+    # so an unreadable read is DIAGNOSABLE from the tick's own output.
+    reasons = _census_reasons(getattr(selection, "census", None))
+    reasons_clause = ("; reasons=%s" % ", ".join(reasons)) if reasons else ""
     if not subjects:
+        # The BARE "no subjects selected" is reserved for a disposition of
+        # None; a named disposition is carried VERBATIM so the tick never
+        # reports an UNKNOWN denominator as a quiet hour.
+        detail = (
+            "no subjects selected"
+            if disposition is None
+            else "no subjects selected; disposition=%s" % disposition
+        )
+        detail = "%s%s" % (detail, reasons_clause)
         return SweepStatus(
             status="NO_SUBJECTS",
-            detail="no subjects selected",
+            detail=detail,
             subjects=0,
             delivery=delivery_status,
             batch_id=batch_id,
+            disposition=disposition,
         )
 
     # 5. ENQUEUE one consult.
@@ -311,7 +364,7 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
         try:
             dispatcher = ConsultDispatcher(
                 job_queue_service,
-                project_id=str(project_id or ""),
+                project_id=str(write_project_id or ""),
                 staged_root=None,
             )
             outcome = await dispatcher.enqueue(
@@ -323,11 +376,21 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
     else:
         consult_status = "CONSULT_DISPATCH_UNAVAILABLE"
 
+    # The detail names the CONSULT STATUS, never "enqueued consult": the
+    # dispatch can legitimately fail to enqueue (it is dead-by-design
+    # without a staged root — ``CONSULT_BUNDLE_UNSTAGED``), and a detail
+    # that claims an enqueue that did not happen is a lie the tick
+    # cannot afford.
+    detail = "consult=%s" % (consult_status or "unknown")
+    if disposition is not None:
+        detail = "%s; disposition=%s" % (detail, disposition)
+    detail = "%s%s" % (detail, reasons_clause)
     return SweepStatus(
         status="DISPATCH_SCHEDULED",
-        detail="enqueued consult",
+        detail=detail,
         subjects=len(subjects),
         delivery=delivery_status,
         consult=consult_status,
         batch_id=batch_id,
+        disposition=disposition,
     )

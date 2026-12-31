@@ -70,6 +70,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Protocol, Sequence
 
 __all__ = [
+    "BOARD_SCOPE_EMPTY",
+    "DISPOSITION_NO_SOURCES",
     "DISPOSITION_UNREADABLE",
     "FACT_PRIORITY",
     "KIND_CODES",
@@ -121,6 +123,16 @@ METHODS: tuple[str, ...] = (
 #: The named unknown emitted when the denominator is UNKNOWN (a capped
 #: scan, an unreadable source).  NEVER replaced by "no change".
 DISPOSITION_UNREADABLE = "DISPOSITION_UNREADABLE(joins_or_overflow)"
+
+#: The named unknown emitted when a BOUND scope holds NO row of ANY
+#: status.  A scope that cannot hold a row cannot hold an OPEN row, so
+#: its zero is NOT a quiet hour — the denominator is UNKNOWN, never 0.
+BOARD_SCOPE_EMPTY = "board scope holds no rows of any status"
+
+#: The named unknown emitted when the selection read NOTHING at all (no
+#: source was offered).  "nothing was read" is not "there was nothing to
+#: do".
+DISPOSITION_NO_SOURCES = "DISPOSITION_NO_SOURCES(no_reading_instrument)"
 
 #: The per-batch subject bound (N).
 MAX_SUBJECTS_PER_BATCH = 12
@@ -348,10 +360,20 @@ def select_subjects(
     subjects and forces the named unknown
     (:data:`DISPOSITION_UNREADABLE`) — a partial scan is never reported as
     a complete one.
+
+    A selection that read NOTHING at all (no source was offered) carries
+    the named unknown :data:`DISPOSITION_NO_SOURCES` — "nothing was read"
+    is not "there was nothing to do".
     """
+    source_list = list(sources)
+    if not source_list:
+        return SelectionResult(
+            subjects=[], census=[], disposition=DISPOSITION_NO_SOURCES
+        )
+
     census: list[SourceRead] = []
     candidates: list[Subject] = []
-    for source in sources:
+    for source in source_list:
         try:
             read = source.read()
         except Exception as exc:  # noqa: BLE001 — a failed read is DATA
@@ -442,6 +464,26 @@ class BoardItemSource:
                     },
                 }
             )
+        if not has_more and self._project_id:
+            # The SCOPE-CAPABILITY PROBE — a BOUND scope only.
+            #
+            # A scope that holds NO row of ANY status cannot hold an OPEN
+            # row either, so its zero is NOT a quiet hour: the
+            # denominator is UNKNOWN, never 0.  The discriminator is rows
+            # of ANY status — a scope that holds a ``done`` item but no
+            # open one is GENUINELY quiet.  An UNBOUND read (no
+            # ``project_id``) skips the probe: the whole board is the
+            # scope, and the whole board can hold a row.
+            probe_error = self._probe_scope_capability()
+            if probe_error is not None:
+                return SourceRead(
+                    method=self.method,
+                    kind=self.kind,
+                    rows=rows,
+                    eligible=None,
+                    complete=False,
+                    error=probe_error,
+                )
         return SourceRead(
             method=self.method,
             kind=self.kind,
@@ -450,6 +492,28 @@ class BoardItemSource:
             complete=not has_more,
             error=None if not has_more else "board list capped at %d" % BOARD_LIST_CAP,
         )
+
+    def _probe_scope_capability(self) -> str | None:
+        """Probe whether this BOUND scope can hold a row of ANY status.
+
+        ONE cheap query: ``status=None`` means NO status filter, so the
+        page holds rows of any status.  Returns ``None`` when the scope
+        CAN hold a row (a genuinely quiet scope is NOT a named unknown),
+        :data:`BOARD_SCOPE_EMPTY` when the scope holds NO row at all, and
+        a typed probe error when the probe itself failed.
+        """
+        try:
+            probe = self._board_service.list_items(
+                status=None,
+                project_id=self._project_id,
+                limit=1,
+            )
+        except Exception as exc:  # noqa: BLE001 — a failed probe is DATA
+            return "board scope probe failed: %s: %s" % (type(exc).__name__, exc)
+        probe_items = list(probe.get("items") or []) if isinstance(probe, dict) else []
+        if not probe_items:
+            return BOARD_SCOPE_EMPTY
+        return None
 
 
 class MissionSource:
