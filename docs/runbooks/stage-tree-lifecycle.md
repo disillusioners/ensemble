@@ -1196,7 +1196,7 @@ claim: **a stale row is closed per-row, with a receipt.**
 One line per stage tree — a closed tree must be distinguishable from a vanished one.
 
 ```text
-wt-stage-close: path=<path> version=<v> tag=<tag> tip=<sha8> git_head=<40hex> git_dirty=<true|false> build_at=<ISO-Z> build_tool=<tool> binary_sha256=<sha> fe_sha256=<sha> rb_source=<source> rc=<rc of git worktree remove> build-identity=<PROVEN|UNPROVEN> ownership-leg=<S2-O2|S2-O3(owner=<instance[:8]>,registry=<path>)>
+wt-stage-close: path=<path> version=<v> tag=<tag> tip=<sha8> git_head=<40hex> git_dirty=<true|false> build_at=<ISO-Z> build_tool=<tool> binary_sha256=<sha> fe_sha256=<sha> rb_source=<source> rc=<rc of git worktree remove> kv-leg=<settled|pending-executor|executor-receipted|unverified> build-identity=<PROVEN|UNPROVEN> ownership-leg=<S2-O2|S2-O3(owner=<instance[:8]>,registry=<path>)>
 registry: before=<N> after=<M>
 wt-stage-kv: path=<path> action=retire-claim-row key=<meta_key> partition=<context_key|unresolved> id=<row id|unresolved> state-before=<state the row carried> executor=ens_db_repair_execute seat=maintenancer status=<pending-executor|executor-receipted> statement-kind=<retire-update|resolution-select> statement=<ONE executable statement>
 ```
