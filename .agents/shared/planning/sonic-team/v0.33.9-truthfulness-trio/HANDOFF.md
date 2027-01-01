@@ -1,27 +1,23 @@
 # HANDOFF — v0.33.9 "THE TRUTHFULNESS TRIO" (stage-only, NO promote)
 
-**Content tip: `a06829b8a`** on `feature/v0.33.9-truthfulness-trio` (pushed). This HANDOFF commit
-rides ON TOP of it (a commit cannot contain its own sha; the content tip is the one that
-carries the cut's code, tests, doc and CHANGELOG entry). `a06829b8a` = the four-site version
-bump (0.33.9) on top of the merge `4e14dfd6f`, which is the CHANGELOG entry's own commit
-`1d6bd77ed` on top of the merge `08c6aafd8`.
-rides ON TOP of it (a commit cannot contain its own sha; the content tip is the one that
-carries the cut's code, tests, doc and CHANGELOG entry).
-**Cut base: `178c901334`** (= `origin/latest` = tag `v0.33.8`). **THE BASE MOVED under this
-cut:** the consult lane's v0.33.8 cut LANDED, so the whole cut was RE-BASED from the earlier
-`c55cf0ef0` (tag `v0.33.7`) onto `178c901334`; the CHANGELOG entry, the figures and this
-handoff were ALL re-derived over the new base (the r2 vehicle commit `1d6bd77ed`).
-**Content delta over `v0.33.8`** (MEASURED, EXCLUDING the five release-vehicle artifacts this
-file names below - the CHANGELOG's own lines, this handoff, the verification pack, its PACKS.md
-row and the tester's results receipt): the range `v0.33.8..a06829b8a` is **40 commits, 16 files
-of CONTENT, +2467/-127** (`git rev-list --count 178c901334 a06829b8a`; `git diff --numstat
-178c901334 a06829b8a` minus the five excluded artifacts). At the CHANGELOG entry's own commit
-`1d6bd77ed` the same measurement is **38 commits, 12 files of CONTENT, +2463/-123**, and it is
-IDENTICAL at the merge `4e14dfd6f` (39 commits) - a merge adds no content. The difference between
-the two figures is EXACTLY the integrator's four-site version bump, measured: `daemon/__init__.py`
-1/1, `pyproject.toml` 1/1, `tests/test_api.py` 1/1, `uv.lock` 1/1 (= +4/-4 over four files).
-**THE ENDPOINT-OF-RECORD IS THE CHANGELOG ENTRY'S SINGLE NAMED ENDPOINT** (the entry names it
-once; this handoff quotes measurements, it does not define a second endpoint).
+**Content tip: `53299cc65`** on `feature/v0.33.9-truthfulness-trio`. This HANDOFF commit rides ON
+TOP of it (a commit cannot contain its own sha). The chain: `53299cc65` = the CHANGELOG re-measure
+merge (its first parent `4bfac07cd` = the endpoint the CHANGELOG names) <- `4bfac07cd` = the
+CHANGELOG fix merge <- `737e92758` = the trunk merge (`ba0241473` into this cut, version sites
+resolved to 0.33.9) <- `f20305d49` = the P2 docstring fix merge <- `659fcd0e9` <- `a06829b8a` =
+the four-site version bump.
+**Cut base: `178c901334`** (= the v0.33.8 tag target). **THE TRUNK MOVED TWICE under this cut:**
+first the v0.33.8 consult cut landed (`c55cf0ef0` -> `178c901334`), then the workers-busy cut
+landed (`ba0241473`, its 0.33.11 bump); the cut was re-based/merged onto BOTH and the figures
+were re-derived at the final endpoint.
+**Content delta over `v0.33.8`** (MEASURED at the endpoint `4bfac07cd`, EXCLUDING the EIGHT
+release-vehicle artifacts: the CHANGELOG, BOTH developers' HANDOFF.md, the verification pack,
+PACKS.md, and the THREE tester receipts): **70 commits, 24 files of CONTENT, +4059/-142**
+(`git rev-list --count 178c901334..4bfac07cd` = 70; `git diff --numstat 178c901334 4bfac07cd`
+minus the eight excluded artifacts = 24 files, +4059/-142). The range now INCLUDES the
+workers-busy cut (9 of those 24 files) because the trunk carried it; the CHANGELOG entry states
+the same figure and names the same excluded set. The earlier pre-trunk-merge measurement
+(`v0.33.8..1d6bd77ed` = 38 commits, 12 files, +2463/-123) is SUPERSEDED.
 **Migration delta over `v0.33.8`** under `daemon/migrations/versions/`: EMPTY (0 files)** -
 RE-MEASURED at the tip: 166 `.sql` files, 166 distinct version prefixes, ZERO duplicate
 prefixes (`sed 's/^\([0-9]\{8\}_[0-9]\{6\}\)_.*/\1/' | sort -u`).
@@ -33,30 +29,19 @@ deliberately not quoted here.) Terminals:
 explicitly at stage time** — the derive-path greps the WHOLE corpus and exits 78 on these
 legacy trees; the EMPTY migration delta is what makes the explicit `=1` a truthful adjudication.
 
-**RELEASE STATUS: THE RELEASE LEGS ARE HELD - BY THE FRONT DOOR'S ORDER (2027-01-01 ~12:45Z).**
-`origin/latest` is untouched at `178c901334` (the `v0.33.8` tag's commit); NO `v0.33.9` tag
-exists on origin; NO `releases/v0.33.9` exists under the live install; nothing was staged,
-promoted, armed, restarted or written to any `.env`/DB. **THE BASE QUESTION IS RESOLVED** - the
-consult lane's v0.33.8 cut is MERGED (`178c901334` IS this cut's base) and the consult bundle
-`daemon/tools/futurer_bundle.py` IS PRESENT in this tree (16,751 bytes, from the consult commit
-`77539ef5b`); the earlier "it is absent from this tree" statement was true of the PRE-CONSULT base
-and is now FALSE. **WHAT HOLDS THE RELEASE IS THE FRONT DOOR'S TRUNK WRITE, not the base:** the
-staged v0.33.8 payload's `scripts_pin_commit` IS `178c901334`, so the moment the trunk moves PAST
-it, v0.33.8's own preflight sees a payload pinned BEHIND the source of truth. **THE HOLD IS
-EVENT-BASED: v0.33.9 waits for v0.33.8 to be PROMOTED AND LIVE** (the front door's promote - the
-Emperor's nonce or the Empress window - theirs, not this lane's). **WHAT REMAINS WHEN THE HOLD
-LIFTS:** re-derive the version slot and re-read `origin/latest` LIVE at that moment (the trunk
-may have moved), re-run the gates, push `latest` BEFORE the tag with explicit refspecs, push the
-tag, then stage from a SANCTIONED stage tree of its own
-(`scripts/maintenance/create_stage_tree.sh` => `<repo>-wt-stage-v0.33.9` + the
-`wt.claim.stage-0.33.9` row, name/version/row all agreeing) with `ENSEMBLE_ROLLBACK_SAFE=1`
-explicit, the staged tree EQUAL to the tag target, and NO promote.
-**LIVE EVIDENCE AT THIS HANDOFF:** `git ls-remote origin refs/heads/latest` = `178c901334`;
-`git ls-remote --tags origin 'v0.33.9*'` = EMPTY; `ls /home/nea/agents-ensemble/releases/ | grep
-'^v0.33.9'` = 0 matches; the annotated `v0.33.8` tag EXISTS on origin (object `30e77b5b3`,
-peeling to `178c901334`); origin's `v0.33.*` tags and the live release dirs both end at
-`v0.33.8` (so `0.33.9` is the next free slot); the live `current` symlink points at
-`releases/v0.33.7`.
+**RELEASE STATUS: THE HOLD IS LIFTED AND THE RELEASE CYCLE HAS RUN.** The front door lifted the
+hold when the consult cut landed and directed the full cycle. **THE TRUNK HAD MOVED AGAIN since
+the hold opened:** `origin/latest` was `ba0241473` (the workers-busy cut's 0.33.8 -> 0.33.11 bump
++ its CHANGELOG entry + its pack), NOT `178c901334` — so this cut MERGED the real trunk
+(`ba0241473`) and resolved: the FOUR VERSION SITES take THIS cut's version **0.33.9** (the payload
+must equal the tag), the CHANGELOG keeps BOTH entries in version-descending order (`v0.33.11`
+above `v0.33.9` above the byte-identical `v0.33.8`), and `PACKS.md` keeps both registrations.
+**DISCLOSED:** (a) the workers-busy cut's content rides this payload (it was on the trunk); (b)
+the trunk's four version sites go 0.33.11 -> 0.33.9 in this push (the sibling cut's bump is
+reverted in the tree — its own branch still carries 0.33.11); (c) the range v0.33.8..endpoint now
+includes the workers-busy cut's content, and the CHANGELOG's measured figure says so.
+**THE CUT BASE IS STILL `178c901334` (the v0.33.8 tag target).** No promote, no arming, no nonce,
+no env/DB write, no restart, no tag rewrite: the stage is STAGE-ONLY.
 
 ## Files touched across modules
 
@@ -227,7 +212,12 @@ Per module (disjoint file sets; every merge clean — `ort`, zero conflicts):
 
 ## How to verify
 
-Run on the MERGED tree (`feature/v0.33.9-truthfulness-trio` @ `a06829b8a`; the interpreter is the
+Run on the MERGED tree — resolved BY RECIPE, not by a sha a later commit invalidates:
+the tree of the release tag (or, before tagging, `feature/v0.33.9-truthfulness-trio` HEAD).
+The measured numbers below were taken at the endpoint `4bfac07cd` (the commit the
+CHANGELOG entry names as its endpoint-of-record, `git rev-parse <this-commit>^`); the
+interpreter is the
+shared venv — a worktree has no venv of its own, so PROVE the import path first:
 shared venv — a worktree has no venv of its own, so PROVE the import path first:
 `python -c "import daemon; print(daemon.__file__)"` must point INSIDE the tree under test):
 
