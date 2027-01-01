@@ -832,3 +832,113 @@ def test_p5_the_line_token_spans_the_whole_kv_verdict_vocabulary(
     record4 = _close_record(ev4, tree4)
     assert record4["kv_retire_verification"] == "unverified", record4
     assert _line_kv_leg(r4.stdout) == "unverified", r4.stdout
+
+
+# ── P6 — THE MIXED-STATE LINE PIN ─────────────────────────────────────────
+
+def _start_mixed_state_helper(evidence_dir, census_path, extra_row_key,
+                              extra_row, timeout=60):
+    """A DETERMINISTIC (non-race) census modifier.
+
+    The close reads the census TWICE: once at the decision pass (`Ctx()`,
+    before the removal) and once after it.  The census is a STATIC input on
+    this path (nothing on the path writes it), so the two reads normally see
+    the SAME rows.  To exercise the precedence fix we need a census that is
+    NOT static: the helper waits for the evidence dir to appear (which is
+    created AFTER the decision pass, during the S6 attestation capture) and
+    ONLY THEN appends the second row.  The decision pass therefore sees ONE
+    row; the post-close re-read sees TWO.  The ordering is guaranteed by
+    the executor's own pipeline (ctx read → attestation → removal → re-read),
+    never by a sleep race: the helper keys off the evidence dir, which cannot
+    appear before the ctx read.
+    """
+    import json as _json
+    import subprocess as _sp
+    import sys as _sys
+    row_file = os.path.join(os.path.dirname(census_path),
+                            "mixed-extra-row.json")
+    with open(row_file, "w") as f:
+        _json.dump({"key": extra_row_key, "row": extra_row}, f)
+    code = (
+        "import json, os, sys, time\n"
+        "ev, census, row_file = sys.argv[1], sys.argv[2], sys.argv[3]\n"
+        "while not os.path.isdir(ev):\n"
+        "    time.sleep(0.01)\n"
+        "with open(row_file) as f:\n"
+        "    extra = json.load(f)\n"
+        "with open(census) as f:\n"
+        "    doc = json.load(f)\n"
+        "doc['rows'][extra['key']] = extra['row']\n"
+        "with open(census, 'w') as f:\n"
+        "    json.dump(doc, f)\n"
+    )
+    return _sp.Popen([_sys.executable, "-c", code, evidence_dir, census_path,
+                      row_file])
+
+
+def test_p6_the_mixed_state_line_reads_pending_executor(fixture_repo, tmp_path):
+    """P6 — THE MIXED-STATE LINE PIN.
+
+    THE DEFECT THIS KILLS: `reconciled` and `overdue` are built from the
+    SAME loop over the SAME read, but they are NOT mutually exclusive — two
+    `active` rows for the SAME path, one covered by an executor receipt and
+    one NOT, leaves BOTH lists non-empty.  With `reconciled` checked first
+    the line read `rc=0 kv-leg=executor-receipted` (success-sounding) while
+    a leg was genuinely PENDING — the exact lie this cut exists to kill,
+    now on the line the cut created.  `overdue` must DOMINATE.
+
+    THE PIN IS ON THE PRODUCED LINE, never on the source text.
+
+    MUTANT (must be RED): revert the precedence to `reconciled` before
+    `overdue` — the mixed-state line then reads `kv-leg=executor-receipted`.
+    """
+    fr = fixture_repo
+    tree = fresh_stage_tree(fr, tmp_path, "wt-stage-v9.9.6-p6-mixed")
+    census = write_census(
+        tmp_path, "census-p6.json",
+        {"wt.claim.house-lane": {"path": str(tree), "state": "active",
+                                 "slug": "house-lane",
+                                 "owner_instance": "inst-creator",
+                                 "release_version": "9.9.6",
+                                 "stage_tag": "v9.9.6",
+                                 "head_sha": fr["head6"]}},
+        context_keys={"wt.claim.house-lane": "ctx-partition-1"})
+    extra_row = {"path": str(tree), "state": "active", "slug": "house-lane",
+                 "owner_instance": "inst-creator", "release_version": "9.9.6",
+                 "stage_tag": "v9.9.6", "head_sha": fr["head6"]}
+    ist = write_instance_status(tmp_path, "is-p6.json",
+                                 {"inst-creator": "completed"})
+    ev = os.path.join(str(tmp_path), "p6-evidence")
+    helper = _start_mixed_state_helper(
+        ev, census, "wt.active.feature/house-lane.house-reliability-pack",
+        extra_row)
+    try:
+        r = run(*base_args(fr), "--census", census, "--instance-status", ist,
+                "--close", tree, "--evidence-dir", ev, "--kv-receipt",
+                "repair-log-77")
+    finally:
+        try:
+            helper.wait(timeout=10)
+        except Exception:
+            helper.kill()
+    assert r.returncode == 0, (r.stdout, r.stderr)
+
+    # ── THE PRODUCED LINE ──
+    receipt = _close_fields(r.stdout)
+    record = _close_record(ev, tree)
+    assert "kv-leg" in receipt, (
+        "the wt-stage-close: line carries NO kv-leg token: " + r.stdout)
+    # (a) THE LINE READS pending-executor — NOT executor-receipted.
+    assert receipt["kv-leg"] == "pending-executor", r.stdout
+    # (b) THE RECORD INHERITS THE SAME RESOLUTION.
+    assert receipt["kv-leg"] == record["kv_retire_verification"], (
+        receipt["kv-leg"], record["kv_retire_verification"])
+    assert record["kv_retire_verification"] == "pending-executor", record
+    # (c) THE DEBT IS STILL VISIBLE — overdue is True, and BOTH keys
+    #     are still named (the overdue row in overdue_keys, the reconciled
+    #     row in reconciled_keys): the fix does not LOSE the reconciled
+    #     leg's information.
+    assert record["kv_retire_overdue"] is True, record
+    assert "wt.active.feature/house-lane.house-reliability-pack" in (
+        record["kv_retire_overdue_keys"]), record
+    assert "wt.claim.house-lane" in record["kv_retire_reconciled_keys"], record

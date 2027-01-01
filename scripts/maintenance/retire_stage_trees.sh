@@ -3173,8 +3173,8 @@ def close_mode():
     # never disagree.
     kv_verification = (
         "unverified" if post_err
-        else "executor-receipted" if reconciled
         else "pending-executor" if overdue
+        else "executor-receipted" if reconciled
         else "settled")
     # ── THE RECEIPT (the house §6 line) ──────────────────────────────────
     be_fields = (attestation.get("sidecars", {}).get("be", {})
