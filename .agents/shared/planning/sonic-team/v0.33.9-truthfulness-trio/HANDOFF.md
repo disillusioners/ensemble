@@ -1,16 +1,30 @@
 # HANDOFF — v0.33.9 "THE TRUTHFULNESS TRIO" (stage-only, NO promote)
 
-**Content tip: `d880d41d`** on `feature/v0.33.9-truthfulness-trio` (pushed). This HANDOFF commit
+**Content tip: `a06829b8a`** on `feature/v0.33.9-truthfulness-trio` (pushed). This HANDOFF commit
+rides ON TOP of it (a commit cannot contain its own sha; the content tip is the one that
+carries the cut's code, tests, doc and CHANGELOG entry). `a06829b8a` = the four-site version
+bump (0.33.9) on top of the merge `4e14dfd6f`, which is the CHANGELOG entry's own commit
+`1d6bd77ed` on top of the merge `08c6aafd8`.
 rides ON TOP of it (a commit cannot contain its own sha; the content tip is the one that
 carries the cut's code, tests, doc and CHANGELOG entry).
-**Cut base: `c55cf0ef0`** (= `origin/latest` = tag `v0.33.7`, the live release).
-**Content delta over `v0.33.7`** (the five module branches, EXCLUDING this file and the
-CHANGELOG's own lines, which are written after the measurement): **10 files, +2423/-100**
-(`git diff --numstat c55cf0ef0 <content-tip> -- <the 10 files>`): the three ITEM branches 9 files (+2422/-99) and the runbook spec +1/-1; this file's own lines
-are deliberately NOT counted (a file cannot truthfully count itself). The integrator's
-four-site version bump (+4/-4, NOT run) lifts the trunk tip to 16 files.
-**Migration delta over `v0.33.7` under `daemon/migrations/versions/`: EMPTY (0 files)** —
-166 distinct prefixes == 166 `.sql` files.
+**Cut base: `178c901334`** (= `origin/latest` = tag `v0.33.8`). **THE BASE MOVED under this
+cut:** the consult lane's v0.33.8 cut LANDED, so the whole cut was RE-BASED from the earlier
+`c55cf0ef0` (tag `v0.33.7`) onto `178c901334`; the CHANGELOG entry, the figures and this
+handoff were ALL re-derived over the new base (the r2 vehicle commit `1d6bd77ed`).
+**Content delta over `v0.33.8`** (MEASURED, EXCLUDING the five release-vehicle artifacts this
+file names below - the CHANGELOG's own lines, this handoff, the verification pack, its PACKS.md
+row and the tester's results receipt): the range `v0.33.8..a06829b8a` is **40 commits, 16 files
+of CONTENT, +2467/-127** (`git rev-list --count 178c901334 a06829b8a`; `git diff --numstat
+178c901334 a06829b8a` minus the five excluded artifacts). At the CHANGELOG entry's own commit
+`1d6bd77ed` the same measurement is **38 commits, 12 files of CONTENT, +2463/-123**, and it is
+IDENTICAL at the merge `4e14dfd6f` (39 commits) - a merge adds no content. The difference between
+the two figures is EXACTLY the integrator's four-site version bump, measured: `daemon/__init__.py`
+1/1, `pyproject.toml` 1/1, `tests/test_api.py` 1/1, `uv.lock` 1/1 (= +4/-4 over four files).
+**THE ENDPOINT-OF-RECORD IS THE CHANGELOG ENTRY'S SINGLE NAMED ENDPOINT** (the entry names it
+once; this handoff quotes measurements, it does not define a second endpoint).
+**Migration delta over `v0.33.8`** under `daemon/migrations/versions/`: EMPTY (0 files)** -
+RE-MEASURED at the tip: 166 `.sql` files, 166 distinct version prefixes, ZERO duplicate
+prefixes (`sed 's/^\([0-9]\{8\}_[0-9]\{6\}\)_.*/\1/' | sort -u`).
 **`contains_contract_phase` is TRUE** — `scripts/upgrade/stage.sh:457` derives it with
 `grep -liE 'DROP[[:space:]]+TABLE|DROP[[:space:]]+COLUMN'` over `daemon/migrations/versions/*.sql`,
 and **139 files match**. (A file count that merely MENTIONS the word "contract" is NOT the derivation and is
@@ -19,14 +33,30 @@ deliberately not quoted here.) Terminals:
 explicitly at stage time** — the derive-path greps the WHOLE corpus and exits 78 on these
 legacy trees; the EMPTY migration delta is what makes the explicit `=1` a truthful adjudication.
 
-**RELEASE STATUS: THE RELEASE LEGS ARE HELD.** `origin/latest` is untouched at `c55cf0ef0`; no
-`v0.33.8`/`v0.33.9` tag exists; nothing was staged, promoted, armed, restarted or written to any
-`.env`/DB. The only coherent base is the consult lane's MERGED TRUNK TIP: promoting `v0.33.8`
-and then a `v0.33.9` built on `c55cf0ef0` would silently REMOVE the consult bundle
-(`daemon/tools/futurer_bundle.py`, absent from this tree) from the live tree. Live evidence at
-hand-off: `git ls-remote origin refs/heads/latest` = `c55cf0ef0`; `git ls-remote --tags origin
-'v0.33.8*'` = empty; `merge-base(this branch, feature/v0.33.8-futurer-consult-bundle)` =
-`c55cf0ef0` = this cut's base exactly. The local, moving `50be9cc22` was deliberately NOT baked in.
+**RELEASE STATUS: THE RELEASE LEGS ARE HELD - BY THE FRONT DOOR'S ORDER (2027-01-01 ~12:45Z).**
+`origin/latest` is untouched at `178c901334` (the `v0.33.8` tag's commit); NO `v0.33.9` tag
+exists on origin; NO `releases/v0.33.9` exists under the live install; nothing was staged,
+promoted, armed, restarted or written to any `.env`/DB. **THE BASE QUESTION IS RESOLVED** - the
+consult lane's v0.33.8 cut is MERGED (`178c901334` IS this cut's base) and the consult bundle
+`daemon/tools/futurer_bundle.py` IS PRESENT in this tree (16,751 bytes, from the consult commit
+`77539ef5b`); the earlier "it is absent from this tree" statement was true of the PRE-CONSULT base
+and is now FALSE. **WHAT HOLDS THE RELEASE IS THE FRONT DOOR'S TRUNK WRITE, not the base:** the
+staged v0.33.8 payload's `scripts_pin_commit` IS `178c901334`, so the moment the trunk moves PAST
+it, v0.33.8's own preflight sees a payload pinned BEHIND the source of truth. **THE HOLD IS
+EVENT-BASED: v0.33.9 waits for v0.33.8 to be PROMOTED AND LIVE** (the front door's promote - the
+Emperor's nonce or the Empress window - theirs, not this lane's). **WHAT REMAINS WHEN THE HOLD
+LIFTS:** re-derive the version slot and re-read `origin/latest` LIVE at that moment (the trunk
+may have moved), re-run the gates, push `latest` BEFORE the tag with explicit refspecs, push the
+tag, then stage from a SANCTIONED stage tree of its own
+(`scripts/maintenance/create_stage_tree.sh` => `<repo>-wt-stage-v0.33.9` + the
+`wt.claim.stage-0.33.9` row, name/version/row all agreeing) with `ENSEMBLE_ROLLBACK_SAFE=1`
+explicit, the staged tree EQUAL to the tag target, and NO promote.
+**LIVE EVIDENCE AT THIS HANDOFF:** `git ls-remote origin refs/heads/latest` = `178c901334`;
+`git ls-remote --tags origin 'v0.33.9*'` = EMPTY; `ls /home/nea/agents-ensemble/releases/ | grep
+'^v0.33.9'` = 0 matches; the annotated `v0.33.8` tag EXISTS on origin (object `30e77b5b3`,
+peeling to `178c901334`); origin's `v0.33.*` tags and the live release dirs both end at
+`v0.33.8` (so `0.33.9` is the next free slot); the live `current` symlink points at
+`releases/v0.33.7`.
 
 ## Files touched across modules
 
@@ -45,6 +75,14 @@ Per module (disjoint file sets; every merge clean — `ort`, zero conflicts):
   `docs/runbooks/stage-tree-lifecycle.md` (one line: the fenced `wt-stage-close:` spec gains
   `kv-leg=` in the emitter's exact position).
 - **release-vehicle** — `CHANGELOG.md` (the `## [v0.33.9]` entry + its precision corrections).
+- **close-line-spec (the SECOND runbook)** - `docs/runbooks/disk-stage-tree-retire.md` (the F1
+  census-staticity over-claim correction landed in BOTH operator runbooks; the earlier handoff
+  listed only the first).
+- **the verification pack + its registry row** - NEW `test/packs/sonic_truthfulness_trio_reverify.sh`
+  and its row in `.agents/tester/PACKS.md` (the re-verify leg: 6 legs, 3 sensitivity mutants).
+- **the tester's evidence receipt** - NEW
+  `.agents/tester/RESULTS/sonic-v0.33.9-truthfulness-trio-results.md` (committed to this branch so
+  it survives the worktree reclamation).
 - (the lead's 5th-file note) `features/v0.33.9-close-line-spec` at `64f4c6a6d` is the FIFTH
   module the CHANGELOG names as the runbook half of item 1.
 
@@ -129,6 +167,18 @@ Per module (disjoint file sets; every merge clean — `ort`, zero conflicts):
   `tests/packs/promote_handback_halt_gate_legs_test.sh`.
 
 ## Known risks
+- **THE RECORD-FIX COMMITS OF THIS CUT, BY NAME** (all comment/doc-only; NO production behaviour
+  change): `14889d4cc` (the S1 comment's "SAME STATIC census" over-claim), `08ec2fa7b` (the P2
+  docstring's documented mutant), `123324a0d` (the F1 census-staticity over-claim + the STRENGTHENED
+  pin), `1d6bd77ed` (the CHANGELOG release-vehicle r2). **THE F1 SECOND RUNBOOK IS PART OF THE
+  FIX:** `docs/runbooks/disk-stage-tree-retire.md` was corrected alongside
+  `docs/runbooks/stage-tree-lifecycle.md` (the earlier handoff's file list named only the first).
+- **THE MERGED-TIP RE-VERIFY: the fresh reviewer PASSED the merged tip `a06829b8a`** (not the
+  pre-merge tip `a6a379b9f`): the review range is `178c901334..a06829b8a`, 40 commits. The fresh
+  tester's sweep at that tip was REFUSED with "execution ceiling 0" (the host execution budget
+  saturated) - that is a BUDGET refusal, NOT a pass, and the integrator's own local sweep at the
+  SAME tip is the number quoted above (6 failed / 1273 passed).
+
 
 - **THE MIXED-STATE RULE (the re-dispatch's blocking finding), stated here because the reviewer
   found the hole undisclosed.** `reconciled` and `overdue` are disjoint but NOT mutually
@@ -150,11 +200,12 @@ Per module (disjoint file sets; every merge clean — `ort`, zero conflicts):
   can change it between the decision-pass read and the re-read — exactly the mixed state), and
   the P6 docstring and the helper docstring say the same. 6 lines in, 6 lines out, so every
   CHANGELOG citation still resolves (verified :3174 :3184 :3204 :3247 :3274 :3532 :831 :850).
-- **The RELEASE IS HELD** (see the status header). Until the consult lane's merged trunk tip
-  carries `daemon/tools/futurer_bundle.py`, this cut must not be staged.
-- **The version-bump FROM value is ambiguous and is STATED, not resolved:** the four sites read
-  `0.33.7` at this cut's base, while `v0.33.8` belongs to the consult cut. The slot is `v0.33.9`
-  either way.
+- **THE RELEASE IS HELD BY THE FRONT DOOR'S ORDER, not by the base** (see the status header).
+  The consult lane's cut is MERGED and its bundle `daemon/tools/futurer_bundle.py` IS present in
+  this tree; the hold is the front door's TRUNK WRITE, and it lifts on the v0.33.8 PROMOTE.
+- **THE VERSION-BUMP FROM VALUE IS RESOLVED, NOT AMBIGUOUS:** all four version sites read
+  `0.33.8` at this cut's base `178c901334` (MEASURED), so the bump is `0.33.8` -> `0.33.9`
+  unconditionally and the CHANGELOG entry states it that way.
 - **The flat verdict survives on three surfaces OUT OF SCOPE, by explicit fence:**
   `scripts/upgrade/lib.sh:13302` (`gate_version`'s WARN), `scripts/deploy.sh:420`,
   `scripts/watchdog-watcher.sh:661`.
@@ -169,11 +220,14 @@ Per module (disjoint file sets; every merge clean — `ort`, zero conflicts):
 - **The six pre-existing base reds** (3 in `tests/unit/tools/test_upgrade_tools.py`, 3 in
   `tests/unit/services/disk_watchdog/`) are untouched — measured identically at base and tip.
 - **The CHANGELOG's tag-to-tag range cannot be spelled out** (the `v0.33.9` tag does not exist);
-  the endpoint is "this release commit" via `git rev-parse <merge>^2` (split-bump caveat `^2^`).
+  the entry names its endpoint ONCE - its own PARENT commit, resolved `git rev-parse <this-commit>^`
+  - and states the count MEASURED at that endpoint. The second resolution and the off-by-one
+  counterfactual clause were REMOVED by the record-fix wave (the branch's earlier wording named
+  two resolutions and mis-stated the trunk's extra commits).
 
 ## How to verify
 
-Run on the MERGED tree (`feature/v0.33.9-truthfulness-trio` @ `4db7314a2`; the interpreter is the
+Run on the MERGED tree (`feature/v0.33.9-truthfulness-trio` @ `a06829b8a`; the interpreter is the
 shared venv — a worktree has no venv of its own, so PROVE the import path first:
 `python -c "import daemon; print(daemon.__file__)"` must point INSIDE the tree under test):
 
@@ -228,6 +282,41 @@ $PY -m pytest tests/unit/tools/test_upgrade_tools.py \
 #    item 3  : the pin file against the cut base -> 18 failed / 16 passed; the timeout-bound pins
 #              against b5bc8b209 -> 4 failed (the outer path named 3.0s after waiting 4.0s)
 ```
+
+
+**MEASURED AT `a06829b8a` ON 2027-01-01 - the integrator's own local gate run** (log:
+`/tmp/gates-v0339.log`; the run COMPLETED at 13:18:39Z): gate 1 `55 passed` (83.7s) - gate 2
+`1 passed` (9.3s) - gate 3a `166 passed` (158.0s) - gate 3b the close-authority pack `RESULT:
+PASS=2 FAIL=0` (pos-control 3/3) - gate 4 the full cut surface `6 failed, 1273 passed, 2
+warnings in 358.6s` (1279 nodes; the six named PRE-EXISTING reds; NET-NEW REDS = 0) - gate 5 the
+registered re-verify pack `RESULT: PASS=6 FAIL=0` (all three sensitivity legs RED for the RIGHT
+reason; the live census byte-unchanged
+`7ed08ec841ce0cbbafe14a8aa548a3e828e811cf913566d0e292447001fcca23`). The import path was PROVEN
+inside the tree under test and the tree was clean at HEAD.
+
+**CLOSE GATE RECEIPTS - this lane's own trees** (membership asserted FIRST, retire-only, NEVER
+`--force`, never `rm -rf`; the registry was **93 before and 93 after**, so the gate removed
+nothing; run at 13:19Z):
+```
+wt-refuse: path=/home/nea/ensemble-src-wt-sonic-tester-v0339 guard=G2G1 reason=dirty(2),g1-not-merged tip=a6a379b9 branch=none
+wt-refuse: path=/home/nea/ensemble-src-wt-sonic-tester-v0339-r2 guard=G2G1 reason=dirty(1),g1-not-merged tip=a6a379b9 branch=none
+wt-refuse: path=/home/nea/ensemble-src-wt-sonic-tester-v0339-r2-base guard=G3 reason=protected-base-class tip=c55cf0ef branch=none
+wt-refuse: path=/home/nea/ensemble-src-wt-v0339-census guard=G1 reason=g1-not-merged tip=d6882179 branch=feature/v0.33.9-census-tier-pins
+wt-refuse: path=/home/nea/ensemble-src-wt-v0339-changelog guard=G1 reason=g1-not-merged tip=8350d6a0 branch=feature/v0.33.9-changelog
+wt-refuse: path=/home/nea/ensemble-src-wt-v0339-changelog2 guard=G1 reason=g1-not-merged tip=1d6bd77e branch=feature/v0.33.9-changelog-r2
+wt-refuse: path=/home/nea/ensemble-src-wt-v0339-closereceipt guard=G1 reason=g1-not-merged tip=08ec2fa7 branch=feature/v0.33.9-close-receipt-pins
+wt-refuse: path=/home/nea/ensemble-src-wt-v0339-cut guard=G1G4 reason=g1-not-merged,occupied(3) tip=a06829b8 branch=feature/v0.33.9-truthfulness-trio
+wt-refuse: path=/home/nea/ensemble-src-wt-v0339-probe guard=G1 reason=g1-not-merged tip=4d378107 branch=feature/v0.33.9-probe-outcome
+wt-refuse: path=/home/nea/ensemble-src-wt-v0339-runspec guard=G1 reason=g1-not-merged tip=123324a0 branch=feature/v0.33.9-close-line-spec
+registry: before=93 after=93
+```
+**EVERY REFUSAL IS G1** - the trunk write is HELD, so no tree's tip is an ancestor of
+`origin/latest` yet. The two tester trees' G2 dirt was then RESOLVED (their copies were
+byte-identical duplicates of evidence already committed to this branch; discarded by explicit path
+- never `git clean`), so they now carry G1 only. The `-r2-base` tree is a G3-protected class by
+NAME (`*-base`). The stage-tree class was NEVER touched: `wt.claim.stage-0.33.7` and
+`/home/nea/ensemble-src-wt-stage-v0.33.7` are the release lane's and the ceremony lane's, not
+this lane's.
 
 ## Bash-raises used
 
