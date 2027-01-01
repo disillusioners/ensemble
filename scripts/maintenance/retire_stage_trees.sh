@@ -3099,35 +3099,13 @@ def close_mode():
         sys.stderr.write(
             f"FAILED removing {target}: {removed.stderr.strip()}\n")
         return 4
-    # ── THE RECEIPT (the house §6 line) ──────────────────────────────────
-    be_fields = (attestation.get("sidecars", {}).get("be", {})
-                 .get("fields") or {})
-    fe_fields = (attestation.get("sidecars", {}).get("fe", {})
-                 .get("fields") or {})
-    identity = attestation.get("build_identity") or "UNPROVEN"
-    receipt_fields = [
-        ("path", target),
-        ("version", tag or "-"),
-        ("tag", tag or "-"),
-        ("tip", (head or "-")[:8]),
-        ("git_head", head or "-"),
-        ("git_dirty", "true" if dirty_lines else "false"),
-        ("build_at", str(be_fields.get("build_at") or "-")),
-        ("build_tool", str(be_fields.get("build_tool") or "-")),
-        ("binary_sha256", str(be_fields.get("artifact_sha256") or "-")),
-        ("fe_sha256", str(fe_fields.get("artifact_sha256") or "-")),
-        ("rb_source", str(rb_source_for_tag(fresh_ctx, tag) or "-")),
-        ("rc", str(removed.returncode)),
-        ("build-identity", identity),
-        # THE OWNERSHIP LEG IS NAMED ON THE RECEIPT — a reader can tell
-        # WHICH leg carried the close.  Never `-`, never null: an
-        # undetermined leg refuses the close (above), so a receipt without
-        # a leg is unreachable.
-        ("ownership-leg", ownership_leg),
-    ]
-    emit_close_line("wt-stage-close: "
-                    + " ".join(f"{k}={v}" for k, v in receipt_fields))
-    emit_close_line(f"registry: before={before} after={after}")
+    # ── THE KV ROW ACTION — RESOLVED BEFORE THE LINE (never executed) ──
+    # The action list is needed by the post-close verification (the
+    # EXECUTOR-RECEIPTED keys) and by the verdict below, so it is resolved
+    # HERE — before the receipt line is emitted.  It reads the ctx's CACHED
+    # census rows (the decision pass's own read), so its content is
+    # IDENTICAL wherever it is computed: the removal never touches the
+    # census.
     # ── THE KV ROW ACTION — printed and recorded (never executed here) ──
     actions = kv_retire_actions(fresh_ctx, target)
     if kv_receipt:
@@ -3137,24 +3115,19 @@ def close_mode():
         for action in actions:
             action["status"] = "executor-receipted"
             action["receipt"] = kv_receipt
-    for action in actions:
-        emit_close_line(
-            f"wt-stage-kv: path={target} action={action['action']} "
-            f"key={action['key']} "
-            f"partition={action['partition'] or 'unresolved'} "
-            f"id={action['id']} "
-            f"state-before={action['state_before'] or 'unknown'} "
-            f"executor={action['executor']} "
-            f"seat={action['seat']} "
-            f"status={action['status']} "
-            f"statement-kind={action['statement_kind']} "
-            f"statement={action['statement']}")
     # ── THE POST-CLOSE KV VERIFICATION LEG (2026-12-27) ──────────────────
     # The executor is DB-free: it NEVER ran the jsonb_set, so the debt is
     # VISIBLE — every census row for the closed path that is STILL `active`
     # is flagged on STDERR and recorded in the close receipt.  A silent
     # debt is the failure mode this leg exists to prevent: the removal
     # succeeded, the retire did not, and the receipt says so.
+    #
+    # THE RE-READ STAYS AFTER THE REMOVAL: it re-reads the census FILE, and
+    # the census is a STATIC input — `read_census` only opens and parses it,
+    # and nothing on this path writes it (the evidence dir and the close
+    # receipt are the only writes).  The read therefore yields the SAME rows
+    # it yielded before the removal; moving the whole leg ABOVE the removal
+    # would only change WHEN it is taken, never WHAT it sees.
     post_rows, post_err, _post_meta = read_census(census_arg)
     overdue = []
     reconciled = []
@@ -3190,6 +3163,67 @@ def close_mode():
             sys.stderr.write(
                 f"wt-stage-kv-overdue: path={target} key={key} "
                 f"state={state} reason=kv-retire-overdue\n")
+    # ── THE KV VERDICT — ONE RESOLUTION, TWO WRITES ───────────────────────
+    # The verdict is resolved ONCE, here, and written TWICE: on the house
+    # `wt-stage-close:` line (the OPERATOR-FACING surface — the house greps
+    # STDOUT) and in the JSON record's `kv_retire_verification`.  `rc` is the
+    # REMOVAL's rc — "the removal succeeded", NOT "every leg closed" — so a
+    # pending leg that lives only in the JSON record reads as a clean success
+    # on the line.  One resolution, two writes: the line and the record can
+    # never disagree.
+    kv_verification = (
+        "unverified" if post_err
+        else "executor-receipted" if reconciled
+        else "pending-executor" if overdue
+        else "settled")
+    # ── THE RECEIPT (the house §6 line) ──────────────────────────────────
+    be_fields = (attestation.get("sidecars", {}).get("be", {})
+                 .get("fields") or {})
+    fe_fields = (attestation.get("sidecars", {}).get("fe", {})
+                 .get("fields") or {})
+    identity = attestation.get("build_identity") or "UNPROVEN"
+    receipt_fields = [
+        ("path", target),
+        ("version", tag or "-"),
+        ("tag", tag or "-"),
+        ("tip", (head or "-")[:8]),
+        ("git_head", head or "-"),
+        ("git_dirty", "true" if dirty_lines else "false"),
+        ("build_at", str(be_fields.get("build_at") or "-")),
+        ("build_tool", str(be_fields.get("build_tool") or "-")),
+        ("binary_sha256", str(be_fields.get("artifact_sha256") or "-")),
+        ("fe_sha256", str(fe_fields.get("artifact_sha256") or "-")),
+        ("rb_source", str(rb_source_for_tag(fresh_ctx, tag) or "-")),
+        ("rc", str(removed.returncode)),
+        # THE KV LEG VERDICT — the SAME token the JSON record carries
+        # (`kv_retire_verification`), on the operator-facing surface.  NEVER
+        # null and NEVER `-`: it is always one of settled /
+        # pending-executor / executor-receipted / unverified.  `rc` above is
+        # the REMOVAL's rc — the two are NOT the same statement, which is
+        # exactly why the verdict rides the line beside it.
+        ("kv-leg", kv_verification),
+        ("build-identity", identity),
+        # THE OWNERSHIP LEG IS NAMED ON THE RECEIPT — a reader can tell
+        # WHICH leg carried the close.  Never `-`, never null: an
+        # undetermined leg refuses the close (above), so a receipt without
+        # a leg is unreachable.
+        ("ownership-leg", ownership_leg),
+    ]
+    emit_close_line("wt-stage-close: "
+                    + " ".join(f"{k}={v}" for k, v in receipt_fields))
+    emit_close_line(f"registry: before={before} after={after}")
+    for action in actions:
+        emit_close_line(
+            f"wt-stage-kv: path={target} action={action['action']} "
+            f"key={action['key']} "
+            f"partition={action['partition'] or 'unresolved'} "
+            f"id={action['id']} "
+            f"state-before={action['state_before'] or 'unknown'} "
+            f"executor={action['executor']} "
+            f"seat={action['seat']} "
+            f"status={action['status']} "
+            f"statement-kind={action['statement_kind']} "
+            f"statement={action['statement']}")
     # ── THE DURABLE CLOSE RECORD (machine-written, never a hand-written
     #    RECEIPT.md) ──────────────────────────────────────────────────────
     record = {
@@ -3234,11 +3268,10 @@ def close_mode():
         # overdue), `pending-executor` when rows are still active with NO
         # receipt (the retire is OVERDUE), `settled` when nothing is still
         # active, and `unverified` when the census re-read itself failed.
-        "kv_retire_verification": (
-            "unverified" if post_err
-            else "executor-receipted" if reconciled
-            else "pending-executor" if overdue
-            else "settled"),
+        # THE SAME TOKEN the `wt-stage-close:` line carries (`kv-leg`) —
+        # resolved ONCE above and written twice: one verdict, two surfaces,
+        # never a second notion that could drift from the line.
+        "kv_retire_verification": kv_verification,
         "kv_retire_reconciled_keys": reconciled,
         "ownership_leg": ownership_leg,
         "ownership_leg_receipt": ownership_leg,
