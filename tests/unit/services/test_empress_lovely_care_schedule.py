@@ -19,6 +19,10 @@ WHAT THIS PINS
   the row (and starts/stops the adapter);
 * **the metric gate** — the REAL evaluator fires below 1, skips at 1
   and never fires on a never-published gauge.
+* **the BOOT CHAIN** — the adapter is ARMED from the POST-SEED row: the
+  reconcile re-reads the row and hands it to the rebuild seam; the REAL
+  ``SchedulerAdapter`` built from the CAPTURED row carries the ordered
+  condition and the armed every-two-hours cron.
 
 THE EMPEROR'S ORDER (2027-01-01)
 =================================
@@ -1092,6 +1096,170 @@ class TestMetricGate:
         assert decision.decision == "skip", decision.detail
         assert decision.reason == "no_data_closed"
         assert decision.detail["on_no_data"] == "closed"
+
+
+# ── the BOOT CHAIN (the adapter arms from the POST-SEED row) ─────────────
+
+
+class TestTheBootChainArmsFromThePostSeedRow:
+    """THE BOOT-CHAIN LEG — the effect reaches the ADAPTER at the next boot.
+
+    ``_patch_seams`` stubs ``scheduling_service._rebuild_register_start``
+    with a recorder, so no leg above builds the REAL adapter from the
+    post-seed row — the claim "the order reaches the adapter at the NEXT
+    BOOT, no separate restart, no env write" is carried by code
+    structure alone. This sibling leg pins the chain END TO END:
+
+        InstanceManager._reconcile_empress_lovely_care_schedule
+          → re-reads the row via ``_sysseeder.find_system_row`` (POST-SEED)
+          → ``self._ensure_empress_lovely_care_adapter_started(source_id, row)``
+          → ``scheduling_service._rebuild_register_start(source_id, row)``
+          → ``registry._create_adapter_from_config(row)`` → the REAL
+            ``SchedulerAdapter`` (condition + cron parsed from THAT row).
+
+    The boot pass is driven in its EXACT order — the seeder (its first
+    call), then the reconcile (its second call) — mirroring
+    ``_boot_pass`` with assertions between the two halves. The arm
+    recorder captures the row ARGUMENT it is handed; the REAL adapter
+    is built from THAT captured row (never a hand-made dict).
+    """
+
+    @pytest.mark.asyncio
+    async def test_the_adapter_arms_from_the_post_seed_row(
+        self, engine, svc, monkeypatch
+    ) -> None:
+        """A PRE-ORDER row (threshold 3, hourly cron) arms with the
+        ORDERED condition and the ARMED cron after ONE boot pass.
+
+        The ADAPTER assertions LEAD: on a tree whose registry still
+        carries the pre-order values, the armed adapter would carry
+        threshold 3.0 and the hourly cron — this leg names THAT failure
+        first (a leg that passes on both trees proves NOTHING).
+        """
+        from daemon.sources.adapters.scheduler import SchedulerAdapter
+
+        registry = _FakeRegistry()
+        repo = _Repo(engine)
+        manager = _FakeManager(repo, registry)
+        member = reg.EMPRESS_LOVELY_CARE_SWEEP
+
+        # The flag is ARMED FIRST — BEFORE the row exists — through the
+        # boot record (the same arming the cold-boot leg uses), so the
+        # reconcile takes the ON branch and ARMS the adapter. The boot
+        # re-verify notifies the write-path callback, which schedules
+        # ONE reconcile task; with no row present that task is a no-op.
+        # It MUST be drained before the row is created — otherwise it
+        # races the explicit boot pass below (flipping the row's
+        # ``enabled`` mid-seeder, run-order dependent).
+        monkeypatch.setenv("Empress_Lovely_Care", "true")
+        svc.set_override(MANAGED_KEY, True, updated_by="operator")
+        record = settings_service.resolve(
+            MANAGED_KEY,
+            settings_service.get_settings_resolution_snapshot(),
+            db_overrides=svc.get_overrides(),
+        )
+        assert record["source"] == "db"
+        settings_service.set_last_applied_resolution({MANAGED_KEY: record})
+        state = await empress_lovely_care.reverify_at_boot()
+        assert state.enabled is True
+        assert state.source == "db"
+
+        pending = [
+            t
+            for t in list(manager._empress_lovely_care_reconcile_tasks)
+            if not t.done()
+        ]
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        assert await _settle(
+            lambda: not manager._empress_lovely_care_reconcile_tasks
+        ), "the arm's write-path reconcile never drained"
+
+        # (a) A row carrying the PRE-ORDER values — threshold 3, hourly.
+        stale = dict(member.expected_config())
+        stale["condition"] = {**stale["condition"], "threshold": 3}
+        stale["schedule"] = "0 * * * *"
+        repo.create_source_config(
+            source_type="scheduler",
+            name=member.label,
+            config=stale,
+            enabled=False,
+            autostart=True,
+            system_owned=True,
+        )
+        pre_row = repo.get_source_config(_empress_row(repo).source_id)
+        assert pre_row.config["condition"]["threshold"] == 3, pre_row.config
+        assert pre_row.config["schedule"] == "0 * * * *", pre_row.config
+
+        # MY OWN recorder on the rebuild seam — it captures the row
+        # ARGUMENT the real arm path hands to the adapter builder
+        # (``registry._create_adapter_from_config(row)``).
+        captured: list[tuple[str, object]] = []
+
+        async def _recording_rebuild(source_id, row):
+            captured.append((source_id, row))
+            return True
+
+        monkeypatch.setattr(
+            scheduling_service, "_rebuild_register_start", _recording_rebuild
+        )
+
+        # (b) The boot pass, in its EXACT order — mirroring
+        # ``_boot_pass`` — with the recorder armed from the start: the
+        # seeder's repair (its FIRST call) rewrites the row to the
+        # ORDERED values, and the seeder never arms (``start=False``).
+        outcomes = await seeder.ensure_all_system_schedules(manager, start=False)
+        outcome = outcomes[member.key]
+        assert captured == [], "the seeder must not arm the adapter"
+
+        # (c) The reconcile (its SECOND call) arms the adapter from the
+        # POST-SEED row — the reconcile re-reads the row AFTER the
+        # seeder ran and hands THAT row to the rebuild seam.
+        await manager._reconcile_empress_lovely_care_schedule()
+        assert len(captured) == 1, captured
+        armed_source_id, armed_row = captured[0]
+        assert armed_source_id == pre_row.source_id
+        assert armed_row is not None
+
+        # (d) The REAL adapter, built from the CAPTURED row exactly as
+        # the real arm path builds it (``_create_adapter_from_config``).
+        async def _noop(_message) -> None:
+            return None
+
+        adapter = SchedulerAdapter(config=armed_row, on_message=_noop)
+        assert adapter._condition is not None
+        assert adapter._condition.threshold == 1.0, adapter._condition
+        assert adapter._condition.op == "lt"
+        assert adapter._condition.metric == "ensemble_workers_busy"
+        assert adapter._condition.on_no_data == "closed"
+        # The ARMED cron — every two hours, not hourly.
+        assert adapter._cron_expression == "0 */2 * * *", adapter._cron_expression
+        assert adapter._schedule_type == SchedulerAdapter.SCHEDULE_TYPE_CRON
+
+        # The supporting chain pins: the CAPTURED row is the POST-SEED
+        # row (never a hand-made dict), and the seeder's repair is what
+        # produced it.
+        assert outcome.action == seeder.ACTION_CONVERGED, outcome.as_log()
+        assert {"condition", "schedule"} <= set(outcome.drift), outcome.drift
+        assert armed_row.config["condition"]["threshold"] == 1, armed_row.config
+        assert armed_row.config["schedule"] == "0 */2 * * *", armed_row.config
+        assert armed_row.config.get("system_key") == member.key
+        post_row = repo.get_source_config(pre_row.source_id)
+        assert post_row.config["condition"]["threshold"] == 1, post_row.config
+        assert post_row.config["schedule"] == "0 */2 * * *", post_row.config
+        assert post_row.enabled is True
+
+    def test_the_reconcile_re_reads_the_row_before_the_arm_call(self) -> None:
+        """SOURCE ORDER inside the reconcile: the row RE-READ
+        (``find_system_row``) appears BEFORE the arm call
+        (``_ensure_empress_lovely_care_adapter_started``) — the adapter
+        can only ever be armed from the POST-SEED row."""
+        source = inspect.getsource(
+            InstanceManager._reconcile_empress_lovely_care_schedule
+        )
+        reread_at = source.index("find_system_row")
+        arm_at = source.index("_ensure_empress_lovely_care_adapter_started")
+        assert reread_at < arm_at
 
 
 # ── the boot order (the structural pin) ──────────────────────────────────
