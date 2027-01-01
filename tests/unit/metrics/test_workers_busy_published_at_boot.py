@@ -42,11 +42,34 @@ from daemon.services.metrics_query.wiring import w2
 GAUGE_NAME = "ensemble_workers_busy"
 
 
-class _FakeWorker:
-    """A pool worker (the busy derivation reads ``_current_task_id``)."""
+class _FakeHeartbeat:
+    """The per-worker heartbeat — the binding lives HERE, not on the worker.
+
+    The production shape is ``worker._heartbeat._current_task_id``: the
+    ``Worker`` owns a ``TaskHeartbeat`` and the heartbeat owns the task
+    binding. The IDLE case is an explicit ``None`` (present, not missing):
+    the attended read is a plain attribute access, so a missing attribute
+    would raise.
+    """
 
     def __init__(self, task_id: object = None) -> None:
         self._current_task_id = task_id
+
+
+class _FakeWorker:
+    """A pool worker MIRRORING the production shape.
+
+    The binding lives on the HEARTBEAT (``self._heartbeat``), exactly as
+    production does it. A direct ``self._current_task_id`` on the worker
+    is the ANTI-PATTERN: the production ``Worker`` has no such attribute,
+    and the tree-wide parity pin
+    (``test_worker_fake_attribute_parity.py``) exists because a double
+    like that made the busy seam look wired while the readers asked the
+    wrong object.
+    """
+
+    def __init__(self, task_id: object = None) -> None:
+        self._heartbeat = _FakeHeartbeat(task_id)
 
 
 class _FakePool:
