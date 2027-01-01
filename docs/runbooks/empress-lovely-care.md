@@ -2,7 +2,7 @@
 
 **Audience:** operator (Emperor / daemon host). **Scope:** the Empress_Lovely_Care flag, its
 managed key, the bounded promote/restart/env-write authorizations it grants Ari, and the
-hourly futurer sweep row. **No code edits in this runbook.** Companion: the daemon-side
+every-two-hours futurer sweep row. **No code edits in this runbook.** Companion: the daemon-side
 journal (`journal_history_append` events) is the home of record for the Empress audit
 trail — the shell journal cannot name the basis.
 
@@ -16,7 +16,7 @@ bounded, audited authorizations that are otherwise reserved for the Emperor:
   unchanged; auto-rollback on a failed gate);
 - change one allow-listed operational env key (`ENSEMBLE_STAGE_TREE_REPO`) and restart the
   daemon, under a sub-cap;
-- read the hourly futurer sweep's advice and act/defer/decline with a recorded reason.
+- read the every-two-hours futurer sweep's advice and act/defer/decline with a recorded reason.
 
 Arming is the Emperor's act (2026-12-23 spec). Ari never arms it itself.
 
@@ -85,7 +85,7 @@ row is disabled by the reconcile.
 
 ## 4. Readiness check — `ensemble_workers_busy` is PUBLISHED
 
-The sweep fires only when `ensemble_workers_busy < 3` with `on_no_data="closed"`. A
+The sweep fires only when `ensemble_workers_busy < 1` with `on_no_data="closed"`. A
 never-published gauge plus `on_no_data="closed"` is a **silent never-fire** — the row
 looks healthy but nothing ever runs. Verify before relying on the sweep:
 
@@ -102,8 +102,8 @@ installed tree, or check the daemon logs for the F11 adapter's publish.)
 
 ## 5. The sweep row
 
-System schedule `empress_lovely_care_sweep_v1` (member #2), cron `0 * * * *` UTC, condition
-`{"type":"metric","metric":"ensemble_workers_busy","op":"lt","threshold":3,"on_no_data":"closed"}`.
+System schedule `empress_lovely_care_sweep_v1` (member #2), cron `0 */2 * * *` UTC, condition
+`{"type":"metric","metric":"ensemble_workers_busy","op":"lt","threshold":1,"on_no_data":"closed"}`.
 
 Verify via `GET /api/schedules` (or `/api/sources`): look for `system_key:
 empress_lovely_care_sweep_v1`, `enabled`, and `status`. When the flag is ON and the row enabled,
@@ -151,12 +151,12 @@ auto-promotes.
 
 ## 8. Fidelity loss (verbatim)
 
-"live-but-idle instances do NOT count as busy; 3 = three concurrently-held tasks across
-the worker+chat pools, not three live agents."
+"live-but-idle instances do NOT count as busy; 1 = one concurrently-held task across
+the worker+chat pools, not one live agent."
 
 The sweep's busy gate counts concurrently-held tasks, not live agents. No
 active-agent-count metric exists and the condition language has no label selector, so
-"less than 3 job" is read this way and only this way.
+"less than 1 job" is read this way and only this way.
 
 ## 9. Who can arm (honest)
 
@@ -177,7 +177,7 @@ fence. A network-level guard is out of this lane's scope.
 - §9.2: the fidelity acknowledgement (§8 above).
 - §9.3: the auth-off DB-ARM refusal (the Emperor may relax it; if not given, the
   refusal stands as shipped).
-- **Arming hold (front door, 2026-12-27):** until the Ari Room rebuild ships (v0.33.1), an ARMED flag makes the hourly sweep post into TODAY's room — member cap + a failing seat re-assert, `@` to a completed seat bounces — so arming before v0.33.1 is NOT recommended; the sweep's board note remains the home of record either way.
+- **Arming hold (front door, 2026-12-27):** until the Ari Room rebuild ships (v0.33.1), an ARMED flag makes the every-two-hours sweep post into TODAY's room — member cap + a failing seat re-assert, `@` to a completed seat bounces — so arming before v0.33.1 is NOT recommended; the sweep's board note remains the home of record either way.
 
 ## 11. Room-side dependencies (inputs to the room-improvement lane)
 

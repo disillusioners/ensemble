@@ -333,10 +333,10 @@ def _empress_lovely_care_enabled_cached() -> bool:
 
 
 def _empress_lovely_care_sweep_member() -> SystemScheduleDef:
-    """MEMBER #2 — the Empress_Lovely_Care hourly futurer sweep.
+    """MEMBER #2 — the Empress_Lovely_Care every-two-hours futurer sweep.
 
-    The row fires the Ari ONCE an hour while the ensemble is NOT busy
-    (``ensemble_workers_busy`` < 3 — the EXISTING F11 family gauge, NO
+    The row fires the Ari ONCE every two hours while the ensemble is NOT busy
+    (``ensemble_workers_busy`` < 1 — the EXISTING F11 family gauge, NO
     new gauge; the owner is
     ``daemon/services/metrics_query/wiring/w2.py``) and while the
     Empress_Lovely_Care flag is ARMED (``enabled_resolver`` — the seeder reads
@@ -355,13 +355,13 @@ def _empress_lovely_care_sweep_member() -> SystemScheduleDef:
             "type": "metric",
             "metric": "ensemble_workers_busy",
             "op": "lt",
-            "threshold": 3,
+            "threshold": 1,
             "on_no_data": "closed",
         },
         payload={
             "agent": "ari",
             "message": (
-                "Empress_Lovely_Care hourly sweep — call futurer_sweep_tick "
+                "Empress_Lovely_Care sweep every two hours — call futurer_sweep_tick "
                 "exactly once; if it reports UNARMED or DEFERRED stop; "
                 "otherwise read the returned status and stop."
             ),
@@ -369,12 +369,12 @@ def _empress_lovely_care_sweep_member() -> SystemScheduleDef:
             "recurrence": "cron",
             "local_time": "",
             "instance_mode": "new_instance",
-            "schedule": "0 * * * *",
+            "schedule": "0 */2 * * *",
         },
         settings_key_prefix="",
         threshold_keys=(),
         description=(
-            "Hourly while ensemble_workers_busy < 3 — the Empress_Lovely_Care "
+            "Every two hours while ensemble_workers_busy < 1 — the Empress_Lovely_Care "
             "flag gates the row through the member's enabled_resolver "
             "(the seeder reads the flag's cache, so a disarmed flag "
             "keeps the row disabled). The fired Ari makes ONE tool call "
@@ -399,7 +399,7 @@ SYSTEM_SCHEDULES: tuple[SystemScheduleDef, ...] = (
 DISK_WATCHDOG_BACKSTOP: SystemScheduleDef = SYSTEM_SCHEDULES[0]
 
 #: MEMBER #2 (named for the callers that want it by name) — the
-#: Empress_Lovely_Care hourly futurer sweep.
+#: Empress_Lovely_Care every-two-hours futurer sweep.
 EMPRESS_LOVELY_CARE_SWEEP: SystemScheduleDef = SYSTEM_SCHEDULES[1]
 
 
