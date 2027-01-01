@@ -3,15 +3,22 @@
 HANDOFF_PATH = .agents/shared/planning/sonic-team/sweep-constant-cut/HANDOFF.md
 TASK = sweep-constant-cut
 BASE (anchored on) = c55cf0ef0a839e23413cc431a32ebbbf2d677398  (origin/latest at cut-open = the v0.33.7 tag commit)
-MERGED TIP (pre-handoff) = 4144c0204ed8bf5ae256a65b45a260cd2691b58f
-DIFF RANGE (base..merged) = 6 commits, 7 files, +158/-49
+MERGED TIP (pre-handoff) = 1304c8274d3778c31ece781b8c40a19349730a04
+DIFF RANGE (base..merged) = 9 commits, 9 files, +647/-51
 INTEGRATION BRANCH = feature/sweep-constant-cut-int
-MODULE BRANCHES = feature/sweep-constant-cut-m1 (6a191ffee), -m2 (aaf14caca), -m3 (1d3073a1e)
-RELEASE STATE = HELD — NOT released, NOT tagged, NOT staged, NOT pushed to origin/latest. Derivation in "Known risks" #1.
+MODULE BRANCHES = feature/sweep-constant-cut-m1 (6a191ffee), -m2 (aaf14caca), -m3 (1d3073a1e), -m4 (0ee5ca8c7)
+FIX PASS = leader re-dispatch #1 (reviewer findings F1/F2/F3). F2 = the truthfulness
+  correction in "Known risks" #2 (this was the reason for the pass). F1 = the boot-chain
+  leg (module M4). F3 = the Ari-room guideline prose (module M4).
+RELEASE STATE = HELD — NOT released, NOT tagged, NOT staged, NOT pushed to origin/latest.
+  Derivation in "Known risks" #1.
 
 ## Files touched across modules
 
-Union = 7 files. Per-module file sets are DISJOINT (no file is owned by two modules).
+Union = 9 files (8 code/doc + this HANDOFF). Module file sets were DISJOINT within the
+dispatch wave. NOTE the one deliberate SEQUENTIAL overlap: M2 owned the schedule test file
+first; the fix-pass module M4 extended that SAME file after M2 had merged — never
+concurrently.
 
 - M1 `sweep-member-values` (tip 6a191ffee) — 2 files:
   - daemon/services/system_schedules/registry.py
@@ -23,6 +30,9 @@ Union = 7 files. Per-module file sets are DISJOINT (no file is owned by two modu
   - tests/unit/services/test_empress_lovely_care_flag.py
   - tests/unit/services/test_empress_lovely_care_context_block.py
   - tests/unit/metrics/test_workers_busy_published_at_boot.py
+- M4 `sweep-boot-chain-leg` (tip 0ee5ca8c7, fix pass) — 2 files:
+  - tests/unit/services/test_empress_lovely_care_schedule.py  (extended, on top of M2)
+  - docs/guidelines/guideline-ari-room.md
 
 ## What changed
 
@@ -62,6 +72,10 @@ After this cut (the ONLY two value changes):
                                   DEFERRED stop; otherwise read the returned status and stop."}
     description    = "Every two hours while ensemble_workers_busy < 1 — ..." (rest verbatim)
 
+**WHICH OF THE TWO IS THE LIVE EFFECT:** the CRON reduction. The threshold change is
+ordered but currently INERT — read "Known risks" #2 before believing any claim about the
+busy gate.
+
 `type`, `metric`, `op`, `on_no_data`, `trigger_kind`, `key`, `label`, `owner`, `agent`,
 `timezone`, `recurrence`, `local_time`, `instance_mode` and `enabled_resolver` are
 UNCHANGED. The metric, its selector and its op were NOT touched (settled upstream).
@@ -94,6 +108,10 @@ surface now returns ZERO hits for member #2.
 - `tests/unit/metrics/test_workers_busy_published_at_boot.py` — module DOCSTRING only
   ("gates its fire on ... (``lt 3``)" -> "(``lt 1``)"). That file has NO assertion on the
   threshold; none was added.
+- `docs/guidelines/guideline-ari-room.md` (fix pass, F3) — the two rate phrases that name
+  the sweep (the `@tag` exception bullet at ~L41 and the "the sweep is the proof" bullet at
+  ~L192): "the hourly futurer sweep" -> "the every-two-hours futurer sweep". Nothing else
+  in that file changed; `git grep -i hourly` on it now returns ZERO hits.
 
 ### The pins — re-pointed, never deleted, never weakened
 
@@ -136,7 +154,7 @@ preserved: the ON body is still pinned to an EXACT byte count, and the sweep bul
 has to declare the verbs it names. The rendered ON block measures 1211 bytes against the
 2048-byte `EMPRESS_LOVELY_CARE_BLOCK_MAX_BYTES` — 837 bytes of headroom.
 
-### The two new acceptance legs
+### The three acceptance legs
 
 (a) RED-on-pre-fix — `test_the_drift_contract_carries_the_ordered_threshold` reads the
 condition out of `reg.EMPRESS_LOVELY_CARE_SWEEP.expected_config()` and asserts
@@ -150,34 +168,61 @@ reads the REPAIRED row back. `config_json()` is a FLAT dict (payload fields + "c
 the cron under `"schedule"`; both are asserted by MEMBERSHIP (`in`), not exact-list
 equality. The seeder was DRIVEN AS IT IS — never changed to make the leg pass.
 
+(c) THE BOOT-CHAIN LEG (fix pass, F1) — `TestTheBootChainArmsFromThePostSeedRow` in the
+SAME file (no new file, no new pack). It pins that the ADAPTER is armed from the POST-SEED
+row:
+  - `test_the_adapter_arms_from_the_post_seed_row`: creates a PRE-ORDER row (threshold 3,
+    cron `0 * * * *`), drives the REAL boot pass in its exact order (seeder first with
+    `start=False`, then the reconcile) with its OWN recorder on
+    `scheduling_service._rebuild_register_start` that CAPTURES the `row` argument, then
+    constructs the REAL `SchedulerAdapter(config=captured_row, on_message=<noop>)` and
+    asserts `_condition.threshold == 1.0`, `_condition.op == "lt"`,
+    `_condition.metric == "ensemble_workers_busy"`, `_condition.on_no_data == "closed"`,
+    `_cron_expression == "0 */2 * * *"` and `_schedule_type == SCHEDULE_TYPE_CRON`. Plus:
+    the seeder never arms (`captured == []`), the arm runs exactly ONCE, the captured row
+    is the re-read POST-SEED row (threshold 1, the armed cron, `system_key`), and the
+    stored row ends `enabled is True`.
+  - `test_the_reconcile_re_reads_the_row_before_the_arm_call`: SOURCE ORDER inside
+    `_reconcile_empress_lovely_care_schedule` — `find_system_row` appears BEFORE
+    `_ensure_empress_lovely_care_adapter_started`, so the adapter can only ever be armed
+    from the POST-SEED row.
+  The existing `test_the_boot_order_is_seed_then_reconcile` pin is UNTOUCHED (verified: no
+  diff hunk touches it). The adapter, the condition parser, the seeder and the manager
+  were NOT changed — the leg drives them as they are.
+
 ### What was NOT changed
 
 The metric, the selector, the op, the trigger kind, the enabled_resolver; member #1;
 the seeder's drift logic; the `SchedulerAdapter`'s condition parsing and arming; the
 boot seeder's wholesale repair; `daemon/services/futurer_sweep/**`; the tool registry;
 `daemon/tools/instance.py`; `daemon/services/schedule_condition.py`;
-`daemon/services/metrics_query/wiring/w2.py`. No migration file was touched, so the
-migration delta is EMPTY.
+`daemon/services/metrics_query/wiring/w2.py`; `daemon/manager.py`; `daemon/services/scheduling_service.py`.
+No migration file was touched, so the migration delta is EMPTY. The four version sites are
+still `0.33.7` — no version bump, no CHANGELOG entry, no tag, no stage (release HELD).
 
 ## What is UNTESTED
 
 - NO daemon boot, NO live DB, NO live schedule fire, NO daemon restart, NO arming, NO
   env write, NO schedule mutation. The convergence leg runs in-process against a REAL
   file-backed SQLite `source_configs` table — it never converged a LIVE row.
-- The cron `"0 */2 * * *"` was NEVER exercised through a croniter/scheduler FIRE. The pin
-  asserts the payload STRING; no next-fire instant was computed or asserted.
+- The cron `"0 */2 * * *"` was NEVER exercised through a croniter/scheduler FIRE. The pins
+  assert the payload string and `_cron_expression`; no next-fire instant was computed or
+  asserted.
 - The boot path's wholesale repair (`config={**config, **defn.expected_config()}`) was
-  NOT exercised end-to-end through a real boot — only `_converge_existing` was driven
-  directly.
-- The §8 runbook edits and the two docstring edits were verified by diff + tree-wide
-  grep only; no doc linter ran.
+  NOT exercised end-to-end through a real daemon boot — only `_converge_existing` and the
+  in-process boot pass were driven.
+- The registry's `_create_adapter_from_config` builder itself is NOT directly driven: the
+  boot-chain leg's recorder replaces `_rebuild_register_start` and the leg constructs the
+  real `SchedulerAdapter` from the CAPTURED row (the same object that builder receives).
+- The §8 runbook edits, the guideline edits and the two docstring edits were verified by
+  diff + tree-wide grep only; no doc linter ran.
 - The full repo suite was NOT run. Only the registered pack
-  `empress_loovy_care_unit_test` (28 target paths) was run. No lint ran (ruff is not
+  `empress_lovely_care_unit_test` (28 target paths) was run. No lint ran (ruff is not
   installed in the venv and the repo has no configured lint target).
 - The M3 byte-count pins were re-pointed to MEASURED values, but no LIVE context-block
   delivery to Ari was exercised.
 - INTEGRATION SEAMS THIS CUT DID NOT EXERCISE: the merge against the in-flight v0.33.8
-  and v0.33.9 cuts was never performed (they touch none of these 7 files, but the merge
+  and v0.33.9 cuts was never performed (they touch none of these files, but the merge
   itself is unexercised); the release/promote path was never run; the staged artifact was
   never built.
 
@@ -187,24 +232,31 @@ migration delta is EMPTY.
    live at the close of this lane: `origin/latest` = `c55cf0ef0a839e23413cc431a32ebbbf2d677398`
    (the v0.33.7 tag commit); newest tag on origin = `v0.33.7`; newest live release dir =
    `v0.33.7`; `daemon/__init__.py:3` at origin/latest = `0.33.7`. The v0.33.8 consult
-   bundle is STILL IN FLIGHT on a LOCAL-ONLY branch
-   (`feature/v0.33.8-futurer-consult-bundle`, tip `a77bed112` at the close — it moved
-   twice while this lane ran) and is NOT an ancestor of `origin/latest`; v0.33.9 is not
-   landed either. The commission's merge order is v0.33.8 FIRST, then v0.33.9, then this
-   cut, and the newest landed version is STILL v0.33.7 — so this lane HELD: it did NOT
-   take v0.33.8, did NOT merge into `origin/latest`, did NOT bump the version, did NOT
-   write a CHANGELOG entry, did NOT tag, and did NOT stage. **To land it: wait for
-   v0.33.8 and v0.33.9 to land, then merge `feature/sweep-constant-cut-int` on top of the
-   NEW base (re-derive the anchors), bump the four version sites to the then-current slot
-   (v0.33.10 if v0.33.9 is the newest landed), add the CHANGELOG entry, push
-   `origin latest` with an explicit refspec, THEN the tag, THEN stage.**
-2. **The busy gate is now STRICTER AND the window is NARROWER.** `lt 1` fires only when
-   the house is TRULY idle (`ensemble_workers_busy` is a GAUGE summed across the `pool`
-   label, so `lt 1` means zero busy workers), and the row now fires every TWO hours
-   instead of hourly. A busy system at a 2-hour boundary SKIPS that window, so the
-   realised sweep rate can be materially below one sweep per two hours. This is the
-   Emperor's order as given; it is recorded here because it is an operational
-   consequence, not a defect.
+   bundle is now PUSHED to origin (`feature/v0.33.8-futurer-consult-bundle`, tip
+   `7d75b9802`) but is NOT an ancestor of `origin/latest`; v0.33.9 is not landed either.
+   The commission's merge order is v0.33.8 FIRST, then v0.33.9, then this cut, and the
+   newest landed version is STILL v0.33.7 — so this lane HELD: it did NOT take v0.33.8,
+   did NOT merge into `origin/latest`, did NOT bump the version, did NOT write a CHANGELOG
+   entry, did NOT tag, and did NOT stage. **To land it: wait for v0.33.8 and v0.33.9 to
+   land, then merge `feature/sweep-constant-cut-int` on top of the NEW base (re-derive the
+   anchors), bump the four version sites to the then-current slot (v0.33.10 if v0.33.9 is
+   the newest landed), add the CHANGELOG entry, push `origin latest` with an explicit
+   refspec, THEN the tag, THEN stage.**
+2. **THE THRESHOLD LEG IS ORDERED, HARMLESS, AND CURRENTLY INERT — THE CRON REDUCTION IS
+   THE LIVE EFFECT.** `lt 1` cannot change WHICH ticks fire today: the gauge it gates on
+   always publishes 0. `w2._busy_count(pool)` counts
+   `getattr(worker, "_current_task_id", None) is not None` over `pool._workers`;
+   `WorkerPool._workers` is a `list[Worker]` (`daemon/services/worker_pool.py:1431`) and
+   `_current_task_id` exists ONLY on `TaskHeartbeat` (`worker_pool.py:94`) — `Worker` is a
+   plain `threading.Thread` with no such attribute. So every worker reads as free,
+   `ensemble_workers_busy` publishes 0, and `lt 1` and `lt 3` BOTH evaluate TRUE. The
+   threshold change therefore has NIL EFFECT until the dead seam is fixed (cut `59d5ba8f`,
+   in flight). **CORRECTION (leader review F2): an earlier draft of this handoff claimed
+   the busy gate is now "stricter and the window narrower" and that a busy system would
+   skip a 2-hour boundary — that effect CANNOT occur while the gauge reads 0, and the
+   claim is withdrawn.** When the seam IS fixed, the ordered `lt 1` becomes the stricter
+   gate (fire only when truly idle) — a FUTURE consequence, not a present one. This cut
+   is NOT credited with an effect it did not have.
 3. **A DB-tier `condition` write stays inert.** The `SchedulerAdapter` parses the
    condition ONCE at construction and the tick evaluates the captured object, so a
    hand-written row is not repaired until the adapter is rebuilt; the boot seeder repairs
@@ -213,7 +265,9 @@ migration delta is EMPTY.
    This cut did NOT touch the adapter, the condition parser, or the seeder's drift logic.
 4. **A live row changes on the NEXT BOOT, not at the merge.** The seeder's wholesale
    repair rewrites the row's `condition` and `schedule` — an operator-visible change
-   timed by the next daemon boot, not by this merge.
+   timed by the next daemon boot, not by this merge. The boot-chain leg (F1) now PINS that
+   the adapter is armed from the post-seed row, so "the effect arrives at the next boot —
+   no separate restart, no env write" is pinned rather than asserted.
 5. **CHANGELOG text conflict with v0.33.9.** `feature/v0.33.9-truthfulness-trio` and
    `feature/v0.33.9-changelog` both touch `CHANGELOG.md`. The release lane must merge
    v0.33.9 FIRST and add this cut's entry ON TOP, or the two entries will conflict.
@@ -229,11 +283,19 @@ migration delta is EMPTY.
    fully saturated for a window early in the lane and refused every `bash.exec` /
    `proc.exec` — anomaly `d4ca8076`. It cost setup time only; no worktree was created
    half-formed and no measurement was skipped.
+9. **The boot-chain leg's harness ordering (test-level, not a product defect).** Arming
+   the flag notifies the write-path callback, which schedules ONE reconcile task; if the
+   empress row already existed, that task would flip the row's `enabled` (and, on an
+   ordered registry, repair its config) mid-await and race the explicit boot pass. The new
+   leg therefore arms the flag BEFORE the row exists and drains
+   `manager._empress_lovely_care_reconcile_tasks` first. Existing legs avoid the race only
+   by call ORDER. Any future leg that creates the empress row before an in-process flag
+   transition will trip it.
 
 ## How to verify
 
     cd /home/nea/ensemble-src-wt-sweep-int        # the integration worktree (branch feature/sweep-constant-cut-int)
-    git log --oneline -8
+    git log --oneline -12
     git diff --stat c55cf0ef0a839e23413cc431a32ebbbf2d677398..HEAD
 
 1. The two values, read out of the live member (no test needed):
@@ -243,11 +305,11 @@ migration delta is EMPTY.
    EXPECT: `threshold` 1; `schedule` `0 */2 * * *`; the "every two hours" message;
    MEMBER1 STILL `0 * * * *` with its own metric and threshold 1.
 
-2. The schedule file's own nodes (M2's re-points + the two new legs):
+2. The schedule file's own nodes (the re-points, the two new legs, and the boot-chain leg):
 
     /home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/services/test_empress_lovely_care_schedule.py -q --tb=short -p no:cacheprovider
 
-   EXPECT: 30 passed.
+   EXPECT: **32 passed** (30 before the fix pass + the 2 boot-chain nodes).
 
 3. The registered pack, and the net-new-reds gate. The pack needs a `.venv` in the
    worktree (`run_tests_scrubbed.sh` execs `.venv/bin/pytest` relative to the worktree):
@@ -255,15 +317,15 @@ migration delta is EMPTY.
     ln -sfn /home/nea/ensemble-src/.venv .venv
     timeout 300 bash test/packs/empress_lovely_care_unit_test.sh
 
-   EXPECT: `RESULT: FAIL` with exactly the 7 REGISTERED base reds and 906 passed /
-   1 skipped. That is the PASS for this pack: the pack's own contract is "net-new reds
+   EXPECT: `RESULT: FAIL` with exactly the 7 REGISTERED base reds and **908 passed /
+   1 skipped**. That is the PASS for this pack: the pack's own contract is "net-new reds
    must be EMPTY".
 
-   The net-new-reds proof, measured by this lane on the merged tree (base leg measured by
-   restoring this cut's files to the base and re-running the same pack):
+   The net-new-reds proof, measured by this lane (base leg measured by restoring this
+   cut's files to the base and re-running the same pack):
 
-    BASE   leg: 7 failed, 904 passed, 1 skipped
-    MERGED leg: 7 failed, 906 passed, 1 skipped   (+2 = the two new legs)
+    BASE        leg: 7 failed, 904 passed, 1 skipped
+    MERGED      leg: 7 failed, 908 passed, 1 skipped   (+4 = the two new legs + the two boot-chain nodes)
     SET DIFF (failing node ids, merged minus base): EMPTY
     SET DIFF (failing node ids, base minus merged): EMPTY
 
@@ -279,41 +341,53 @@ migration delta is EMPTY.
    That is EXACTLY the registered in-scope base set (6x test_metrics_family_adjudication
    + 1x test_pok_grant_pins ari tail).
 
-4. The RED evidence (the non-vacuity proof), reproduced by reverting the values in the
-   merged tree: the base leg was run with this cut's files at their base state and
-   produced 7 failed / 23 passed on the schedule file alone, exit code 1:
+4. The RED evidence (the non-vacuity proof). Measured by this lane at the merged tip:
+   (a) The threshold leg — the base leg was run with this cut's files at their base state
+   and produced 7 failed / 23 passed on the schedule file alone, exit code 1:
    - `test_the_drift_contract_carries_the_ordered_threshold` — `assert expected["condition"]["threshold"] == 1` -> `E assert 3 == 1`
    - `test_the_order_reaches_a_live_row_through_the_drift_path` — `assert "condition" in drift, drift` -> `E assert 'condition' in []`
    - plus the re-pointed pins (`test_the_condition_is_the_council_binding`,
      `test_the_payload_is_the_bi_hourly_ari_pass`,
      `test_the_condition_parses_with_the_real_parser`,
      `test_the_row_skips_at_one_busy_worker[1]`, `[2]`).
+   (b) The BOOT-CHAIN leg — with `daemon/services/system_schedules/registry.py` restored to
+   the base (member carries threshold 3), the new class measures **1 failed, 1 passed**:
+   `TestTheBootChainArmsFromThePostSeedRow::test_the_adapter_arms_from_the_post_seed_row`
+   fails on `assert adapter._condition.threshold == 1.0` -> `AssertionError:
+   ScheduleCondition(... threshold=3.0 ...) assert 3.0 == 1.0` (pytest exit 1); the
+   source-order sibling passes on both trees by design (it pins ORDER, not value).
 
-5. The mutation proof (both directions), from the module report:
+5. The mutation proof (both directions):
    - threshold 1 -> 3: 6 nodes RED, including the drift-convergence leg (drift became
-     `['schedule']`, so `'condition' in ['schedule']` fails).
+     `['schedule']`, so `'condition' in ['schedule']` fails) and the boot-chain leg.
    - cron "0 */2 * * *" -> "0 * * * *": 2 nodes RED, including the drift-convergence leg
      (drift became `['condition']`, so `'schedule' in ['condition']` fails).
    - M3's bullet reverted alone: 4 nodes RED (the ON_TEXT byte-exact equality, the byte
      cap, the normal-block byte identity, and the sweep bullet's verb-coverage leg).
+   - ARM STEP broken (`_ensure_empress_lovely_care_adapter_started` made to return early):
+     the boot-chain leg REDs on `assert len(captured) == 1` -> `AssertionError: []`.
 
 ## Bash-raises used
 
-NONE. Every bash call stayed inside the default 600 s ceiling. The two long legs (the
-registered pack at the base and at the merged tip, ~185 s and ~147 s each) ran as
-background `proc` processes, never as blocking bash calls. The tool layer refused several
-calls outright under fleet RAM pressure (anomaly `d4ca8076`) — those were retried, not
-raised; no raise was consumed, so this section is empty by design and not by omission.
+NONE. Every bash call stayed inside the default 600 s ceiling. The long legs (the
+registered pack at the base and at the merged tips, ~150-190 s each) ran as background
+`proc` processes, never as blocking bash calls. The tool layer refused several calls
+outright under fleet RAM pressure (anomaly `d4ca8076`) and refused a paired
+stage+commit — those were split or retried, not raised; no raise was consumed, so this
+section is empty by design and not by omission.
 
 ## Complexity self-assessment
 
 **medium** — the two-value change itself is small and well-fenced, but the commission was
-not a one-line edit: the member's prose had to travel with the values across three
-surfaces (the registry member, the operator runbook, and the context block the Empress
-flag feeds to Ari), a pin FILE of ~1093 lines had to be re-pointed without weakening a
-single guard (including a byte-count pin family whose numbers move when prose moves), and
-the two new acceptance legs had to be proven NON-VACUOUS by running them RED on the
-pre-fix tree and then mutation-proving them in both directions. The blast radius had to
-be censused before the split (which is how the residual-prose module M3 came to exist at
-all). No escalation was warranted: the coupling was bounded, the seeder was driven rather
-than changed, and no fenced file was touched.
+not a one-line edit: the member's prose had to travel with the values across four surfaces
+(the registry member, the operator runbook, the context block the Empress flag feeds to
+Ari, and the Ari-room guideline), a pin FILE of ~1093 lines had to be re-pointed without
+weakening a single guard (including a byte-count pin family whose numbers move when prose
+moves), and the acceptance legs had to be proven NON-VACUOUS by running them RED on the
+pre-fix tree and then mutation-proving them in both directions — including the fix-pass
+boot-chain leg that drives the REAL `SchedulerAdapter` from the row the arm path actually
+receives. The blast radius had to be censused before the split (which is how the
+residual-prose module M3 came to exist at all). One fix pass was spent on a leader review
+(one truthfulness correction to this file plus the boot-chain leg); no escalation was
+warranted: the coupling was bounded, the seeder and the adapter were driven rather than
+changed, and no fenced file was touched.
