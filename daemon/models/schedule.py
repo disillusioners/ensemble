@@ -167,6 +167,20 @@ class ScheduleUpdate(BaseModel):
 
     name: str | None = Field(default=None, description="Display name for the schedule", min_length=1, max_length=128)
     config: dict[str, Any] | None = Field(default=None, description="Schedule configuration (partial updates). The condition block rides this free-form config: a merge preserves a stored condition when the key is omitted; 'condition': null removes it; a present condition is shape-validated at the write boundary.")
+    condition: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "FIRST-CLASS fire condition block (the metric-condition language: "
+            "type='metric', metric, op, threshold, on_no_data). OMITTED = "
+            "leave the stored condition UNCHANGED; EXPLICIT null = REMOVE "
+            "the stored condition; a mapping = REPLACE it. Shape-validated "
+            "at the write boundary — a failure is a 400 carrying "
+            "detail.code = the condition_ code. When BOTH this field and "
+            "config['condition'] are supplied THIS FIELD WINS: it is the "
+            "typed, schema-visible channel, while config is the legacy "
+            "free-form blob."
+        ),
+    )
     instance_mode: str | None = Field(
         default=None,
         description="Instance mode: 'new_instance' (default) creates new instance per execution, 'reuse_instance' reuses existing instance. Note: a one_time schedule defaults to 'new_instance' unless 'reuse_instance' is explicitly requested (the caller-bound wake)."

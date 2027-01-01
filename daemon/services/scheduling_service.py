@@ -218,10 +218,30 @@ def assert_system_owned_writable(
 def _update_verb(payload: "ScheduleUpdatePayload") -> str:
     """The verb family an update payload expresses.
 
+    ``condition-edit`` is its OWN family whenever the payload CARRIES a
+    condition — INCLUDING an EXPLICIT CLEAR (an explicit null).  The
+    distinction is made on ``model_fields_set`` (pydantic v2), NEVER on the
+    VALUE: an omitted condition and an explicit null are BOTH ``None`` as
+    values, and only the fields-set tells them apart.
+
+    WHY the family matters: ``update_schedule`` fences the write with
+    ``assert_system_owned_writable(row, operation=_verb, verb=_verb)``.  A
+    condition edit that was fenced as the LOOSER ``update`` family would
+    answer ``SYSTEM_SCHEDULE_UPDATE`` where the REST path answers
+    ``SYSTEM_SCHEDULE_CONDITION_EDIT`` — the agent tool would become a
+    hole around the REST fence (the "a pin that only matches a new string
+    silently guts the guard" family of defect).
+
     ``pause`` / ``resume`` are their OWN families when the payload ONLY
     toggles ``paused``; a payload that also touches another field is the
     broader ``update`` family (the dominant mutation).
     """
+    # A condition in the payload (set OR explicitly cleared) is the
+    # condition-edit family — the same derivation the REST route makes
+    # (``daemon/routers/schedules.py``: an incoming ``condition`` key ⇒
+    # VERB_CONDITION_EDIT).
+    if "condition" in payload.model_fields_set:
+        return VERB_CONDITION_EDIT
     touched = [
         value
         for value in (
@@ -416,6 +436,20 @@ class ScheduleUpdatePayload(BaseModel):
             "row to the caller's instance (the self_alarm re-arm path)."
         ),
     )
+    condition: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "The fire-CONDITION block (the metric-condition language of "
+            "daemon.services.schedule_condition). THREE states, told apart "
+            "by model_fields_set (pydantic v2) — NEVER by the value: "
+            "OMITTED (the field is not in model_fields_set) = LEAVE the "
+            "stored condition UNCHANGED (a live gate is never nulled out "
+            "by an unrelated edit); EXPLICIT NULL = CLEAR the stored "
+            "condition (the config key is REMOVED); a MAPPING = REPLACE "
+            "the stored condition. Shape-validated at the write boundary "
+            "through the ONE validator (_validate_condition_shape)."
+        ),
+    )
 
 
 class ScheduleUpdateResponse(BaseModel):
@@ -428,6 +462,13 @@ class ScheduleUpdateResponse(BaseModel):
     tz_warning: str = ""
     enabled: bool = True
     armed: bool = True
+    #: The POST-WRITE fire condition (echo of the stored block) — ``None``
+    #: when the row carries none.  READ-BACK: the update echo proves the
+    #: write landed (the write tier == the read tier — the DB).
+    condition: dict[str, Any] | None = None
+    #: The POST-WRITE one-line condition summary (the same projection the
+    #: list/detail surfaces carry).
+    condition_summary: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1243,7 +1284,15 @@ def _validate_condition_shape(condition: Any) -> None:
     try:
         parse_condition(condition)
     except ConditionValidationError as exc:
-        raise ValueError(f"{exc.code}: {exc}") from exc
+        err = ValueError(f"{exc.code}: {exc}")
+        # The TYPED code rides ON the exception as well as in its message:
+        # the message already LEADS with the code (the router's
+        # ``_condition_error_code`` reads that token), but a caller that
+        # holds the exception can read ``exc.code`` WITHOUT re-parsing
+        # the message.  The message itself is UNCHANGED — the POST
+        # handler's 400 body stays byte-identical.
+        err.code = exc.code  # type: ignore[attr-defined]
+        raise err from exc
 
 
 async def create_schedule(
@@ -1759,8 +1808,35 @@ async def update_schedule(
                 f"Schedule is cancelled and cannot be updated: {row.source_id}"
             )
 
+        # ── the CONDITION channel (first-class) ───────────────────────────
+        # OMITTED = leave the stored condition UNCHANGED; EXPLICIT NULL =
+        # CLEAR it (the config key is removed); a MAPPING = REPLACE it.
+        # The three states are told apart by ``model_fields_set``
+        # (pydantic v2) — a plain ``None`` VALUE cannot distinguish an
+        # omitted field from an explicit null, and guessing "null means
+        # clear" would null out a live gate on every unrelated edit.
+        #
+        # The SHAPE is validated HERE — before ANY write (and before the
+        # adapter is evicted), through the ONE validator
+        # (``_validate_condition_shape`` → the frozen schedule_condition
+        # contract).  A shape failure raises ``ValueError("condition_ code:
+        # ...")`` and the stored row is left UNCHANGED.
+        _condition_present = "condition" in payload.model_fields_set
+        _condition_value = payload.condition if _condition_present else None
+        if _condition_present and _condition_value is not None:
+            _validate_condition_shape(_condition_value)
+
         config = dict(row.config or {})
         tz_warning = ""
+
+        if _condition_present:
+            if _condition_value is None:
+                # EXPLICIT NULL = CLEAR the gate (the key is REMOVED — a
+                # stored null is never meaningful; create omits the key).
+                config.pop("condition", None)
+            else:
+                # A MAPPING = REPLACE the stored condition.
+                config["condition"] = dict(_condition_value)
 
         if payload.timezone is not None and payload.timezone != config.get("timezone"):
             _, zone_name, tz_warning = await _resolve_schedule_timezone(payload.timezone)
@@ -1922,6 +1998,12 @@ async def update_schedule(
         tz_warning=tz_warning or next_warning,
         enabled=bool(config_enabled),
         armed=is_armed(config_enabled, status),
+        # READ-BACK: the POST-WRITE condition (the DB is the read tier for
+        # an agent-owned row — the write tier == the read tier).
+        condition=config.get("condition"),
+        condition_summary=condition_summary(
+            config.get("condition"), metric=config.get("metric")
+        ),
     )
 
 
