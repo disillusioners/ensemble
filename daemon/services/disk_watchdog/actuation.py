@@ -587,11 +587,12 @@ class Actuator:
                 project_repo = self._project_repo_provider()
             else:
                 from daemon.repositories.project.repository import (
-                    ProjectRepository,
+                    SQLModelProjectRepository,
                 )
 
-                project_repo = ProjectRepository(self._engine)
+                project_repo = SQLModelProjectRepository(self._engine)
         except Exception:  # noqa: BLE001
+            logger.exception("skill-head repo build failed")
             if getattr(self, "_skill_head_guard_required", True):
                 return _refusing("skill-head repo build failed")
             # Environment without the skill system (or opt-out): skip.
