@@ -19,8 +19,8 @@ Mirrors ``tests/unit/test_anomaly_report_grant_pins.py`` for the
     nest-report) carries it APPENDED AT END; ``ari`` carries it
     mid-array with the memoir/prompt-reload tail intact;
 (c) **once-per-agent** — the grant appears exactly once;
-(d) **the vocab/artifact pair** — ``VOCABULARY_VERSION == 14`` and
-    the committed artifact carries 71 categories with ``pok``
+(d) **the vocab/artifact pair** — ``VOCABULARY_VERSION == 15`` and
+    the committed artifact carries 72 categories with ``pok``
     (F-1 pair — the constant and the artifact move in the SAME
     change; the 9 → 10 bump is the guidelines lane's; the
     64 → 65 bump is the 2026-11-14 F-1 completion — the
@@ -28,8 +28,10 @@ Mirrors ``tests/unit/test_anomaly_report_grant_pins.py`` for the
     the artifact, and the pre-existing pair defect was completed
     in v0.30.8; 13 → 14 / 69 → 71 is the Empress_Love wave 3
     Part 4 lane, 2026-12-26 — the NON-privileged ``futurer-history``
-    + ``futurer-sweep`` categories; this file's pair pin was
-    PRE-EXISTING RED at the lane base for vocabulary drift,
+    + ``futurer-sweep`` categories; 14 → 15 / 71 → 72 is the
+    v0.33.8 futurer consult-bundle cut, 2027-01-01 — the
+    NON-privileged ``futurer-bundle`` category; this file's pair
+    pin was PRE-EXISTING RED at the lane base for vocabulary drift,
     base-red-set GROUP A).
 
 Mutation legs (the pack's own mutation-verification duty):
@@ -365,26 +367,32 @@ class TestTheVocabularyArtifactPair:
         # GROUP A:
         # tests/unit/test_pok_grant_pins.py::TestTheVocabularyArtifactPair::test_vocabulary_version_is_eleven
         # (assert 13 == 11). Re-pinned 11 → 14.
-        assert VOCABULARY_VERSION == 14
+        #
+        # 14 → 15 (v0.33.8 futurer consult-bundle cut, 2027-01-01):
+        # the NON-privileged ``futurer-bundle`` category joined the
+        # tool-category label set (artifact 71 → 72; the privileged
+        # count stays 25). The constant and the artifact move in the
+        # SAME change — F-1 pair contract.
+        assert VOCABULARY_VERSION == 15
 
     def test_artifact_carries_66_categories_with_pok(self) -> None:
         artifact_path = (
             REPO_ROOT / ".agents" / "shared" / "metrics" / "tool-categories.json"
         )
         data = json.loads(artifact_path.read_text(encoding="utf-8"))
-        assert data["count"] == 71, (
+        assert data["count"] == 72, (
             f"artifact count is {data['count']} — the NON-privileged "
-            "``futurer-history`` + ``futurer-sweep`` categories landed "
-            "(futurer overnight-sweep wave 0 + Empress_Love wave 3 Part 4) "
-            "and the artifact was regenerated 69 → 71 with the "
-            "VOCABULARY_VERSION 13 → 14 bump — F-1: regenerate via "
+            "``futurer-bundle`` category landed (v0.33.8 futurer "
+            "consult-bundle cut, 2027-01-01) and the artifact was "
+            "regenerated 71 → 72 with the VOCABULARY_VERSION 14 → 15 "
+            "bump — F-1: regenerate via "
             "ENSEMBLE_REGENERATE_TOOL_CATEGORY_ARTIFACT, never hand-edit. "
             "This pin was PRE-EXISTING RED at the lane base for vocabulary "
             "drift — the artifact moved to 13/69 without this file — "
             "recorded in /home/nea/ensemble-scratch/pytest-empress-love/"
             "base-red-set.txt GROUP A: tests/unit/test_pok_grant_pins.py::"
             "TestTheVocabularyArtifactPair::test_artifact_carries_66_categories_with_pok"
-            " (assert 69 == 66). HISTORICAL NAME; re-pinned 66 → 71."
+            " (assert 69 == 66). HISTORICAL NAME; re-pinned 66 → 71 → 72."
         )
         assert data["vocabulary_version"] == VOCABULARY_VERSION
         assert CATEGORY in data["categories"]

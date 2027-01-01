@@ -1904,7 +1904,13 @@ class TestToolRegistration:
         # sweep tick lands in the DYNAMIC + KNOWN blocks => 286.
         # +1 `room_join` (ari-room-rebuild M3, 2026-12-27): the registration
         # verb (default-channel grant + join-or-create) => 287.
-        assert len(KNOWN_TOOL_NAMES) == 287
+        # +1 `futurer_bundle_read` (the v0.33.8 futurer consult-bundle cut,
+        # 2027-01-01): the consult's OWN evidence-bundle READ lands in the
+        # DYNAMIC + KNOWN blocks => 288. This pin was GREEN at the lane
+        # base (c55cf0ef, 287) and went RED by the cut — the same
+        # "a new tool name must ride its count pin" contract as every
+        # line above.
+        assert len(KNOWN_TOOL_NAMES) == 288
 
     def test_the_registry_has_no_drift(self) -> None:
         from daemon.tools._tool_registry import (

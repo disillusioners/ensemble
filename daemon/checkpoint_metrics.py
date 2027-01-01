@@ -326,7 +326,23 @@ def _cardinality_cap() -> int:
 #: (``ENSEMBLE_REGENERATE_TOOL_CATEGORY_ARTIFACT=<path>``) — never
 #: hand-edited. The F7 checkpoint ``op`` enum is UNCHANGED by this bump
 #: (its own vocabulary still reads ``{aget, other}``).
-VOCABULARY_VERSION: int = 14
+#: **15** (v0.33.8 futurer consult-bundle cut, 2027-01-01) — the
+#: TOOL-CATEGORY vocabulary gained ONE NON-privileged category:
+#: ``futurer-bundle`` (the futurer consult's OWN evidence-bundle READ,
+#: the ``futurer_bundle_read`` tool built by the
+#: ``create_futurer_bundle_tools()`` factory in
+#: ``daemon/tools/futurer_bundle.py``). The category is NON-privileged
+#: (the privileged count stays 25 — it is NOT a member of
+#: ``PRIVILEGED_TOOL_CATEGORIES``), so the frozen artifact label set grew
+#: 71 → 72 and the vocabulary version bumps WITH the regeneration
+#: (F-1 trap class: the artifact and this constant move in the SAME
+#: change). The derived artifact
+#: ``.agents/shared/metrics/tool-categories.json`` is REGENERATED from
+#: the registry by the artifact pack's own generator mode
+#: (``ENSEMBLE_REGENERATE_TOOL_CATEGORY_ARTIFACT=<path>``) — never
+#: hand-edited. The F7 checkpoint ``op`` enum is UNCHANGED by this bump
+#: (its own vocabulary still reads ``{aget, other}``).
+VOCABULARY_VERSION: int = 15
 
 
 # ─── Registration-time family metadata (AM-3) ───────────────────────────────
