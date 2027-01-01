@@ -1196,7 +1196,7 @@ claim: **a stale row is closed per-row, with a receipt.**
 One line per stage tree — a closed tree must be distinguishable from a vanished one.
 
 ```text
-wt-stage-close: path=<path> version=<v> tag=<tag> tip=<sha8> git_head=<40hex> git_dirty=<true|false> build_at=<ISO-Z> build_tool=<tool> binary_sha256=<sha> fe_sha256=<sha> rb_source=<source> rc=<rc of git worktree remove> build-identity=<PROVEN|UNPROVEN> ownership-leg=<S2-O2|S2-O3(owner=<instance[:8]>,registry=<path>)>
+wt-stage-close: path=<path> version=<v> tag=<tag> tip=<sha8> git_head=<40hex> git_dirty=<true|false> build_at=<ISO-Z> build_tool=<tool> binary_sha256=<sha> fe_sha256=<sha> rb_source=<source> rc=<rc of git worktree remove> kv-leg=<settled|pending-executor|executor-receipted|unverified> build-identity=<PROVEN|UNPROVEN> ownership-leg=<S2-O2|S2-O3(owner=<instance[:8]>,registry=<path>)>
 registry: before=<N> after=<M>
 wt-stage-kv: path=<path> action=retire-claim-row key=<meta_key> partition=<context_key|unresolved> id=<row id|unresolved> state-before=<state the row carried> executor=ens_db_repair_execute seat=maintenancer status=<pending-executor|executor-receipted> statement-kind=<retire-update|resolution-select> statement=<ONE executable statement>
 ```
@@ -1239,12 +1239,14 @@ wt-stage-kv-overdue: path=<path> key=<meta_key> state=active reason=kv-retire-ov
 That line goes to **STDERR**, and the close receipt records `kv_retire_overdue: true`
 (the removal succeeded, the retire did not). **THE DEBT IS VISIBLE, NEVER SILENT.**
 
-**THE RECEIPT RECONCILES THE STATIC CENSUS (2026-12-28).** The verification re-reads
-the SAME STATIC census file the actions were derived from, so one row can read
-`active` in it AND carry an executor receipt at the same time — the census file cannot
-see the `jsonb_set` the applying lane committed. An **executor-receipted action is NOT
-overdue**: overdue means STILL `pending-executor`. A receipted still-active row is
-recorded as
+**THE RECEIPT RECONCILES THE SHARED CENSUS (2026-12-28).** The verification re-reads
+the census after the removal — the census is a SHARED export, and another lane (or a
+re-armed claim) CAN change it between the decision-pass read and this re-read, so a
+row can be `active` in the re-read and absent from the decision-pass read (the mixed
+state). One row can also read `active` in it AND carry an executor receipt at the same
+time — the census file cannot see the `jsonb_set` the applying lane committed. An
+**executor-receipted action is NOT overdue**: overdue means STILL `pending-executor`.
+A receipted still-active row is recorded as
 
 ```text
 wt-stage-kv-reconciled: path=<path> key=<meta_key> state=active reason=executor-receipted(<receipt>)

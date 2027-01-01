@@ -6990,9 +6990,20 @@ verify_current_release() {
 # Single fast classified fetch. Writes the response body to <body_out>
 # (or discards if empty) and the http_code string to <httpcode_out>
 # (or discards if empty). Sets globals on success:
-#   _PROBE_STATUS — "green" | "red" | "transient"
-#   _PROBE_BODY   — response body (empty on transient/connection errors)
-#   _PROBE_CODE   — http_code string (empty on curl-only exit failures)
+#   _PROBE_STATUS   — "green" | "red" | "transient"
+#   _PROBE_BODY     — response body (empty on transient/connection errors)
+#   _PROBE_CODE     — http_code string (empty on curl-only exit failures)
+#   _PROBE_CURL_RC  — curl's raw exit code (probe-outcome truthfulness,
+#                     v0.33.9 item 3: it was captured and then DISCARDED,
+#                     which is exactly why a status.sh DISPLAY could not
+#                     tell a refused from a timed-out daemon — both were
+#                     curl-level "no http_code" failures). Read it in the
+#                     SAME shell: callers that wrap this function in $( )
+#                     never see any of these globals.
+#   _PROBE_MAX_TIME_S — the per-attempt curl budget this function used
+#                     (the single source for the timeout render's "N"):
+#                     display surfaces render "did not answer in
+#                     ${_PROBE_MAX_TIME_S}s" from the REAL budget.
 #
 # Classification table (decisions.md (e) Concrete Contract + C-8a):
 #   curl exit 0 + http_code 2xx         → green
@@ -7045,12 +7056,22 @@ _probe_once_classified() {
     # no-response marker; the empty/000 shape is now classified from
     # the captured curl_rc instead.
     curl_rc=0
-    http_code="$(curl -sS -o "$tmp_body" -w '%{http_code}' --max-time 5 \
+    # _PROBE_MAX_TIME_S: the per-attempt curl budget, published as a GLOBAL
+    # (probe-outcome truthfulness, v0.33.9 item 3) so a display surface can
+    # render "did not answer in <N>s" from the REAL budget instead of a
+    # re-stated drifting literal. The curl call below reads the same var —
+    # one source, zero drift. DO NOT change the 5 here casually: the python
+    # sibling (upgrade_tools.py _PROBE_TIMEOUT_S=3.0) is a DIFFERENT budget
+    # by design, and both are pinned by
+    # tests/unit/tools/test_probe_outcome_truthfulness.py.
+    _PROBE_MAX_TIME_S=5
+    http_code="$(curl -sS -o "$tmp_body" -w '%{http_code}' --max-time "$_PROBE_MAX_TIME_S" \
         "http://localhost:$port$path" 2>/dev/null)"
     curl_rc=$?
     # capture classification globals
     _PROBE_BODY=""
     _PROBE_CODE="$http_code"
+    _PROBE_CURL_RC="$curl_rc"
     case "$http_code" in
         ""|000)
             # curl-level failure: no HTTP response landed (or the
