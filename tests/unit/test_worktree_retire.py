@@ -2696,3 +2696,70 @@ class TestMeasurementControlCure:
         assert _wait_for(marker_dir / "masked"), (
             "the lock-taking writer never acquired the window after the release"
         )
+
+
+# ---------------------------------------------------------------------------
+# Compact stage-tag version parse (m1-python-site)
+# ---------------------------------------------------------------------------
+
+
+def test_compact_stage_tag_parses_to_its_dotted_tuple():
+    module = _load_instrument()
+    assert module.parse_version("v032143") == (0, 32, 143)
+    for tag, expected in (
+        ("v032143", (0, 32, 143)),
+        ("v032144", (0, 32, 144)),
+        ("v032145", (0, 32, 145)),
+        ("v032146", (0, 32, 146)),
+        ("v032147", (0, 32, 147)),
+    ):
+        assert module.parse_version(tag) == expected, (tag, module.parse_version(tag))
+    assert module.parse_version("v032143") == module.parse_version("v0.32.143")
+
+
+def test_dotted_and_bare_versions_parse_unchanged():
+    module = _load_instrument()
+    assert module.parse_version("v0.32.143") == (0, 32, 143)
+    assert module.parse_version("v0.33.7") == (0, 33, 7)
+    assert module.parse_version("v0.33") == (0, 33)
+    assert module.parse_version("0.33.7") == (0, 33, 7)
+
+
+def test_newer_dotted_tag_still_reads_newer():
+    module = _load_instrument()
+    assert module.version_gt((0, 33, 8), (0, 33, 7)) is True
+    assert module.version_gt((0, 33, 7), (0, 32, 143)) is True
+    assert module.version_gt((0, 32, 143), (0, 33, 7)) is False
+
+
+def test_unexpandable_compact_width_fails_closed():
+    module = _load_instrument()
+    for tag in ("v32", "v0338", "v03214", "v0321434", "v1"):
+        assert module.parse_version(tag) is None, (tag, module.parse_version(tag))
+    # Fail-closed direction: an unparseable version never becomes a tuple that
+    # could compare as newer.
+    assert module.parse_version("v0338") is None
+    assert module.normalize_version_core("0338") is None
+
+
+def test_compact_tag_is_no_longer_kept_as_in_pipeline():
+    module = _load_instrument()
+    ctx = {"current": "v0.33.7", "rollback": "v0.33.6"}
+    assert module.stage_keep_decision(
+        module.parse_version("v032143"), "v032143", ctx
+    )["role"] is None
+    assert module.stage_keep_decision(
+        module.parse_version("v0.33.8"), "v0.33.8", ctx
+    )["role"] == "in-pipeline"
+
+
+def test_dotted_and_compact_equivalents_classify_identically():
+    module = _load_instrument()
+    ctx = {"current": "v0.33.7", "rollback": "v0.33.6"}
+    dotted = module.stage_keep_decision(
+        module.parse_version("v0.32.143"), "v0.32.143", ctx
+    )
+    compact = module.stage_keep_decision(
+        module.parse_version("v032143"), "v032143", ctx
+    )
+    assert dotted == compact

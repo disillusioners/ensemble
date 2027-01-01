@@ -278,6 +278,29 @@ def path_is_within(child: str | None, parent: str | None) -> bool:
     return c.startswith(p + os.sep)
 
 
+def normalize_version_core(core: str) -> tuple[int, ...] | None:
+    """The ONE version normalisation: a version CORE to a tuple, or None.
+
+    A DOTTED core keeps its parts ("0.32.143" -> (0, 32, 143)).  A COMPACT
+    core of exactly six digits expands to (major, minor, patch) — the
+    release tooling's compact spelling of "v0.32.143" is "v032143" — so
+    "032143" -> (0, 32, 143).  ANY OTHER single numeric component is
+    AMBIGUOUS ("0338" is 0.3.38 OR 0.33.8; "03214" is 0.32.14 OR 0.3.214)
+    and is therefore INCOMPARABLE (None): an incomparable version NEVER
+    compares as newer, and a tree whose version cannot be parsed is
+    BLOCKED, never retired.
+    """
+    parts = core.split(".")
+    if len(parts) == 1:
+        digits = parts[0]
+        if len(digits) != 6 or not digits.isdigit():
+            return None
+        return (int(digits[0]), int(digits[1:3]), int(digits[3:6]))
+    if not all(part.isdigit() for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
+
+
 def parse_version(value: object):
     """A dotted version tuple from a tag/field, or None when incomparable."""
     if value is None:
@@ -285,9 +308,9 @@ def parse_version(value: object):
     text = str(value).strip()
     match = VERSION_RE.search(text)
     if match:
-        return tuple(int(part) for part in match.group(1).split("."))
+        return normalize_version_core(match.group(1))
     if BARE_VERSION_RE.fullmatch(text):
-        return tuple(int(part) for part in text.split("."))
+        return normalize_version_core(text)
     return None
 
 
