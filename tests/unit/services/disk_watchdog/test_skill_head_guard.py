@@ -590,7 +590,10 @@ def test_dispatch_seam_pin_raising_lister():
     assert burns["n"] == 0
     assert anchors["n"] == 0
 
-def test_default_import_branch_does_not_refuse_repo_build_failed():
+
+def test_default_import_branch_does_not_refuse_repo_build_failed(
+    monkeypatch,
+):
     """Exercise the DEFAULT import branch (no repo providers injected).
 
     The production Actuator is built without repo providers, so this is the
@@ -620,6 +623,11 @@ def test_default_import_branch_does_not_refuse_repo_build_failed():
     from daemon.services.disk_watchdog.skill_head_guard import SkillHeadVerdict
     from tests.unit.services.disk_watchdog.test_run_now import _cfg
 
+    # Fail-closed pin: an ambient opt-out env var must not vacuate this
+    # test (a True argument alone is NOT enough — actuation.py ANDs it
+    # with the env, so the ambient value has to be neutralised too).
+    monkeypatch.delenv("ENSEMBLE_SKILL_HEAD_GUARD_REQUIRED", raising=False)
+
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
@@ -635,7 +643,9 @@ def test_default_import_branch_does_not_refuse_repo_build_failed():
         evaluator=ev,
         fences=fences,
         agent_exists=lambda _a: True,
+        skill_head_guard_required=True,
     )
+    assert act._skill_head_guard_required is True
 
     v = act._run_skill_head_guard("disk-cleanup")
     assert v is not None
