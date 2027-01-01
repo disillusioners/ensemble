@@ -58,9 +58,15 @@ class TestVocabularyVersion:
         /home/nea/ensemble-scratch/pytest-empress-love/base-red-set.txt
         GROUP A:
         tests/unit/metrics/test_metrics_vocabulary_amendment.py::TestVocabularyVersion::test_the_version_is_eleven
-        (assert 13 == 11).  The test NAME is HISTORICAL; the pin is 14.
+        (assert 13 == 11).  The test NAME is HISTORICAL; the pin is 15.
+
+        14 → 15 (the v0.33.8 futurer consult-bundle cut, 2027-01-01):
+        the NON-privileged ``futurer-bundle`` category joined the
+        tool-category label set (artifact 71 → 72; the privileged count
+        stays 25).  The constant and the artifact move in the SAME
+        change — the F-1 pair contract.
         """
-        assert cm.VOCABULARY_VERSION == 14
+        assert cm.VOCABULARY_VERSION == 15
 
     def test_the_version_is_an_integer(self) -> None:
         assert isinstance(cm.VOCABULARY_VERSION, int)

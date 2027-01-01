@@ -15,6 +15,7 @@
       "board_get",
       "board_list",
       "futurer_history_read",
+      "futurer_bundle_read",
       "plane_count_work_items",
       "plane_get_customer_property_values",
       "plane_get_features",
