@@ -341,6 +341,7 @@
         "job_tree",
         "mcp_rpc",
         "memoir",
+        "metrics-read",
         "mission",
         "nest-report",
         "notify-user",
@@ -2645,15 +2646,15 @@
     "generator_version": 2,
     "inputs": {
       "agents": {
-        "content_sha256": "5f9abc47643e07af831c3f899e8c5b895451e26ede0f53afdbc6cd3c2f3aac84",
-        "last_commit": "bb76910f959f9dc66ce5780bab3646ce4c33cccd"
+        "content_sha256": "06d7af1ee8a612a765c18c3049cd10408e17302d871ab055b0d0f1d78983d95b",
+        "last_commit": "c6d5dcf8cafcd815951d5fb7035d98049c9f1b22"
       },
       "taxonomy": {
         "content_sha256": "7cb0a37799aa0980a1c164df5e2329652a078616c9315f5e496fe5aaaf7965e2",
-        "last_commit": "fe9d2dabd6b313c1142b47ffe101ea5a4b957008"
+        "last_commit": "2fed4000b1bdae629bbf0a6045e815c6bbaa8e65"
       }
     },
-    "tree_commit": "3eb888c17e1abd443d6bcf2d9ff39abf459986c3"
+    "tree_commit": "c55cf0ef0a839e23413cc431a32ebbbf2d677398"
   },
   "runtime_only_categories": [
     "mcp",

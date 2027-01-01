@@ -172,11 +172,12 @@ class TestAmbientKvToolHeld:
     """The effective-allow resolution, per real and synthetic shapes."""
 
     def test_ari_real_meta_does_not_hold_it(self) -> None:
-        # ari lost the category at 5b97a2966 (Emperor ruling) — 46 allow
-        # entries now (was 45; +1 futurer_sweep_tick, Empress_Love wave 3
-        # Part 4), none of them shared_meta_kv.
+        # ari lost the category at 5b97a2966 (Emperor ruling) — 47 allow
+        # entries now (was 46; +1 metrics-read, op-instruments cut
+        # 2027-01-01; the +1 before that was futurer_sweep_tick,
+        # Empress_Love wave 3 Part 4), none of them shared_meta_kv.
         meta = _real_meta("ari")
-        assert len(meta.tools.allow) == 46
+        assert len(meta.tools.allow) == 47
         assert "shared_meta_kv" not in meta.tools.allow
         assert ambient_kv_tool_held(meta) is False
 

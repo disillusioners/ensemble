@@ -347,10 +347,13 @@ class TestTheFourAgentAllowList:
         assert allow[i + 5] == "dynamic-skill"
         assert allow[i + 6] == "supersession-census"
         assert allow[i + 7] == "disk-watchdog"
-        assert i == len(allow) - 8
+        # 46 -> 47 (2027-01-01, op-instruments cut): the metrics-read
+        # category APPENDED at the tail (after disk-watchdog) — the
+        # trailing discipline is unchanged, the count grew by one.
+        assert i == len(allow) - 9
         # 45 -> 46 (2026-12-27, Empress_Love wave 3 Part 4): the ari-only
         # futurer_sweep_tick literal inserted BEFORE "pok".
-        assert len(allow) == 46
+        assert len(allow) == 47
 
     def test_sonic_leader_deny_array_is_exactly_image_save(self) -> None:
         """The sonic-leader deny array carries exactly ONE entry.

@@ -852,9 +852,12 @@ PRIVILEGED_TOOL_CATEGORIES: frozenset[str] = frozenset({
     # PRIVILEGED_TOOL_CATEGORIES): the daemon's own metric registry is an
     # internal counter surface, so the empty-allow inherit universe must
     # NOT auto-grant it. Explicit ``tools.allow: ["metrics-read"]`` on
-    # maintenancer + devops + wanderer is the only access path, and every
-    # tool body ALSO carries its own ``agent_id`` gate (the ONE shared
-    # helper in ``daemon/tools/metrics_read.py``) — a LITERAL tool name
+    # maintenancer + devops + wanderer (+ ari since 2027-01-01 — the
+    # op-instruments cut granted the front door the house's own metrics,
+    # agent-metrics grant; the audience stays EXACTLY those four) is the
+    # only access path, and every tool body ALSO carries its own
+    # ``agent_id`` gate (the ONE shared helper in
+    # ``daemon/tools/metrics_read.py``) — a LITERAL tool name
     # in an allow list bypasses the category gate outright, so the
     # category alone cannot spell the audience.
     #
@@ -867,6 +870,22 @@ PRIVILEGED_TOOL_CATEGORIES: frozenset[str] = frozenset({
     # assertion sites (11 exact-set + 8 count + 1 pack string) are
     # mandatory (this entry ships in the SAME commit as those bumps
     # — the set must never be red between two commits).
+    #
+    # AUDIENCE WIDENING (2027-01-01, op-instruments cut, agent-metrics
+    # grant): the allow-set moved 3 -> 4 (ari joined; maintenancer +
+    # devops + wanderer keep their entries). The SAME-PR re-point for
+    # THAT widening touched THIRTEEN files in ONE commit — the three
+    # metrics pin packs (registration / tools / docs-surface), the two
+    # spawn-surface integration prose blocks, the board + memoir +
+    # anomaly-grant trailing-literal pins, the disk-watchdog
+    # last-entry pin, the prompt-reload + kv-ambient allow-length pins,
+    # and the two lane packs (unit legs + mutation matrix) — while the
+    # stale-PROSE-only comment blocks in seven sibling registration
+    # tests and three sibling tools_notes were reported to the
+    # integrating lane (prose never reddens; it is not an assertion
+    # site). The refusal strings name the ACTUAL audience; the
+    # exact-set pins and the cross-layer agreement pin (holders ==
+    # METRICS_AUTHORIZED_AGENTS) still make the two layers ONE set.
     "metrics-read",
     # nest-report-read (2026-11-05, nest-anomaly-report lane): the
     # READ-ONLY anomaly-store category — ``anomaly_clusters`` +

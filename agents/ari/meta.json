@@ -52,7 +52,8 @@
       "view-qa",
       "dynamic-skill",
       "supersession-census",
-      "disk-watchdog"
+      "disk-watchdog",
+      "metrics-read"
     ],
     "deny": ["edit_file", "write_file", "watch_job", "watch_jobs"]
   },

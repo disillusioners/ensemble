@@ -342,10 +342,13 @@ class TestAllowLists:
         assert allow[i + 2] == "dynamic-skill"
         assert allow[i + 3] == "supersession-census"
         assert allow[i + 4] == "disk-watchdog"
-        assert i == len(allow) - 5
+        # 46 -> 47 (2027-01-01, op-instruments cut): the metrics-read
+        # category APPENDED at the tail (after disk-watchdog) — the
+        # trailing discipline is unchanged, the count grew by one.
+        assert i == len(allow) - 6
         # 45 -> 46 (2026-12-27, Empress_Love wave 3 Part 4): the ari-only
         # futurer_sweep_tick literal inserted BEFORE "pok".
-        assert len(allow) == 46
+        assert len(allow) == 47
 
 
 # ── D. the in-body membership gate ─────────────────────────────────────

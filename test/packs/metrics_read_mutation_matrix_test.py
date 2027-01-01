@@ -458,6 +458,37 @@ RESPONSE_BYTE_CEILING = 10**9""",
         "tests/unit/tools/test_prompt_assent_registration.py",
         "test_step4_the_category_is_privileged",
     ),
+    # ── MT-MR01 (op-instruments cut module B, 2027-01-01): the
+    #    metrics-read BODY-GATE AUDIENCE leg — "the body gate's audience
+    #    is a load-bearing pin, not a decorative frozenset".  Planting
+    #    the audience minus two members (ari + wanderer dropped) must
+    #    redden the registration pack's exact-set pin AND its per-agent
+    #    admission loop; the restore must return it GREEN
+    #    byte-identically.  (The brief's pin map expected body-gate legs
+    #    at :217,222; the re-derived matrix had gate-ORDER legs only —
+    #    this leg closes that gap for the AUDIENCE axis.)
+    (
+        "MT-MR01-body-gate-audience-narrowed",
+        "daemon/tools/metrics_read.py",
+        'METRICS_AUTHORIZED_AGENTS: frozenset[str] = frozenset(\n    {"maintenancer", "devops", "wanderer", "ari"}\n)',
+        'METRICS_AUTHORIZED_AGENTS: frozenset[str] = frozenset(\n    {"maintenancer", "devops"}\n)  # MUTATION: the audience narrowed',
+        REGISTRATION_PACK,
+        "test_the_helper_admits_exactly_the_four_holders",
+    ),
+    # ── MT-MR02 (op-instruments cut module B, 2027-01-01): the refusal
+    #    STRING leg — the shipped refusal must name the ACTUAL audience;
+    #    a stale string is a lie the agent reads.  Perturbing the
+    #    not-authorized refusal string must redden the registration
+    #    pack's refusal-token probe; the restore must return it GREEN
+    #    byte-identically.
+    (
+        "MT-MR02-refusal-string-stale-audience",
+        "daemon/tools/metrics_read.py",
+        '                "the metrics registry is readable by maintenancer, devops, "\n                "wanderer and ari only",',
+        '                "the metrics registry is readable by maintenancer and devops only",  # MUTATION: the audience regressed\n                "",
+        REGISTRATION_PACK,
+        "test_the_body_gate_still_refuses_a_non_holder",
+    ),
 ]
 
 #: The FOLLOW legs — a mutation whose EXPECTED result is NOT a red but a

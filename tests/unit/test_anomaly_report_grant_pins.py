@@ -420,7 +420,10 @@ class TestTheRepinnedAllowArrayConstants:
         → 20 (2026-12-27, Empress_Love wave 3 Part 4) — the ari-only
         ``futurer_sweep_tick`` LITERAL tool name inserted BEFORE
         ``pok`` (the insert-before rule; the memoir/prompt-reload tail
-        preserved)."""
+        preserved).
+        → 21 (2027-01-01, op-instruments cut) — the ``metrics-read``
+        category APPENDED after ``disk-watchdog`` (the trailing-append
+        discipline; the tail preserved)."""
         source = (REPO_ROOT / "tests/unit/test_board_registration.py").read_text(
             encoding="utf-8"
         )
@@ -429,16 +432,18 @@ class TestTheRepinnedAllowArrayConstants:
             '"wedge-capture", "notify-user", "futurer_sweep_tick", "pok", '
             '"nest-report", "memoir", "prompt-reload", "prompt-assent", '
             '"guidelines", "instance_read", "instance_ops", "room", '
-            '"view-qa", "dynamic-skill", "supersession-census", "disk-watchdog"],'
+            '"view-qa", "dynamic-skill", "supersession-census", '
+            '"disk-watchdog", "metrics-read"],'
             in source
         ), (
             "the ari trailing set must carry pok inserted BEFORE "
             "nest-report with the memoir/prompt-reload/prompt-assent/"
             "guidelines/instance_read/instance_ops/room tail intact "
-            "(the 20-entry re-derived value — the room grant is the "
+            "(the 21-entry re-derived value — the room grant is the "
             "group-chat P5 census, A-P5-2; the disk-watchdog append is "
             "the system-disk-metric-alert commission, 2026-12-13 — ari "
-            "is the run_now holder per the ari-only layer-3 gate)"
+            "is the run_now holder per the ari-only layer-3 gate; the "
+            "metrics-read append is the op-instruments cut, 2027-01-01)"
         )
 
     def test_the_gaia_constant_is_exactly_the_seven(self) -> None:

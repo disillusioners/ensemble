@@ -106,9 +106,9 @@ EXPECTED_PRIVILEGED_SET: frozenset[str] = frozenset({
 "notify-user",
 # metrics-read (2026-11-03, metrics-agent-tools lane): the
 # READ-ONLY metric-registry category — opt-in-only; the
-# maintenancer / devops / wanderer allow entries are the only
-# access path, and every tool body ALSO carries its own
-# agent_id gate.
+# maintenancer / devops / wanderer / ari allow entries are the
+# only access path (ari joined 2027-01-01, the op-instruments
+# cut), and every tool body ALSO carries its own agent_id gate.
 "metrics-read",
 "nest-report-read",
     # memoir (2026-11-05, memoir-store-v1 lane): the ``memoir``
@@ -334,7 +334,11 @@ class TestAllowLists:
             # keep-both): the "disk-watchdog" category appended AFTER
             # "supersession-census" — landing order == meta.json order.
             # The pin's INTENT is unchanged.
-            "ari": ["self-alarm", "view-write", "board-link", "mcp_rpc", "wedge-capture", "notify-user", "futurer_sweep_tick", "pok", "nest-report", "memoir", "prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill", "supersession-census", "disk-watchdog"],
+            # op-instruments cut (2027-01-01): the "metrics-read"
+            # category appended AFTER "disk-watchdog" — the SAME-PR
+            # trailing discipline holds (only categories appended AFTER
+            # the board may follow it). The pin's INTENT is unchanged.
+            "ari": ["self-alarm", "view-write", "board-link", "mcp_rpc", "wedge-capture", "notify-user", "futurer_sweep_tick", "pok", "nest-report", "memoir", "prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill", "supersession-census", "disk-watchdog", "metrics-read"],
         }
         for agent_id in BOARD_ALLOW_AGENTS:
             allow = self._allow(agent_id)
