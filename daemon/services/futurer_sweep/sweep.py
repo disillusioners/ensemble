@@ -12,7 +12,14 @@ from daemon.services.empress_lovely_care import cached_flag_state, is_empress_lo
 from daemon.services.schedule_condition import evaluate, parse_condition
 from daemon.services.system_schedules.registry import EMPRESS_LOVELY_CARE_SWEEP
 
-from .consult import ConsultDispatcher, CONSULT_TRIGGER, read_batch_consults
+from .consult import (
+    CONSULT_DISPATCH_FAILED,
+    CONSULT_DISPATCH_SCHEDULED,
+    CONSULT_DISPATCH_UNAVAILABLE,
+    ConsultDispatcher,
+    CONSULT_TRIGGER,
+    read_batch_consults,
+)
 from .delivery import deliver_to_room
 from .subjects import BoardItemSource, select_subjects
 from .writer import DaemonSweepWriter, Advice
@@ -190,8 +197,6 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
             logger.warning("futurer-sweep ingest scan failed (%s)", type(exc).__name__)
             finished_rows = []
 
-        staged_root = getattr(manager, "_staged_root", None) or getattr(manager, "staged_root", None)
-
         for row, b, metadata in finished_rows:
             try:
                 # Resolve the top subject for this batch.
@@ -203,18 +208,6 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
                     parts = str(subjects_meta[0]).split("|", 2)
                     if len(parts) == 3:
                         kind, sid, digest = parts[0], parts[1], parts[2]
-                if not digest and staged_root:
-                    try:
-                        from .consult import read_staged_facts
-
-                        staged = read_staged_facts(staged_root, b)
-                        if isinstance(staged, list) and staged:
-                            top = staged[0]
-                            kind = str(top.get("kind") or kind)
-                            sid = str(top.get("id") or sid)
-                            digest = str(top.get("digest") or digest)
-                    except Exception:  # noqa: BLE001
-                        pass
                 if not digest:
                     digest = "0" * 64
 
@@ -360,33 +353,60 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
 
     # 5. ENQUEUE one consult.
     consult_status: str | None = None
+    handed_off = False
     if job_queue_service is not None:
         try:
             dispatcher = ConsultDispatcher(
                 job_queue_service,
                 project_id=str(write_project_id or ""),
-                staged_root=None,
             )
             outcome = await dispatcher.enqueue(
                 subjects, batch_id=batch_id, timestamp=now_iso
             )
             consult_status = getattr(outcome, "status", None)
-        except Exception as exc:  # noqa: BLE001
-            consult_status = f"CONSULT_DISPATCH_FAILED: {type(exc).__name__}"
+            # THE HAND-OFF (v0.33.8): the outcome reports the enqueue was
+            # handed off — ``enqueued``/``scheduled`` truthy, status
+            # ENQUEUED / CONSULT_DISPATCH_SCHEDULED.
+            handed_off = bool(
+                getattr(outcome, "enqueued", False)
+                or getattr(outcome, "scheduled", False)
+                or consult_status in ("ENQUEUED", CONSULT_DISPATCH_SCHEDULED)
+            )
+        except Exception as exc:  # noqa: BLE001 — a failed dispatch is DATA
+            consult_status = "%s: %s" % (CONSULT_DISPATCH_FAILED, type(exc).__name__)
     else:
-        consult_status = "CONSULT_DISPATCH_UNAVAILABLE"
+        consult_status = CONSULT_DISPATCH_UNAVAILABLE
+
+    # THE STATUS LITERAL (v0.33.8, the front door's second addendum —
+    # RULING 1): ``DISPATCH_SCHEDULED`` ONLY when the consult outcome
+    # reports a HAND-OFF.  Otherwise the top-level status CARRIES UP THE
+    # CONSULT'S OWN TYPED TOKEN verbatim (``CONSULT_QUEUE_MISSING``,
+    # ``CONSULT_ENQUEUE_REFUSED``, ``CONSULT_DISPATCH_UNAVAILABLE``,
+    # ...), so a reader keying on ``status`` alone can never read a
+    # failed-closed dispatch as a scheduled one.  ONE exception: a
+    # dispatch EXCEPTION carries the CLEAN ``CONSULT_DISPATCH_FAILED``
+    # token — the exception type stays visible in ``consult`` and in
+    # ``detail`` (``consult=CONSULT_DISPATCH_FAILED: <Type>``), never in
+    # the status.  There is NO ``DISPATCH_REFUSED`` literal.
+    if handed_off:
+        tick_status = "DISPATCH_SCHEDULED"
+    else:
+        tick_status = str(
+            consult_status or CONSULT_DISPATCH_UNAVAILABLE
+        ).split(":", 1)[0].strip()
 
     # The detail names the CONSULT STATUS, never "enqueued consult": the
-    # dispatch can legitimately fail to enqueue (it is dead-by-design
-    # without a staged root — ``CONSULT_BUNDLE_UNSTAGED``), and a detail
-    # that claims an enqueue that did not happen is a lie the tick
-    # cannot afford.
+    # dispatch can legitimately fail to enqueue (a typed refusal, or an
+    # unreadable row), and a detail that claims an enqueue that did not
+    # happen is a lie the tick cannot afford.  The detail is UNCHANGED by
+    # the ruling: it is "consult=<consult_status>" verbatim, so the typed
+    # refusal (and any exception type) stays named here.
     detail = "consult=%s" % (consult_status or "unknown")
     if disposition is not None:
         detail = "%s; disposition=%s" % (detail, disposition)
     detail = "%s%s" % (detail, reasons_clause)
     return SweepStatus(
-        status="DISPATCH_SCHEDULED",
+        status=tick_status,
         detail=detail,
         subjects=len(subjects),
         delivery=delivery_status,

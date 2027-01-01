@@ -81,6 +81,10 @@ PLANE_CATALOG_PATH = REPO_ROOT / "tests" / "fixtures" / "plane_catalog.json"
 #: The tool the profile owns — the S2 delta.
 HISTORY_TOOL = "futurer_history_read"
 
+#: The tool the profile owns — the v0.33.8 delta (the consult's evidence
+#: bundle read; the bundle rides the consult JOB ROW's metadata).
+BUNDLE_TOOL = "futurer_bundle_read"
+
 #: The category the S2 tool lives in.
 HISTORY_CATEGORY = "futurer-history"
 
@@ -272,12 +276,12 @@ def _real_fixture() -> ProfileFixture:
 
 
 def _check_reads_present(fx: ProfileFixture) -> None:
-    """PIN 1 — every read the three deltas promise is PRESENT."""
+    """PIN 1 — every read the four deltas promise is PRESENT."""
     resolved = fx.resolved()
     expected = (
         set(BOARD_READS)
         | set(fx.plane_reads)
-        | {HISTORY_TOOL}
+        | {HISTORY_TOOL, BUNDLE_TOOL}
     )
     missing = sorted(expected - resolved)
     assert not missing, (
@@ -430,19 +434,20 @@ def _check_plane_verbs_match_catalog(fx: ProfileFixture) -> None:
 
 
 def _check_profile_is_the_whole_grant(fx: ProfileFixture) -> None:
-    """PIN 7 — the profile carries EXACTLY the three deltas and nothing else.
+    """PIN 7 — the profile carries EXACTLY the four deltas and nothing else.
 
     The allow-list is the whole surface: every entry is a LITERAL tool
     name (never a category), and the set is exactly the two board reads,
-    the own-history read, and the enumerated plane reads.
+    the own-history read, the own-bundle read (v0.33.8), and the
+    enumerated plane reads.
     """
-    expected = set(BOARD_READS) | set(fx.plane_reads) | {HISTORY_TOOL}
+    expected = set(BOARD_READS) | set(fx.plane_reads) | {HISTORY_TOOL, BUNDLE_TOOL}
     declared = set(fx.allow)
     missing = sorted(expected - declared)
     extra = sorted(declared - expected)
     assert not missing, f"the profile's allow-list is missing a read: {missing}"
     assert not extra, (
-        "the profile's allow-list carries something OUTSIDE the three "
+        "the profile's allow-list carries something OUTSIDE the four "
         f"spec-mandated deltas: {extra}"
     )
 

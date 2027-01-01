@@ -41,27 +41,31 @@ THE EVIDENCE BUNDLE
 
 The job MESSAGE is bounded at 4000 characters
 (``_TASK_CONTEXT_MAX_CHARS``, ``daemon/tools/instance.py:130``): it carries
-the TOP subjects and the digest list.  The FULL fact set rides a STAGED
-FILE whose RELATIVE path is passed in the message — the blueprint's rule: a
-large artifact cannot be relayed verbatim, so stage it and pass the path.
+the TOP subjects, the digest list and the POINTER to the bundle.  The FULL
+fact set rides THE CONSULT JOB ROW ITSELF — ``job_queue_items.metadata``
+("bundle", the canonical ``{kind, id, title, digest, priority, facts}``
+shape the old staged file carried) — and the consult reads it back with
+ONE bespoke, TAG-BOUND tool: ``futurer_bundle_read``
+(``daemon/tools/futurer_bundle.py``, built only for ``futurer[consult]``).
 
-The bundle is SECRET-FREE BY CONSTRUCTION: no credentials, no absolute host
-paths.  The staged path is RELATIVE to the staged root, so the message
-carries no host path at all.  (The staged ROOT itself is injected and is
-UNVERIFIED — plan DISAGREEMENTS 2: the futurer's workspace guard resolves
-relative paths against its workdir, and whether that root is readable by
-the futurer is the host's call, not this lane's.)
+NO HOST ROOT, NO FILESYSTEM GRANT, NO PATH OF ANY KIND.  The old design
+staged a file whose RELATIVE path the message carried — but the consult
+profile has NO file-read tool and its workdir is None, so the staged file
+was dead by design (plan §0: three independent kills).  The row-carried
+bundle dissolves all three: there is no file to write, no file to open,
+and no path to resolve.  ``CONSULT_BUNDLE_UNSTAGED`` is RETAINED,
+re-pointed: it now means "the evidence bundle could not be ATTACHED to
+the consult row", never "no staged root".
+
+The bundle is SECRET-FREE BY CONSTRUCTION: no credentials, no absolute
+host paths anywhere in the payload.
 """
 from __future__ import annotations
 
 import asyncio
-import json
-import os
-import stat
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Sequence
 
 from daemon.services.futurer_sweep.subjects import Subject
@@ -90,7 +94,6 @@ __all__ = [
     "consult_idempotency_key",
     "count_rows",
     "read_batch_consults",
-    "stage_facts",
 ]
 
 
@@ -150,9 +153,6 @@ CONSULT_MESSAGE_MAX_CHARS = 4000
 #: than this flips the subject to STALE (``CONSULT_STALLED``).
 CONSULT_STALL_SECONDS = 3600
 
-#: The staged bundle's directory name, under the injected staged root.
-_STAGE_SUBDIR = "futurer-sweep"
-
 #: The typed status a SCHEDULED (handed-off, not yet landed) dispatch carries:
 #: the enqueue was scheduled and its landing is NOT yet known (the tick
 #: never waits).
@@ -162,7 +162,7 @@ CONSULT_DISPATCH_SCHEDULED = "CONSULT_DISPATCH_SCHEDULED"
 CONSULT_DISPATCH_FAILED = "CONSULT_DISPATCH_FAILED"
 
 #: The typed status a dispatch that could not even be ATTEMPTED carries
-#: (no dispatcher, no staged root, an unreadable queue).
+#: (no dispatcher, an unreadable queue).
 CONSULT_DISPATCH_UNAVAILABLE = "CONSULT_DISPATCH_UNAVAILABLE"
 
 #: The typed unknown an UNREADABLE queue mints (M12 — a failed read must
@@ -172,7 +172,10 @@ CONSULT_QUEUE_UNREADABLE = "CONSULT_QUEUE_UNREADABLE"
 #: The typed status a dispatch with no subjects carries.
 CONSULT_NO_SUBJECTS = "NO_SUBJECTS"
 
-#: The typed status a bundle that could not be staged carries.
+#: The typed status a consult whose EVIDENCE BUNDLE could not be ATTACHED
+#: to the consult job row carries (v0.33.8: the bundle rides the row's
+#: metadata — there is no staged root and no file, so the failure is the
+#: ATTACHMENT, never "no staged root").
 CONSULT_BUNDLE_UNSTAGED = "CONSULT_BUNDLE_UNSTAGED"
 
 #: The typed status a queue that could not be resolved carries.
@@ -184,14 +187,16 @@ CONSULT_ENQUEUE_REFUSED = "CONSULT_ENQUEUE_REFUSED"
 
 @dataclass
 class ConsultEnvelope:
-    """The bounded evidence bundle."""
+    """The bounded consult message.
+
+    The message is the POINTER, never the carrier: the full fact set
+    rides the consult JOB ROW's metadata ("bundle") and is read back
+    with ``futurer_bundle_read``.  No path of any kind appears here.
+    """
 
     message: str
-    relative_path: str | None = None
-    staged_path: str | None = None
     subjects: list[Subject] = field(default_factory=list)
     inline_count: int = 0
-    staged_count: int = 0
 
 
 @dataclass
@@ -251,80 +256,21 @@ def consult_idempotency_key(project_id: str, batch_id: str) -> str:
     return "futurer-sweep-consult:%s:%s" % (project_id, batch_id)
 
 
-def _relative_path(batch_id: str) -> str:
-    """The staged bundle's path RELATIVE to the staged root."""
-    safe_batch = "".join(
-        char if char.isalnum() or char in "-_" else "-" for char in str(batch_id)
-    )
-    return "%s/%s.json" % (_STAGE_SUBDIR, safe_batch)
-
-
-def stage_facts(
-    staged_root: str,
-    batch_id: str,
-    subjects: Sequence[Subject],
-) -> str:
-    """Stage the FULL fact set under ``staged_root``; return the ABSOLUTE path.
-
-    The file is written with mode 0600 and carries the canonical facts of
-    every subject — no credentials, no absolute host paths inside the
-    payload.
-    """
-    root = Path(staged_root).expanduser()
-    target = root / _relative_path(batch_id)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "batch": str(batch_id),
-        "subjects": [
-            {
-                "kind": subject.kind,
-                "id": subject.id,
-                "title": subject.title,
-                "digest": subject.digest,
-                "priority": subject.priority,
-                "facts": subject.facts,
-            }
-            for subject in subjects
-        ],
-    }
-    target.write_text(
-        json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
-        encoding="utf-8",
-    )
-    os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
-    return str(target)
-
-
-def read_staged_facts(staged_root: str, batch_id: str) -> list[dict[str, Any]] | None:
-    """Read the staged subjects list for ``batch_id`` (or None if missing)."""
-    try:
-        root = Path(staged_root).expanduser()
-        target = root / _relative_path(batch_id)
-        if not target.exists():
-            return None
-        payload = json.loads(target.read_text(encoding="utf-8"))
-        subjects = payload.get("subjects")
-        if not isinstance(subjects, list):
-            return None
-        return subjects
-    except Exception:  # noqa: BLE001
-        return None
-
-
 def build_envelope(
     subjects: Sequence[Subject],
     *,
     batch_id: str,
     project_id: str,
     timestamp: str,
-    relative_path: str | None = None,
 ) -> ConsultEnvelope:
     """Build the bounded consult message.
 
-    The message carries the instruction, the RELATIVE staged path, the top
+    The message carries the instruction, the BUNDLE-READ pointer (the
+    tool and the ids that address the row — never a path), the top
     subjects and the digest list — and never exceeds
-    :data:`CONSULT_MESSAGE_MAX_CHARS`.  The subjects that do not fit ride
-    the staged file.
+    :data:`CONSULT_MESSAGE_MAX_CHARS`.  The FULL fact set (every
+    subject, including any that did not fit inline) rides the job row's
+    metadata and is read back with ``futurer_bundle_read``.
     """
     header = (
         "futurer-sweep · consult · batch %s · project %s\n"
@@ -341,9 +287,11 @@ def build_envelope(
         "far_future, quick_win, urgent, can_delay, "
         "advantages_and_tradeoffs, pick (act|defer|reject), confidence "
         "(a string token such as 0.72).\n"
-    ) % (batch_id, project_id)
-    if relative_path:
-        header += "The full fact set is staged at: %s\n" % relative_path
+        "The FULL fact set rides THIS consult job row's metadata — read "
+        "it with the futurer_bundle_read tool (batch_id=%s, "
+        "project_id=%s). It is the frozen snapshot the digests were "
+        "computed over; read it before you advise.\n"
+    ) % (batch_id, project_id, batch_id, project_id)
     header += "\nsubjects:\n"
 
     lines: list[str] = []
@@ -373,10 +321,8 @@ def build_envelope(
         message += digest_block
     return ConsultEnvelope(
         message=message,
-        relative_path=relative_path,
         subjects=list(subjects),
         inline_count=inline,
-        staged_count=max(0, len(subjects) - inline),
     )
 
 
@@ -412,11 +358,9 @@ class ConsultDispatcher:
         job_queue_service: Any,
         *,
         project_id: str,
-        staged_root: str | None = None,
     ) -> None:
         self._jobs = job_queue_service
         self._project_id = project_id
-        self._staged_root = staged_root
         #: The last BACKGROUND dispatch failure — the tick's own visibility
         #: into a failure that happened after the block was rendered.
         self._last_dispatch_error: str | None = None
@@ -593,33 +537,16 @@ class ConsultDispatcher:
         batch_id: str,
         timestamp: str,
     ) -> tuple[ConsultEnvelope | None, ConsultOutcome | None]:
-        """Stage the bundle and build the envelope — the bounded half."""
+        """Build the bounded envelope — the bounded half.
+
+        There is NO staged root and NO file to stage (v0.33.8): the
+        bundle rides the consult JOB ROW's metadata, attached by
+        :meth:`_enqueue_row`.  A dispatch can therefore no longer fail
+        closed merely because no staged root exists.
+        """
         if not subjects:
             return None, ConsultOutcome(
                 status=CONSULT_NO_SUBJECTS, reason="no subjects selected"
-            )
-
-        relative_path = None
-        staged_path = None
-        if self._staged_root:
-            try:
-                staged_path = stage_facts(self._staged_root, batch_id, subjects)
-                relative_path = _relative_path(batch_id)
-            except Exception as exc:  # noqa: BLE001 — a failed stage is DATA
-                return None, ConsultOutcome(
-                    status=CONSULT_BUNDLE_UNSTAGED,
-                    reason="%s: %s" % (type(exc).__name__, exc),
-                    subject_count=len(subjects),
-                )
-        else:
-            # Fail closed: a consult that cannot see the full fact set would
-            # advise on incomplete evidence — the false-dark this lane exists
-            # to prevent.  The staged root is the HOST's choice (plan
-            # DISAGREEMENTS 2 — the futurer's readable root is UNVERIFIED).
-            return None, ConsultOutcome(
-                status=CONSULT_BUNDLE_UNSTAGED,
-                reason="no staged root is configured for the evidence bundle",
-                subject_count=len(subjects),
             )
 
         envelope = build_envelope(
@@ -627,7 +554,6 @@ class ConsultDispatcher:
             batch_id=batch_id,
             project_id=self._project_id,
             timestamp=timestamp,
-            relative_path=relative_path,
         )
         return envelope, None
 
@@ -669,7 +595,17 @@ class ConsultDispatcher:
         subjects: Sequence[Subject],
         batch_id: str,
     ) -> ConsultOutcome:
-        """Write the consult row — the ASYNC half, never raising."""
+        """Write the consult row — the ASYNC half, never raising.
+
+        The EVIDENCE BUNDLE is ATTACHED here (v0.33.8): the canonical
+        facts of the batch's subjects ride the row's ``metadata`` under
+        the ``"bundle"`` key — the SAME ``{kind, id, title, digest,
+        priority, facts}`` shape the old staged file carried — beside
+        the existing ``"subjects"`` digest lines (``kind|id|digest``,
+        kept verbatim: other readers may use it).  The row is found
+        again by the idempotency key, and ``futurer_bundle_read`` reads
+        ONLY the bundle it names.
+        """
         metadata = {
             "trigger": CONSULT_TRIGGER,
             "batch_id": str(batch_id),
@@ -679,6 +615,28 @@ class ConsultDispatcher:
                 for subject in list(subjects)[:12]
             ],
         }
+        try:
+            metadata["bundle"] = {
+                "batch": str(batch_id),
+                "subjects": [
+                    {
+                        "kind": subject.kind,
+                        "id": subject.id,
+                        "title": subject.title,
+                        "digest": subject.digest,
+                        "priority": subject.priority,
+                        "facts": subject.facts,
+                    }
+                    for subject in list(subjects)[:12]
+                ],
+            }
+        except Exception as exc:  # noqa: BLE001 — an unattachable bundle is DATA
+            return ConsultOutcome(
+                status=CONSULT_BUNDLE_UNSTAGED,
+                reason="the evidence bundle could not be attached to the "
+                "consult row (%s: %s)" % (type(exc).__name__, exc),
+                subject_count=len(subjects),
+            )
         try:
             job = await self._jobs.enqueue(
                 agent_id=CONSULT_AGENT_ID,

@@ -82,6 +82,13 @@ def manager_with_board(tmp_path_factory):
         "_watcher_repo",
     ):
         setattr(mgr, attr, None)
+    # G1 (v0.33.8): the job-queue REPOSITORY seam the futurer consult's
+    # bundle read is mounted through — the same seam shape the REAL
+    # manager exposes via its ``job_queue_repository`` property (F6).
+    # Mounted HERE ONLY (the fixture), never in a test body.
+    from daemon.repositories.job_queue.repository import JobRepository
+
+    mgr.job_queue_repository = JobRepository(eng)
     mgr.ensure_mcp_preloaded = AsyncMock()
     mgr.config.limits.max_children_per_instance = 0
     mgr.config.llm.allowed_models = ["vision"]
@@ -342,6 +349,73 @@ def test_L8_factory_gate(manager_with_board):
     names = {t.name for t in tools}
     assert "futurer_history_read" not in names, (
         "watcher's resolved surface must not contain futurer_history_read"
+    )
+
+
+# ---------------------------------------------------------------------------
+# L8c — G1 — THE BUNDLE READ'S CLOSURE-LEVEL COVERAGE
+# ---------------------------------------------------------------------------
+#
+# The v0.33.8 count pin (L7) is DECLARATION-based: it reads the profile's
+# ``tools.allow`` list, so a tool that is REGISTERED and NAMED but never
+# actually BUILT would pass it.  This node is the CLOSURE proof: the REAL
+# ``create_instance_tools`` closure must build ``futurer_bundle_read`` for
+# the consult profile — and MUST NOT build it for the base futurer or any
+# other agent.
+
+
+def test_L8c_the_bundle_read_is_BUILT_only_for_the_consult_closure(
+    manager_with_board,
+):
+    """G1 — ``create_instance_tools`` builds the bundle read for CONSULT only.
+
+    Mirrors the L8 closure shape: the REAL ``create_instance_tools``
+    closure, driven on the real file-backed engine with the job-queue
+    repository seam mounted (in the FIXTURE only).  The consult closure
+    MUST carry the tool; the base futurer (``version_tag=None``) and
+    every other agent MUST NOT.
+    """
+    import daemon.registry as regmod
+    from daemon.registry import AgentRegistry
+    from daemon.tools.instance import create_instance_tools
+
+    reg = AgentRegistry(AGENTS_DIR)
+    reg.discover()
+    regmod._registry = reg
+
+    consult_tools = create_instance_tools(
+        manager_with_board, "inst-consult", "futurer", version_tag="consult"
+    )
+    consult_names = {t.name for t in consult_tools}
+    assert "futurer_bundle_read" in consult_names, (
+        "the CONSULT closure must actually BUILD futurer_bundle_read "
+        "(F6 wiring) — a registered-but-never-built tool has no closure "
+        "coverage; got %d tools" % len(consult_tools)
+    )
+
+    # the BASE futurer (no tag) must NOT gain it
+    base_tools = create_instance_tools(
+        manager_with_board, "inst-base", "futurer", version_tag=None
+    )
+    base_names = {t.name for t in base_tools}
+    assert "futurer_bundle_read" not in base_names, (
+        "the BASE futurer's closure must NOT build futurer_bundle_read"
+    )
+    assert "futurer_history_read" not in base_names, (
+        "the BASE futurer's closure must not gain the consult-only reads "
+        "at all"
+    )
+
+    # another agent must NOT gain it
+    watcher_tools = create_instance_tools(
+        manager_with_board, "inst-watcher", "watcher", version_tag=None
+    )
+    watcher_names = {t.name for t in watcher_tools}
+    assert "futurer_bundle_read" not in watcher_names, (
+        "watcher's closure must NOT build futurer_bundle_read"
+    )
+    assert "futurer_history_read" not in watcher_names, (
+        "watcher's closure must not gain any consult-only read"
     )
 
 

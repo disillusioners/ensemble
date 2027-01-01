@@ -139,7 +139,11 @@ async def test_happy_path_dispatch_scheduled(tmp_path, monkeypatch):
     mgr.board_service.create_item(title="t", body_md="b", project_id=dc.SYSTEM_DEFAULT_PROJECT_ID, tags=[], created_by_instance="x")
 
     status = await run_tick(mgr)
-    assert status.status == "DISPATCH_SCHEDULED"
+    # v0.33.8 RULING 1: DISPATCH_SCHEDULED is ONLY a hand-off. This leg
+    # drives the tick with job_queue_service = None, so the consult could
+    # not even be ATTEMPTED — the top-level status carries the consult's
+    # OWN typed token (CONSULT_DISPATCH_UNAVAILABLE) instead.
+    assert status.status == "CONSULT_DISPATCH_UNAVAILABLE"
     assert status.subjects >= 1
 
 
@@ -479,7 +483,12 @@ async def test_the_sweep_threads_the_managers_room_and_delivery_services(tmp_pat
 
     status = await run_tick(mgr)
 
-    assert status.status == "DISPATCH_SCHEDULED"
+    # v0.33.8 RULING 1: this leg drives the tick with NO queue service, so
+    # the consult could not be ATTEMPTED — the status carries the consult's
+    # OWN typed token, not DISPATCH_SCHEDULED (that literal is hand-off
+    # only). The delivery assertions below are the leg's subject and are
+    # unchanged.
+    assert status.status == "CONSULT_DISPATCH_UNAVAILABLE"
     assert status.delivery == DELIVERED
     assert captured, "the delivery leg must have run for the finished consult"
     for kwargs in captured:
@@ -523,7 +532,10 @@ async def test_a_bare_manager_degrades_to_the_append_only_delivery(tmp_path, mon
     monkeypatch.setattr("daemon.services.futurer_sweep.sweep.deliver_to_room", _deliver)
 
     status = await run_tick(mgr)
-    assert status.status == "DISPATCH_SCHEDULED"
+    # v0.33.8 RULING 1: no queue service on the bare manager — the consult
+    # could not be ATTEMPTED, so the status carries the consult's OWN typed
+    # token (DISPATCH_SCHEDULED is hand-off only).
+    assert status.status == "CONSULT_DISPATCH_UNAVAILABLE"
     assert captured
     for kwargs in captured:
         assert kwargs["room_service"] is None
@@ -626,8 +638,14 @@ async def test_the_board_read_is_bound_to_the_whole_board_not_to_a_scope(tmp_pat
 
     status = await run_tick(mgr)
 
-    assert status.status == "DISPATCH_SCHEDULED", (
-        "the whole-board read must find an item no project-scoped read can see"
+    # v0.33.8 RULING 1: this leg drives the tick with NO queue service, so
+    # the consult could not be ATTEMPTED — the status carries the consult's
+    # OWN typed token. The WHOLE-BOARD-READ assertions below (A4) are the
+    # leg's subject and are unchanged: the selection still sees the item no
+    # project-scoped read can see.
+    assert status.status == "CONSULT_DISPATCH_UNAVAILABLE", (
+        "the whole-board read must find an item no project-scoped read can "
+        "see (subjects=%d, status=%r)" % (status.subjects, status.status)
     )
     assert status.subjects >= 1
     assert status.consult, "the dispatch leg must report a TYPED consult status"
@@ -808,13 +826,24 @@ async def test_A1a_a_refused_dispatch_says_so_IN_THE_STATUS(tmp_path, monkeypatc
 
     status = await run_tick(mgr)
 
-    assert status.status == "DISPATCH_REFUSED", (
-        "a dispatch that was never handed off must be REFUSED IN THE STATUS; "
-        "got status=%r consult=%r detail=%r"
+    # v0.33.8 RULING 1: the tick's top-level status CARRIES UP the
+    # consult's OWN typed token — there is NO DISPATCH_REFUSED literal.
+    # This leg's consult outcome is CONSULT_QUEUE_MISSING (the background
+    # queue is ABSENT), and that is the literal the status must carry.
+    assert status.status == "CONSULT_QUEUE_MISSING", (
+        "a dispatch that was never handed off must carry the consult's OWN "
+        "typed token IN THE STATUS; got status=%r consult=%r detail=%r"
         % (status.status, status.consult, status.detail)
     )
     assert status.consult in {"CONSULT_QUEUE_MISSING", "CONSULT_ENQUEUE_REFUSED"}, (
         "the refusal must name a TYPED reason; got %r" % (status.consult,)
+    )
+    # G3 (front-door acceptance point 4): the refusal must STILL be named
+    # in the detail — pin BOTH the consult token and its appearance in the
+    # detail ("consult=<token>").
+    assert status.consult and status.consult in (status.detail or ""), (
+        "the detail must still name the typed refusal on a failed-closed "
+        "dispatch; got detail=%r" % (status.detail,)
     )
 
 
@@ -842,12 +871,23 @@ async def test_A1b_a_refused_enqueue_says_so_IN_THE_STATUS(tmp_path, monkeypatch
 
     status = await run_tick(mgr)
 
-    assert status.status == "DISPATCH_REFUSED", (
-        "a refused enqueue must be REFUSED IN THE STATUS; got status=%r "
-        "consult=%r detail=%r" % (status.status, status.consult, status.detail)
+    # v0.33.8 RULING 1: this leg's consult outcome is CONSULT_ENQUEUE_REFUSED
+    # (the queue RESOLVES but the enqueue raises) — that typed token is what
+    # the top-level status must carry (there is NO DISPATCH_REFUSED literal).
+    assert status.status == "CONSULT_ENQUEUE_REFUSED", (
+        "a refused enqueue must carry the consult's OWN typed token IN THE "
+        "STATUS; got status=%r consult=%r detail=%r"
+        % (status.status, status.consult, status.detail)
     )
     assert status.consult in {"CONSULT_QUEUE_MISSING", "CONSULT_ENQUEUE_REFUSED"}, (
         "the refusal must name a TYPED reason; got %r" % (status.consult,)
+    )
+    # G3 (front-door acceptance point 4): the refusal must STILL be named
+    # in the detail — pin BOTH the consult token and its appearance in the
+    # detail ("consult=<token>").
+    assert status.consult and status.consult in (status.detail or ""), (
+        "the detail must still name the typed refusal on a failed-closed "
+        "dispatch; got detail=%r" % (status.detail,)
     )
     assert jobs.enqueued, (
         "the enqueue must have been ATTEMPTED — a refusal the tick never "
@@ -1027,9 +1067,12 @@ async def test_A3_a_REFUSED_dispatch_lands_no_advice_note_at_all(tmp_path, monke
         _sub_dir(tmp_path, "refused"), monkeypatch, tag="refused"
     )
 
-    assert status.status == "DISPATCH_REFUSED", (
-        "a refused dispatch must be REFUSED IN THE STATUS; got %r (consult=%r)"
-        % (status.status, status.consult)
+    # v0.33.8 RULING 1: the missing-queue driver's consult outcome is
+    # CONSULT_QUEUE_MISSING — the top-level status carries THAT token
+    # (there is NO DISPATCH_REFUSED literal).
+    assert status.status == "CONSULT_QUEUE_MISSING", (
+        "a refused dispatch must carry the consult's OWN typed token IN THE "
+        "STATUS; got %r (consult=%r)" % (status.status, status.consult)
     )
     assert status.consult in {"CONSULT_QUEUE_MISSING", "CONSULT_ENQUEUE_REFUSED"}, (
         "the refusal must name a TYPED reason; got %r" % (status.consult,)
@@ -1054,7 +1097,9 @@ async def test_A3_the_three_branches_are_GENUINELY_distinguishable(tmp_path, mon
     * LANDED       -> status DISPATCH_SCHEDULED, an ADVICE-FENCE note PRESENT
     * UNPARSEABLE  -> status DISPATCH_SCHEDULED, a REJECTION note PRESENT,
                       NO advice-fence note
-    * REFUSED      -> status DISPATCH_REFUSED, NO note at all
+    * REFUSED      -> the consult's OWN typed refusal token IN THE STATUS
+                      (v0.33.8 RULING 1 — there is NO DISPATCH_REFUSED
+                      literal), NO note at all
     """
     from daemon.services.futurer_sweep.writer import ADVICE_FENCE, SWEEP_ADVICE_REJECTED
 
@@ -1084,7 +1129,12 @@ async def test_A3_the_three_branches_are_GENUINELY_distinguishable(tmp_path, mon
         "(%r vs %r)" % (landed_status.status, ref_status.status)
     )
     assert landed_status.status == "DISPATCH_SCHEDULED"
-    assert ref_status.status == "DISPATCH_REFUSED"
+    # v0.33.8 RULING 1: the refused branch carries ITS OWN consult token —
+    # the missing-queue driver's outcome is CONSULT_QUEUE_MISSING.
+    assert ref_status.status == "CONSULT_QUEUE_MISSING", (
+        "the REFUSED branch must carry the consult's OWN typed token; got %r "
+        "(consult=%r)" % (ref_status.status, ref_status.consult)
+    )
     assert bool(landed_notes) != bool(ref_notes), (
         "the LANDED and REFUSED branches must differ in NOTE PRESENCE "
         "(%d notes vs %d)" % (len(landed_notes), len(ref_notes))
@@ -1253,11 +1303,13 @@ async def test_the_consult_dispatch_widens_no_privilege(tmp_path, monkeypatch):
     status = await run_tick(mgr)
 
     # The MagicMock queue RESOLVES but its ``enqueue`` is not awaitable, so
-    # the enqueue is REFUSED — and a refusal must be REFUSED IN THE STATUS,
-    # not only in the detail (the v0.33.8 cut).  Pre-fix the status said
-    # "DISPATCH_SCHEDULED" for a dispatch that never happened.
-    assert status.status == "DISPATCH_REFUSED", (
-        "a refused enqueue must be REFUSED IN THE STATUS; got %r (consult=%r)"
+    # the enqueue is REFUSED — and v0.33.8 RULING 1 says the tick's
+    # top-level status CARRIES UP the consult's OWN typed token
+    # (CONSULT_ENQUEUE_REFUSED for this leg); there is NO DISPATCH_REFUSED
+    # literal.
+    assert status.status == "CONSULT_ENQUEUE_REFUSED", (
+        "a refused enqueue must carry the consult's OWN typed token IN THE "
+        "STATUS; got %r (consult=%r)"
         % (status.status, status.consult)
     )
     assert captured, "the dispatcher must have been constructed"

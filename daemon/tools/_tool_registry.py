@@ -92,6 +92,16 @@ DYNAMIC_TOOL_NAMES: frozenset[str] = frozenset({
     # profile names the LITERAL tool name.  Listed here so startup
     # validation knows the name before an instance is built.
     "futurer_history_read",
+    # futurer-bundle (v0.33.8, "the consult dispatch is dead by design"):
+    # the futurer consult's OWN evidence-bundle READ — created by the
+    # create_futurer_bundle_tools() factory in
+    # ``daemon/tools/futurer_bundle.py``.  The category is NON-privileged
+    # (no new privileged category on this path) and the factory builds the
+    # tool ONLY for the futurer's ``consult`` profile, so no agent's
+    # allow/deny config needs the category — the profile names the LITERAL
+    # tool name.  Listed here so startup validation knows the name before
+    # an instance is built.
+    "futurer_bundle_read",
     # futurer-sweep (Empress_Love wave 3 Part 4): the ari-only sweep tick.
     "futurer_sweep_tick",
     # ari-tools Phase 2 (the self-alarm wrapper) — the self_alarm tool is
@@ -1500,6 +1510,12 @@ CATEGORY_MODULES: dict[str, str | list[str]] = {
     # (``_tool_registry.py:504-506``); a ``daemon.services.*`` value is
     # NEVER discovered and the exact-equality drift pin fails at boot.
     "futurer-history": "daemon.tools.futurer_history",
+    # futurer-bundle (v0.33.8): the consult's OWN evidence-bundle READ
+    # (the bundle rides the consult JOB ROW's metadata; the read is
+    # TAG-BOUND to futurer[consult] and carries no path of any kind).
+    # NON-privileged by construction: the FACTORY gate is the
+    # authorization story — see daemon/tools/futurer_bundle.py.
+    "futurer-bundle": "daemon.tools.futurer_bundle",
     "futurer-sweep": "daemon.tools.futurer_sweep_tools",
     # ari-tools Phase 2 (the self-alarm wrapper) — the alarm/timer
     # category. PRIVILEGED category (entry #9 of
@@ -2200,6 +2216,12 @@ KNOWN_TOOL_NAMES: frozenset[str] = frozenset({
     # drift pin was RED at the wave-0 tip. Closed here (the frozen
     # fallback must cover EVERY source-discovered tool).
     "futurer_history_read",
+    # futurer-bundle (v0.33.8): the futurer consult's evidence-bundle
+    # READ (daemon/tools/futurer_bundle.py, factory-built for
+    # futurer[consult] only). Factory-created, so it belongs here too —
+    # the bidirectional drift pin requires the frozen fallback to cover
+    # every source-discovered name.
+    "futurer_bundle_read",
     "futurer_sweep_tick",
     "settings_get",
     "settings_set",
