@@ -1,7 +1,11 @@
 # HANDOFF — v03314-comparator-fix-cut (release cut v0.33.15, stage-only, NO promote)
 
 HANDOFF_PATH = .agents/shared/planning/sonic-team/v03314-comparator-fix-cut/HANDOFF.md
-ABSOLUTE_PATH = /home/nea/ensemble-src-wt-cut-v0.33.15/.agents/shared/planning/sonic-team/v03314-comparator-fix-cut/HANDOFF.md
+ABSOLUTE_PATH (as authored, inside the task worktree) = /home/nea/ensemble-src-wt-cut-v0.33.15/.agents/shared/planning/sonic-team/v03314-comparator-fix-cut/HANDOFF.md
+DURABLE_PATH (this file is COMMITTED and ON THE TRUNK) = .agents/shared/planning/sonic-team/v03314-comparator-fix-cut/HANDOFF.md
+  -> read it with:  git show origin/latest:.agents/shared/planning/sonic-team/v03314-comparator-fix-cut/HANDOFF.md
+  The task worktree named above was CLOSED by this lane's Close Gate (it is a scoped resource with a stated end);
+  the HANDOFF lives on in the trunk, and the verify recipe below creates its own throwaway tree.
 
 ## THE SHAS (every one of them, named)
 
@@ -194,7 +198,10 @@ never positionally — the trunk moved after the stage, so HEAD/HEAD^ are no lon
 **A RECIPE CANNOT GO STALE; A VALUE CAN.**
 
 ```
-cd /home/nea/ensemble-src-wt-cut-v0.33.15
+# MAKE A THROWAWAY TREE AT THE TAG. The task worktree is closed (the Close Gate removes it),
+# so the recipe creates its own. Every command below runs inside it.
+git worktree add --detach /tmp/wt-verify-v03315 v0.33.15^{commit}
+cd /tmp/wt-verify-v03315
 
 # 0. the shas - derived FROM THE TAG (immutable, and already spent), never positionally:
 git rev-parse v0.33.15^{commit}        # 9d6613f8f = the bump commit = THE TAG TARGET
@@ -218,7 +225,7 @@ grep -n '^PIPELINE_SCRIPTS_REV=' scripts/upgrade/lib.sh                  # 109cc
 git merge-base --is-ancestor 109ccb934cdbd0a806ae529fa5e5c38129d84ae9 v0.33.15^{commit} && echo ANCESTOR-OK
 
 # 4. the FIX - the exact new key ordering, printed from THIS tree
-cd /home/nea/ensemble-src-wt-cut-v0.33.15 && PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 \
+cd /tmp/wt-verify-v03315 && PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 \
   /home/nea/ensemble-src/.venv/bin/python -c "
 from daemon.tools import upgrade_tools as ut
 K = ut._version_sort_key
@@ -232,7 +239,7 @@ print('max    :', max(['v0.33.8','v0.33.9','v0.33.11','v0.33.13','v0.33.14'], ke
 #      keep rank 2, and every key is a 3-tuple of the SAME shape.
 
 # 5. THE TESTS - the module's file, and the version-asserting API test
-cd /home/nea/ensemble-src-wt-cut-v0.33.15 && PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 \
+cd /tmp/wt-verify-v03315 && PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 \
   /home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/tools/test_upgrade_tools.py \
   tests/test_api.py::test_health_check -q -p no:cacheprovider
 #   -> 3 failed, 277 passed  (the 3 are the PRE-EXISTING base reds, listed below; 276 of the
@@ -275,6 +282,9 @@ cd /home/nea/agents-ensemble/releases && for v in v0.33.8 v0.33.9 v0.33.11 v0.33
 #   v0.33.11   a6f6e4833ab0d348 174581255 5592
 #   v0.33.13   6ee53ffa6674f7b3 174603345 5592
 readlink -f /home/nea/agents-ensemble/releases/current    # v0.33.7
+
+# 10. close the throwaway verify tree (and the base tree from 5b, if still present)
+cd /home/nea/ensemble-src && git worktree remove /tmp/wt-verify-v03315
 ```
 
 ## Bash-raises used
