@@ -494,9 +494,12 @@ def test_p2_close_receipt_and_attestation_agree_on_the_build_identity(
     receipt derived its OWN identity — so the two records of the SAME close
     said different things.
 
-    MUTANT (must be RED): derive the identity in the close path again
-    (``identity = build_identity(tag, be_fields)``) instead of reading the
-    attestation's.
+    MUTANT (must be RED): hardcode the ATTESTATION's `build_identity` to
+    "UNPROVEN" while the close receipt READS the attestation's — so the
+    receipt's PROVEN identity disagrees with the attestation's UNPROVEN and
+    the pin fires.  (The "re-derive in the close path" mutant is NOT
+    valid: re-deriving is the SAME function of the SAME inputs — a no-op by
+    construction — which is exactly why it cannot fail.)
     """
     fr = fixture_repo
     tree = fresh_stage_tree(fr, tmp_path, "wt-stage-v9.9.6-p2-identity")
