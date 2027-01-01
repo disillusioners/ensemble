@@ -636,39 +636,538 @@ async def test_the_board_read_is_bound_to_the_whole_board_not_to_a_scope(tmp_pat
     )
 
 
+# ── THE v0.33.8 CUT — THE ACCEPTANCE LEGS (the RED phase) ─────────────────
+#
+# THE KNOWN-GAP PIN that used to live here ("the dispatch leg is reached and
+# the consult is UNSTAGED") HELD TODAY'S REFUSAL IN PLACE: the sweep
+# hardcodes ``staged_root=None``, so the dispatch failed CLOSED with the
+# typed ``CONSULT_BUNDLE_UNSTAGED`` while the tick still reported
+# ``DISPATCH_SCHEDULED`` — a STATUS THAT LIES.  The cut replaces the staged
+# FILE with the consult JOB ROW, so the pin below is the set of legs that
+# must now hold:
+#
+#   A1  a REFUSED dispatch says so IN THE STATUS (not only in the detail)
+#   A2  a dispatch SUCCEEDS with NO bundle file on disk
+#   A3  landed / unparseable / refused are genuinely DISTINGUISHABLE
+#   A7  the consult message and the job metadata carry NO PATH AT ALL
+#
+# ⚠️ EVERY leg below is written against the POST-CUT contract, so EVERY one
+# of them is RED on the pre-fix tree.  The GREEN lane flips them.
+
+
+class _FakeQueue:
+    """A resolvable background queue."""
+
+    def __init__(self, queue_id: str = "queue-background") -> None:
+        self.queue_id = queue_id
+
+
+class _FakeQueueRepo:
+    """The queue-repository seam the dispatcher resolves against."""
+
+    def __init__(self, queue: Any) -> None:
+        self._queue = queue
+
+    def get_by_name(self, project_id: str, name: str) -> Any:
+        return self._queue
+
+
+class _WorkingJobQueueService:
+    """The background queue RESOLVES and the enqueue SUCCEEDS."""
+
+    def __init__(self) -> None:
+        self._queue_repo = _FakeQueueRepo(_FakeQueue())
+        self.enqueued: list[dict[str, Any]] = []
+
+    async def enqueue(self, **kwargs: Any) -> Any:
+        self.enqueued.append(kwargs)
+        return MagicMock(job_id="job-fake")
+
+
+class _MissingQueueJobQueueService:
+    """The background queue CANNOT be resolved — a TYPED refusal."""
+
+    def __init__(self) -> None:
+        self._queue_repo = _FakeQueueRepo(None)
+        self.enqueued: list[dict[str, Any]] = []
+
+    async def enqueue(self, **kwargs: Any) -> Any:
+        self.enqueued.append(kwargs)
+        raise AssertionError(
+            "the enqueue must never be reached when the queue is missing"
+        )
+
+
+class _RefusingJobQueueService:
+    """The background queue RESOLVES but the enqueue is REFUSED."""
+
+    def __init__(self) -> None:
+        self._queue_repo = _FakeQueueRepo(_FakeQueue())
+        self.enqueued: list[dict[str, Any]] = []
+
+    async def enqueue(self, **kwargs: Any) -> Any:
+        self.enqueued.append(kwargs)
+        raise RuntimeError("the queue refused the enqueue")
+
+
+def _notes_of(mgr: Any, item_id: str) -> list[dict[str, Any]]:
+    """The notes on ONE board item — the SUBJECT'S OWN item."""
+    items = (
+        mgr.board_service.list_items(limit=200, with_notes=True) or {}
+    ).get("items") or []
+    for item in items:
+        if str(item.get("id")) == str(item_id):
+            return list(item.get("notes") or [])
+    return []
+
+
+def _seed_done_consult_raw(
+    eng: Any,
+    *,
+    job_id: str,
+    batch_id: str,
+    subject_id: str,
+    result_summary: str,
+) -> None:
+    """One DONE consult batch carrying an ARBITRARY result summary."""
+    from daemon.repositories.job_queue.models import JobItem, AdmissionState
+    from sqlmodel import Session
+
+    with Session(eng) as session:
+        session.add(
+            JobItem(
+                job_id=job_id,
+                agent_id="futurer",
+                agent_dir="agents/futurer[consult]",
+                message="m",
+                project_id=dc.SYSTEM_DEFAULT_PROJECT_ID,
+                admission_state=AdmissionState.DONE.value,
+                job_metadata={
+                    "trigger": "futurer-sweep-consult",
+                    "batch_id": batch_id,
+                    "subjects": ["board-item|" + subject_id + "|" + "a" * 64],
+                    "result_summary": result_summary,
+                },
+                instance_id=None,
+            )
+        )
+        session.commit()
+
+
+def _sub_dir(tmp_path: Any, name: str) -> Any:
+    """A PRIVATE sub-directory — one engine per branch (never shared)."""
+    path = tmp_path / name
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _absolute_path_tokens(text: str) -> list[str]:
+    """The absolute-path-looking tokens in ``text`` (empty when there are none)."""
+    tokens: list[str] = []
+    for token in str(text).replace("\n", " ").split():
+        cleaned = token.strip(".,;:()[]{}'\"`")
+        if cleaned.startswith("/") and len(cleaned) > 1:
+            tokens.append(cleaned)
+    return tokens
+
+
+def _all_strings(payload: Any) -> list[str]:
+    """Every string inside a nested payload."""
+    found: list[str] = []
+    if isinstance(payload, str):
+        found.append(payload)
+    elif isinstance(payload, dict):
+        for value in payload.values():
+            found.extend(_all_strings(value))
+    elif isinstance(payload, (list, tuple, set)):
+        for value in payload:
+            found.extend(_all_strings(value))
+    return found
+
+
 @pytest.mark.asyncio
-async def test_the_dispatch_leg_reaches_the_typed_unstaged_bundle_status(tmp_path, monkeypatch):
-    """THE KNOWN-GAP PIN: the dispatch leg is reached and the consult is UNSTAGED.
+async def test_A1a_a_refused_dispatch_says_so_IN_THE_STATUS(tmp_path, monkeypatch):
+    """A1 — THE REFUSAL IS IN THE STATUS, not only in the ``detail``.
 
-    The sweep hardcodes ``staged_root=None`` and NO staged root exists
-    anywhere in the daemon (the host root is the host's call — plan
-    DISAGREEMENTS 2), so the dispatch fails CLOSED with the typed
-    ``CONSULT_BUNDLE_UNSTAGED``.
+    The background queue is ABSENT: the dispatch cannot be handed off, so
+    the tick must report ``DISPATCH_REFUSED`` and name a TYPED reason.
 
-    The board item is created under the project the manager is bound to
-    TODAY, so the dispatch leg IS reached today: this node pins the
-    KNOWN GAP (no staged root), not the binding defect, and the NEXT
-    cut's change flips it visibly.
+    Pre-fix the tick reported ``status="DISPATCH_SCHEDULED"`` (the status
+    LIED) with ``consult="CONSULT_BUNDLE_UNSTAGED"`` => RED on BOTH
+    assertions.
     """
-    from daemon.services.futurer_sweep.consult import CONSULT_BUNDLE_UNSTAGED
-
     mgr, eng = _manager(tmp_path)
     _arm_and_fire(monkeypatch)
-    mgr.project_id = None
-    # A fake job-queue service: the dispatch fails at ``_prepare`` BEFORE
-    # the queue is touched, so a minimal stand-in suffices.
-    mgr.job_queue_service = MagicMock()
-    mgr._job_queue_service = mgr.job_queue_service
+    jobs = _MissingQueueJobQueueService()
+    mgr.job_queue_service = jobs
+    mgr._job_queue_service = jobs
     mgr.board_service.create_item(
-        title="visible", body_md="b", project_id=dc.SYSTEM_DEFAULT_PROJECT_ID,
+        title="open", body_md="b", project_id=dc.SYSTEM_DEFAULT_PROJECT_ID,
         tags=[], created_by_instance="x",
     )
 
     status = await run_tick(mgr)
 
-    assert status.status == "DISPATCH_SCHEDULED", "the dispatch leg must be reached"
-    assert status.subjects >= 1
-    assert status.consult == CONSULT_BUNDLE_UNSTAGED
+    assert status.status == "DISPATCH_REFUSED", (
+        "a dispatch that was never handed off must be REFUSED IN THE STATUS; "
+        "got status=%r consult=%r detail=%r"
+        % (status.status, status.consult, status.detail)
+    )
+    assert status.consult in {"CONSULT_QUEUE_MISSING", "CONSULT_ENQUEUE_REFUSED"}, (
+        "the refusal must name a TYPED reason; got %r" % (status.consult,)
+    )
+
+
+@pytest.mark.asyncio
+async def test_A1b_a_refused_enqueue_says_so_IN_THE_STATUS(tmp_path, monkeypatch):
+    """A1 — THE REFUSAL IS IN THE STATUS when the ENQUEUE is refused.
+
+    The queue RESOLVES but the enqueue raises: the dispatch was attempted
+    and refused, so the tick must report ``DISPATCH_REFUSED`` and the
+    refusal must be visible as a TYPED reason (never an exception blob).
+
+    Pre-fix the enqueue was never even REACHED (the bundle refused first),
+    so ``consult`` was ``CONSULT_BUNDLE_UNSTAGED`` and the status lied =>
+    RED.
+    """
+    mgr, eng = _manager(tmp_path)
+    _arm_and_fire(monkeypatch)
+    jobs = _RefusingJobQueueService()
+    mgr.job_queue_service = jobs
+    mgr._job_queue_service = jobs
+    mgr.board_service.create_item(
+        title="open", body_md="b", project_id=dc.SYSTEM_DEFAULT_PROJECT_ID,
+        tags=[], created_by_instance="x",
+    )
+
+    status = await run_tick(mgr)
+
+    assert status.status == "DISPATCH_REFUSED", (
+        "a refused enqueue must be REFUSED IN THE STATUS; got status=%r "
+        "consult=%r detail=%r" % (status.status, status.consult, status.detail)
+    )
+    assert status.consult in {"CONSULT_QUEUE_MISSING", "CONSULT_ENQUEUE_REFUSED"}, (
+        "the refusal must name a TYPED reason; got %r" % (status.consult,)
+    )
+    assert jobs.enqueued, (
+        "the enqueue must have been ATTEMPTED — a refusal the tick never "
+        "reached is not a refusal the tick can report"
+    )
+
+
+@pytest.mark.asyncio
+async def test_A2_the_dispatch_succeeds_WITH_NO_BUNDLE_FILE(tmp_path, monkeypatch):
+    """A2 — A DISPATCH SUCCEEDS WITHOUT A BUNDLE FILE.
+
+    With a working queue and one open board item the consult must be
+    HANDED OFF: ``status="DISPATCH_SCHEDULED"`` and a TYPED, non-refusal
+    consult status.
+
+    Pre-fix the dispatch failed closed (``consult="CONSULT_BUNDLE_UNSTAGED"``)
+    and the queue was never touched => RED.
+    """
+    mgr, eng = _manager(tmp_path)
+    _arm_and_fire(monkeypatch)
+    jobs = _WorkingJobQueueService()
+    mgr.job_queue_service = jobs
+    mgr._job_queue_service = jobs
+    mgr.board_service.create_item(
+        title="open", body_md="b", project_id=dc.SYSTEM_DEFAULT_PROJECT_ID,
+        tags=[], created_by_instance="x",
+    )
+
+    status = await run_tick(mgr)
+
+    assert status.status == "DISPATCH_SCHEDULED", (
+        "a handed-off dispatch must report DISPATCH_SCHEDULED; got %r "
+        "(consult=%r)" % (status.status, status.consult)
+    )
+    assert status.consult in {"ENQUEUED", "CONSULT_DISPATCH_SCHEDULED"}, (
+        "the consult must carry a NON-refusal, TYPED status; got %r"
+        % (status.consult,)
+    )
+    assert jobs.enqueued, "the consult row must have been handed to the queue"
+    assert (status.consult or "") in (status.detail or ""), (
+        "the detail must carry the consult status verbatim"
+    )
+
+
+async def _drive_landed(tmp_path: Any, monkeypatch: Any, *, tag: str):
+    """A LANDED consult: a well-formed advice block for ONE subject."""
+    mgr, eng = _manager(tmp_path)
+    _arm_and_fire(monkeypatch)
+    jobs = _WorkingJobQueueService()
+    mgr.job_queue_service = jobs
+    mgr._job_queue_service = jobs
+    subject_id = str(
+        mgr.board_service.create_item(
+            title="a3-%s" % tag, body_md="b",
+            project_id=dc.SYSTEM_DEFAULT_PROJECT_ID, tags=[],
+            created_by_instance="x",
+        ).get("id")
+    )
+    _seed_done_consult(
+        eng,
+        job_id="job-a3-%s" % tag,
+        batch_id="batch-a3-%s" % tag,
+        subject_id=subject_id,
+    )
+    status = await run_tick(mgr)
+    return status, _notes_of(mgr, subject_id)
+
+
+async def _drive_unparseable(tmp_path: Any, monkeypatch: Any, *, tag: str):
+    """An UNPARSEABLE consult: the advice block is not a block."""
+    mgr, eng = _manager(tmp_path)
+    _arm_and_fire(monkeypatch)
+    jobs = _WorkingJobQueueService()
+    mgr.job_queue_service = jobs
+    mgr._job_queue_service = jobs
+    subject_id = str(
+        mgr.board_service.create_item(
+            title="a3-%s" % tag, body_md="b",
+            project_id=dc.SYSTEM_DEFAULT_PROJECT_ID, tags=[],
+            created_by_instance="x",
+        ).get("id")
+    )
+    _seed_done_consult_raw(
+        eng,
+        job_id="job-a3-%s" % tag,
+        batch_id="batch-a3-%s" % tag,
+        subject_id=subject_id,
+        result_summary="this is not a fenced advice block",
+    )
+    status = await run_tick(mgr)
+    return status, _notes_of(mgr, subject_id)
+
+
+async def _drive_refused(tmp_path: Any, monkeypatch: Any, *, tag: str):
+    """A REFUSED dispatch: the background queue is missing."""
+    mgr, eng = _manager(tmp_path)
+    _arm_and_fire(monkeypatch)
+    jobs = _MissingQueueJobQueueService()
+    mgr.job_queue_service = jobs
+    mgr._job_queue_service = jobs
+    subject_id = str(
+        mgr.board_service.create_item(
+            title="a3-%s" % tag, body_md="b",
+            project_id=dc.SYSTEM_DEFAULT_PROJECT_ID, tags=[],
+            created_by_instance="x",
+        ).get("id")
+    )
+    status = await run_tick(mgr)
+    return status, _notes_of(mgr, subject_id)
+
+
+@pytest.mark.asyncio
+async def test_A3_landed_advice_lands_a_FENCE_NOTE_on_the_subjects_own_item(
+    tmp_path, monkeypatch
+):
+    """A3 (LANDED) — a well-formed advice block LANDS a fence note.
+
+    The note must exist on the SUBJECT'S OWN item and carry the advice
+    fence; the tick's status must say the dispatch was SCHEDULED.
+    """
+    from daemon.services.futurer_sweep.writer import ADVICE_FENCE
+
+    status, notes = await _drive_landed(
+        _sub_dir(tmp_path, "landed"), monkeypatch, tag="landed"
+    )
+
+    assert notes, "the landed advice must land a note on the subject's item"
+    assert any(ADVICE_FENCE in (note.get("text") or "") for note in notes), (
+        "the landed note must carry the advice fence (%r)" % (ADVICE_FENCE,)
+    )
+    assert status.status == "DISPATCH_SCHEDULED", (
+        "the dispatch of the next batch must be SCHEDULED; got %r"
+        % (status.status,)
+    )
+    assert status.consult in {"ENQUEUED", "CONSULT_DISPATCH_SCHEDULED"}, (
+        "the consult must carry a NON-refusal status; got %r" % (status.consult,)
+    )
+
+
+@pytest.mark.asyncio
+async def test_A3_unparseable_advice_is_REJECTED_and_lands_no_fence_note(
+    tmp_path, monkeypatch
+):
+    """A3 (UNPARSEABLE) — a broken advice block is REJECTED, never landed.
+
+    No advice-fence note may exist on the subject's item; the ingest
+    outcome must be the typed ``SWEEP_ADVICE_REJECTED``.
+    """
+    from daemon.services.futurer_sweep.writer import ADVICE_FENCE, SWEEP_ADVICE_REJECTED
+
+    status, notes = await _drive_unparseable(
+        _sub_dir(tmp_path, "unparseable"), monkeypatch, tag="unparseable"
+    )
+
+    assert not any(ADVICE_FENCE in (note.get("text") or "") for note in notes), (
+        "an unparseable advice must NEVER land an advice-fence note"
+    )
+    assert any(SWEEP_ADVICE_REJECTED in (note.get("text") or "") for note in notes), (
+        "the ingest outcome must be the typed %r" % (SWEEP_ADVICE_REJECTED,)
+    )
+    assert status.status == "DISPATCH_SCHEDULED", (
+        "the dispatch of the next batch must be SCHEDULED; got %r"
+        % (status.status,)
+    )
+
+
+@pytest.mark.asyncio
+async def test_A3_a_REFUSED_dispatch_lands_no_advice_note_at_all(tmp_path, monkeypatch):
+    """A3 (REFUSED) — a refused dispatch lands NOTHING and says so.
+
+    The status must be ``DISPATCH_REFUSED`` and the subject's item must
+    carry NO advice-fence note.
+    """
+    from daemon.services.futurer_sweep.writer import ADVICE_FENCE
+
+    status, notes = await _drive_refused(
+        _sub_dir(tmp_path, "refused"), monkeypatch, tag="refused"
+    )
+
+    assert status.status == "DISPATCH_REFUSED", (
+        "a refused dispatch must be REFUSED IN THE STATUS; got %r (consult=%r)"
+        % (status.status, status.consult)
+    )
+    assert status.consult in {"CONSULT_QUEUE_MISSING", "CONSULT_ENQUEUE_REFUSED"}, (
+        "the refusal must name a TYPED reason; got %r" % (status.consult,)
+    )
+    assert not any(ADVICE_FENCE in (note.get("text") or "") for note in notes), (
+        "a refused dispatch must land NO advice-fence note"
+    )
+    assert not notes, (
+        "a refused dispatch must land NO note at all on the subject's item; "
+        "got %r" % ([note.get("text") for note in notes],)
+    )
+
+
+@pytest.mark.asyncio
+async def test_A3_the_three_branches_are_GENUINELY_distinguishable(tmp_path, monkeypatch):
+    """A3 — THE "PROVES NOTHING" GUARD.
+
+    LANDED, UNPARSEABLE and REFUSED must assert DIFFERENT literals AND
+    DIFFERENT note presence.  A test that cannot separate them proves
+    nothing — this node is the separation proof:
+
+    * LANDED       -> status DISPATCH_SCHEDULED, an ADVICE-FENCE note PRESENT
+    * UNPARSEABLE  -> status DISPATCH_SCHEDULED, a REJECTION note PRESENT,
+                      NO advice-fence note
+    * REFUSED      -> status DISPATCH_REFUSED, NO note at all
+    """
+    from daemon.services.futurer_sweep.writer import ADVICE_FENCE, SWEEP_ADVICE_REJECTED
+
+    landed_status, landed_notes = await _drive_landed(
+        _sub_dir(tmp_path, "d-landed"), monkeypatch, tag="d-landed"
+    )
+    unp_status, unp_notes = await _drive_unparseable(
+        _sub_dir(tmp_path, "d-unparseable"), monkeypatch, tag="d-unparseable"
+    )
+    ref_status, ref_notes = await _drive_refused(
+        _sub_dir(tmp_path, "d-refused"), monkeypatch, tag="d-refused"
+    )
+
+    landed_fence = any(ADVICE_FENCE in (n.get("text") or "") for n in landed_notes)
+    unp_fence = any(ADVICE_FENCE in (n.get("text") or "") for n in unp_notes)
+    ref_fence = any(ADVICE_FENCE in (n.get("text") or "") for n in ref_notes)
+    unp_rejected = any(
+        SWEEP_ADVICE_REJECTED in (n.get("text") or "") for n in unp_notes
+    )
+
+    assert landed_fence is True, "the LANDED branch must land a fence note"
+    assert unp_fence is False, "the UNPARSEABLE branch must land NO fence note"
+    assert ref_fence is False, "the REFUSED branch must land NO fence note"
+    assert unp_rejected is True, "the UNPARSEABLE branch must land a rejection"
+    assert landed_status.status != ref_status.status, (
+        "the LANDED and REFUSED branches must assert DIFFERENT status literals "
+        "(%r vs %r)" % (landed_status.status, ref_status.status)
+    )
+    assert landed_status.status == "DISPATCH_SCHEDULED"
+    assert ref_status.status == "DISPATCH_REFUSED"
+    assert bool(landed_notes) != bool(ref_notes), (
+        "the LANDED and REFUSED branches must differ in NOTE PRESENCE "
+        "(%d notes vs %d)" % (len(landed_notes), len(ref_notes))
+    )
+    assert unp_status.status == landed_status.status, (
+        "both landed branches dispatch the next batch the same way"
+    )
+
+
+@pytest.mark.asyncio
+async def test_A7_the_consult_carries_NO_filesystem_path_at_all(tmp_path):
+    """A7 — NO PATH AT ALL: the message and the job metadata name NO path.
+
+    The cut replaces the staged FILE with the job row, so the consult
+    message must not name a bundle path at all — no ``futurer-sweep/``
+    sub-path, no absolute path, no staged-root prefix — and no bundle file
+    may be created under a staged root.
+
+    Pre-fix the dispatcher stages the facts and puts the RELATIVE path in
+    the message ("The full fact set is staged at: futurer-sweep/<batch>.json")
+    => RED.
+    """
+    import inspect
+
+    from daemon.services.futurer_sweep.consult import ConsultDispatcher
+    from daemon.services.futurer_sweep.subjects import Subject
+
+    jobs = _WorkingJobQueueService()
+    kwargs: dict[str, Any] = {}
+    params = inspect.signature(ConsultDispatcher.__init__).parameters
+    if "project_id" in params:
+        kwargs["project_id"] = "p-a7"
+    if "staged_root" in params:
+        # PRE-FIX ONLY: the constructor still accepts a staged root and the
+        # pre-fix dispatcher stages the bundle into it.  Post-fix the
+        # parameter is gone and this branch is skipped — the assertions
+        # below then hold by construction.
+        kwargs["staged_root"] = str(tmp_path)
+    dispatcher = ConsultDispatcher(jobs, **kwargs)
+    subject = Subject(
+        kind="board-item",
+        id="wi-a7000001",
+        title="a7 subject",
+        facts={"status": "todo"},
+        digest="e" * 64,
+        priority=1,
+    )
+
+    outcome = await dispatcher.enqueue(
+        [subject], batch_id="batch-a7", timestamp="2026-01-01T00:00:00+00:00"
+    )
+
+    assert outcome.status == "ENQUEUED", (
+        "the dispatch must have been handed off; got %r" % (outcome.status,)
+    )
+    assert jobs.enqueued, "the consult row must have been written"
+    captured = jobs.enqueued[0]
+    message = str(captured.get("message") or "")
+    metadata = captured.get("metadata") or {}
+
+    assert "futurer-sweep/" not in message, (
+        "the consult message must not name a bundle path: %r" % (message,)
+    )
+    assert "futurer-sweep/" not in json.dumps(metadata, default=str), (
+        "the consult job metadata must not name a bundle path"
+    )
+    assert str(tmp_path) not in message, (
+        "the consult message must carry no staged-root prefix: %r" % (message,)
+    )
+    assert str(tmp_path) not in json.dumps(metadata, default=str), (
+        "the consult job metadata must carry no staged-root prefix"
+    )
+    assert not _absolute_path_tokens(message), (
+        "the consult message must carry no absolute path: %r"
+        % (_absolute_path_tokens(message),)
+    )
+    for value in _all_strings(metadata):
+        assert not _absolute_path_tokens(value), (
+            "the consult job metadata must carry no absolute path: %r" % (value,)
+        )
+    assert not (tmp_path / "futurer-sweep").exists(), (
+        "no bundle file may be written under a staged root"
+    )
 
 
 @pytest.mark.asyncio
@@ -753,7 +1252,14 @@ async def test_the_consult_dispatch_widens_no_privilege(tmp_path, monkeypatch):
 
     status = await run_tick(mgr)
 
-    assert status.status == "DISPATCH_SCHEDULED", "the dispatch leg must be reached"
+    # The MagicMock queue RESOLVES but its ``enqueue`` is not awaitable, so
+    # the enqueue is REFUSED — and a refusal must be REFUSED IN THE STATUS,
+    # not only in the detail (the v0.33.8 cut).  Pre-fix the status said
+    # "DISPATCH_SCHEDULED" for a dispatch that never happened.
+    assert status.status == "DISPATCH_REFUSED", (
+        "a refused enqueue must be REFUSED IN THE STATUS; got %r (consult=%r)"
+        % (status.status, status.consult)
+    )
     assert captured, "the dispatcher must have been constructed"
     for kwargs in captured:
         assert "tools" not in kwargs, (
