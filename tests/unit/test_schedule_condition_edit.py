@@ -10,8 +10,8 @@ into ONE validation path, the VERB derivation fences a condition edit as the
 condition-edit family (not the looser update family), and the agent-visible
 projection carries the new condition back.
 
-THE SEVEN ACCEPTANCE LEGS (each RED on the pre-fix tree, GREEN post-fix)
--------------------------------------------------------------------------
+THE TEN ACCEPTANCE LEGS (each RED on the pre-fix tree, GREEN post-fix)
+-----------------------------------------------------------------------
 (a) set threshold 3 -> 1 on an AGENT-OWNED row through the AGENT TOOL and
     read it back through the AGENT-VISIBLE projection -> shows 1;
 (b) an INVALID condition is REFUSED with the typed ``condition_`` code and
@@ -24,9 +24,16 @@ THE SEVEN ACCEPTANCE LEGS (each RED on the pre-fix tree, GREEN post-fix)
     REFUSED with the typed ``SYSTEM_SCHEDULE_CONDITION_EDIT`` code and the
     row is UNCHANGED — the REST path's refusal still holds, so the agent
     tool is NOT a hole around it;
-(g) DURABILITY ACROSS THE SEEDER — the boot seeder's convergence path never
+(g) RE-ARM: after a condition update the RUNNING ADAPTER holds the new
+    condition (REST evicts -> rewrites -> rebuilds; service receipt
+    carries the re-arm outcome; a failed re-arm leaves the gate on the
+    old condition);
+(h) DURABILITY ACROSS THE SEEDER — the boot seeder's convergence path never
     adopts an agent-owned row (no ``system_key`` ⇒ ``find_system_row`` does
-    not match it), so a tool-written condition SURVIVES.
+    not match it), so a tool-written condition SURVIVES;
+(i) THE PROJECTION MUST STOP LYING: a system-owned row's condition is
+    CODE-OWNED (read-only) and the owner is NAMED;
+(j) ``_update_verb`` yields ``VERB_CONDITION_EDIT`` for a condition edit.
 
 PLUS the supporting pins: the verb derivation, the verb-policy + operator
 override verification, the REST first-class channel (typed 400, precedence,
@@ -1064,10 +1071,10 @@ class TestTheReceiptCarriesTheRearmOutcome:
         assert repo.rows[AGENT_SOURCE_ID].config["condition"]["threshold"] == 1
 
     @pytest.mark.asyncio
-    async def test_the_three_rearm_states_are_distinguishable(
+    async def test_the_four_rearm_states_are_distinguishable(
         self, tools, repo, agent_row, registry
     ):
-        """R2: the three states are DISTINCT values — a single boolean that
+        """R2: the four states are DISTINCT values — a single boolean that
         cannot tell them apart does NOT satisfy the leg."""
         states = set()
         result = await tools["task_schedule_update"].coroutine(
@@ -1093,10 +1100,17 @@ class TestTheReceiptCarriesTheRearmOutcome:
             condition={**_VALID_CONDITION, "threshold": 2},
         )
         states.add(result["rearm_status"])
+        registry.fail_rebuild = False
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=AGENT_SOURCE_ID,
+            label="renamed-for-na",
+        )
+        states.add(result["rearm_status"])
         assert states == {
             "rebuilt_and_started",
             "not_rearmed_paused",
             "rearm_failed",
+            "not_applicable",
         }
 
 
@@ -1640,7 +1654,7 @@ class TestRestFirstClassConditionChannel:
 
 
 # ---------------------------------------------------------------------------
-# (g) DURABILITY ACROSS THE SEEDER
+# (h) DURABILITY ACROSS THE SEEDER
 # ---------------------------------------------------------------------------
 class TestDurabilityAcrossTheSeeder:
     """LEG (h) — DURABILITY, TWO SHAPES: an agent-owned condition SURVIVES the
@@ -1677,7 +1691,7 @@ class TestDurabilityAcrossTheSeeder:
     async def test_leg_g_the_seeder_leaves_the_agent_owned_condition_alone(
         self, repo, agent_row, manager
     ):
-        """LEG (g): running the boot seeder against a repository that holds
+        """LEG (h): running the boot seeder against a repository that holds
         ONLY the agent-owned fixture leaves the fixture's condition
         untouched (the seeder mints its OWN system row instead)."""
         from daemon.services.system_schedules.registry import (

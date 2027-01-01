@@ -293,7 +293,7 @@ def condition_tier_note(owner: str, *, system_key: str | None = None) -> str:
 # (``daemon/sources/adapters/scheduler.py``) and never re-reads it at fire
 # time — so "the row was written" and "the running adapter enforces the new
 # condition" are DIFFERENT facts.  The receipt reports the SECOND one, and
-# it reports it HONESTLY: three states, never one boolean that silently
+# it reports it HONESTLY: four states, never one boolean that silently
 # lies.
 # ---------------------------------------------------------------------------
 
@@ -631,7 +631,7 @@ class ScheduleUpdateResponse(BaseModel):
     system_key: str | None = None
     #: THE RE-ARM OUTCOME (R2): did the RUNNING adapter pick the new
     #: condition up?  One of ``rebuilt_and_started`` / ``not_rearmed_paused``
-    #: / ``rearm_failed``.  NEVER a bare boolean: "the row was written" and
+    #: / ``rearm_failed`` / ``not_applicable``.  NEVER a bare boolean: "the row was written" and
     #: "the running gate enforces the new condition" are different facts.
     rearm_status: str = REARM_REBUILT_AND_STARTED
     #: A one-line human note for ``rearm_status``.
@@ -2243,7 +2243,7 @@ async def update_schedule(
         # class (the row was read under the lock, so this is the truth).
         owner=owner_class(row),
         system_key=system_key_of(row),
-        # R2 — the re-arm outcome (three states, never a lying boolean).
+        # R2 — the re-arm outcome (four states, never a lying boolean).
         rearm_status=rearm_status,
         rearm_detail=rearm_detail,
         # "last re-armed at <ts>" — the time of the RE-ARM (None when no
