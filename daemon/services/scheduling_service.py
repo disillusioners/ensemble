@@ -2161,7 +2161,7 @@ async def update_schedule(
         if config_enabled:
             started = await _rebuild_register_start(row.source_id, updated)
 
-        # R2 — the RE-ARM OUTCOME, not a boolean.  Three distinct truths:
+        # R2 — the RE-ARM OUTCOME, not a boolean.  Four distinct truths:
         # the adapter was rebuilt AND started (the running gate holds the
         # new condition); the row is PAUSED (there is no running gate to
         # update — a paused row is deliberately not re-armed); or the re-arm
