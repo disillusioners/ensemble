@@ -634,3 +634,201 @@ def test_p4_a_pending_kv_leg_is_visible_even_when_the_close_returns_zero(
     assert len(overdue) == 1, r.stderr
     assert "key=wt.claim.house-lane" in overdue[0], overdue[0]
     assert "reason=kv-retire-overdue" in overdue[0], overdue[0]
+
+
+# ── P5 — THE OPERATOR-FACING LINE CARRIES THE KV LEG VERDICT ──────────────
+
+#: THE HOUSE FIELDS the `wt-stage-close:` line carries — every one of them
+#: is READ by another consumer, so none may ever be removed or renamed.
+#: The pin is a SUPERSET check: a later ADDITIVE field is fine, a removed
+#: or renamed one is not.
+HOUSE_CLOSE_FIELDS = {
+    "path", "version", "tag", "tip", "git_head", "git_dirty", "build_at",
+    "build_tool", "binary_sha256", "fe_sha256", "rb_source", "rc",
+    "build-identity", "ownership-leg",
+}
+
+#: THE RECORD'S VERDICT VOCABULARY — the line's token is one of these and
+#: never anything else (never null, never `-`).
+KV_VERIFICATION_VOCABULARY = {
+    "settled", "pending-executor", "executor-receipted", "unverified",
+}
+
+
+def _line_kv_leg(stdout):
+    """THE PRODUCED LINE'S `kv-leg` TOKEN — an ABSENT token is named as such.
+
+    The absence is the failure this pin exists to catch, so it is reported
+    as an absence (never as a bare KeyError).
+    """
+    fields = _close_fields(stdout)
+    assert "kv-leg" in fields, (
+        "the wt-stage-close: line carries NO kv-leg token — the kv verdict "
+        f"must be visible on the operator-facing surface: {stdout}")
+    return fields["kv-leg"]
+
+
+def _pending_census(tmp_path, tree, head_sha, name):
+    """A census whose row for the tree is STILL `active` (no retire yet)."""
+    return write_census(
+        tmp_path, name,
+        {"wt.claim.house-lane": {"path": str(tree), "state": "active",
+                                 "slug": "house-lane",
+                                 "owner_instance": "inst-creator",
+                                 "release_version": "9.9.6",
+                                 "stage_tag": "v9.9.6",
+                                 "head_sha": head_sha}},
+        context_keys={"wt.claim.house-lane": "ctx-partition-1"})
+
+
+def test_p5_the_close_line_carries_the_kv_leg_verdict(fixture_repo, tmp_path):
+    """P5 — THE HOUSE LINE CARRIES THE KV LEG VERDICT.
+
+    `rc` on the `wt-stage-close:` line is the REMOVAL's rc — "the removal
+    succeeded", NOT "every leg closed".  The kv verdict used to live ONLY in
+    the JSON record (and in a STDERR notice), so the line — the surface the
+    house actually greps — read as an unqualified success while a leg was
+    still pending.  ONE truth, two surfaces: the line now carries the SAME
+    token the record carries (`kv-leg=` == `kv_retire_verification`).
+
+    THE PIN IS ON THE PRODUCED LINE, never on the script's source text.
+
+    MUTANT (must be RED): drop the `kv-leg=` field from the line, or let the
+    line report `settled` while the record says `pending-executor`.
+    """
+    fr = fixture_repo
+    tree = fresh_stage_tree(fr, tmp_path, "wt-stage-v9.9.6-p5-pending")
+    census = _pending_census(tmp_path, tree, fr["head6"], "census-p5.json")
+    ist = write_instance_status(tmp_path, "is-p5.json",
+                                 {"inst-creator": "completed"})
+    ev = os.path.join(str(tmp_path), "p5-evidence")
+    r = run(*base_args(fr), "--census", census, "--instance-status", ist,
+            "--close", tree, "--evidence-dir", ev)
+    assert r.returncode == 0, (r.stdout, r.stderr)
+
+    # ── THE PRODUCED LINE ──
+    lines = [ln for ln in r.stdout.splitlines()
+             if ln.startswith("wt-stage-close:")]
+    assert len(lines) == 1, r.stdout
+    line = lines[0]
+    receipt = dict(t.split("=", 1) for t in line.split()[1:] if "=" in t)
+
+    # (a) THE LINE CARRIES THE KV-LEG TOKEN
+    assert "kv-leg" in receipt, (
+        f"the wt-stage-close: line carries NO kv-leg token — the kv verdict "
+        f"must be visible on the operator-facing surface: {line}")
+    token = receipt["kv-leg"]
+    assert token not in ("", "-", "None", "null"), line
+    assert token in KV_VERIFICATION_VOCABULARY, line
+
+    # (b) THE TOKEN EQUALS THE PRODUCED RECORD'S VERDICT — one resolution,
+    #     two writes; the line and the record can never disagree.
+    record = _close_record(ev, tree)
+    assert token == record["kv_retire_verification"], (token, record)
+
+    # (c) THE LINE IS NOT AN UNQUALIFIED SUCCESS: the REMOVAL's rc says the
+    #     removal succeeded, and the verdict beside it says the LEG is still
+    #     pending.  A reader of the line alone sees BOTH.
+    assert receipt["rc"] == "0", line
+    assert token == "pending-executor", line
+    assert record["kv_retire_overdue"] is True, record
+
+    # every house field survives — nothing removed, nothing renamed
+    assert HOUSE_CLOSE_FIELDS <= set(receipt), (sorted(receipt), line)
+
+    # the STREAM ORDER is the house order: the close line FIRST, `registry:`
+    # right after it, the `wt-stage-kv:` action lines after that.
+    stdout_lines = r.stdout.splitlines()
+    close_at = stdout_lines.index(line)
+    registry_at = next(i for i, ln in enumerate(stdout_lines)
+                       if ln.startswith("registry:"))
+    kv_at = next(i for i, ln in enumerate(stdout_lines)
+                 if ln.startswith("wt-stage-kv:"))
+    assert close_at < registry_at < kv_at, (close_at, registry_at, kv_at)
+
+
+def test_p5_the_line_token_spans_the_whole_kv_verdict_vocabulary(
+        fixture_repo, tmp_path):
+    """P5 — THE LINE'S TOKEN SPANS THE RECORD'S WHOLE VOCABULARY.
+
+    Four scenarios, four verdicts, and in EVERY one the line's token is the
+    record's `kv_retire_verification` — the line never carries a token the
+    JSON record does not, and never a token outside the vocabulary:
+
+      settled            the rows are not `active` — nothing is owed
+      pending-executor  a row is still `active` and no receipt is behind it
+      executor-receipted the row is still `active` but a receipt covers it
+      unverified        the census re-read itself failed (the debt is
+                        UNKNOWN, never silently "fine")
+
+    The `unverified` scenario puts the census FILE inside the stage tree
+    (at an ignored path): the decision pass reads it BEFORE the removal and
+    the post-close re-read finds it GONE — the honest verdict for a debt
+    that could not be checked.
+    """
+    fr = fixture_repo
+
+    # (1) SETTLED — no `active` row for the closed path.
+    tree = fresh_stage_tree(fr, tmp_path, "wt-stage-v9.9.6-p5-settled")
+    census = close_census(tmp_path, tree, name="census-p5-settled.json")
+    ev = os.path.join(str(tmp_path), "p5-settled-evidence")
+    r = run(*base_args(fr), "--census", census, "--close", tree,
+            "--evidence-dir", ev)
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    record = _close_record(ev, tree)
+    assert record["kv_retire_verification"] == "settled", record
+    assert _line_kv_leg(r.stdout) == "settled", r.stdout
+
+    # (2) PENDING-EXECUTOR — a row still `active`, no receipt.
+    tree2 = fresh_stage_tree(fr, tmp_path, "wt-stage-v9.9.6-p5-pending")
+    census2 = _pending_census(tmp_path, tree2, fr["head6"], "census-p5-pend.json")
+    ist2 = write_instance_status(tmp_path, "is-p5-pend.json",
+                                  {"inst-creator": "completed"})
+    ev2 = os.path.join(str(tmp_path), "p5-pending-evidence")
+    r2 = run(*base_args(fr), "--census", census2, "--instance-status", ist2,
+             "--close", tree2, "--evidence-dir", ev2)
+    assert r2.returncode == 0, (r2.stdout, r2.stderr)
+    record2 = _close_record(ev2, tree2)
+    assert record2["kv_retire_verification"] == "pending-executor", record2
+    assert _line_kv_leg(r2.stdout) == "pending-executor", r2.stdout
+
+    # (3) EXECUTOR-RECEIPTED — the same still-`active` row, but a receipt
+    #     covers it: RECONCILED, never overdue.
+    tree3 = fresh_stage_tree(fr, tmp_path, "wt-stage-v9.9.6-p5-receipted")
+    census3 = _pending_census(tmp_path, tree3, fr["head6"], "census-p5-rec.json")
+    ist3 = write_instance_status(tmp_path, "is-p5-rec.json",
+                                  {"inst-creator": "completed"})
+    ev3 = os.path.join(str(tmp_path), "p5-receipted-evidence")
+    r3 = run(*base_args(fr), "--census", census3, "--instance-status", ist3,
+             "--close", tree3, "--evidence-dir", ev3, "--kv-receipt",
+             "repair-log-77")
+    assert r3.returncode == 0, (r3.stdout, r3.stderr)
+    record3 = _close_record(ev3, tree3)
+    assert record3["kv_retire_verification"] == "executor-receipted", record3
+    assert _line_kv_leg(r3.stdout) == "executor-receipted", r3.stdout
+
+    # (4) UNVERIFIED — the census FILE lives inside the tree: the decision
+    #     pass reads it, the removal takes it away, and the post-close
+    #     re-read cannot be performed.  The debt is UNKNOWN, never "fine".
+    tree4 = fresh_stage_tree(fr, tmp_path, "wt-stage-v9.9.6-p5-unverified")
+    inner = os.path.join(tree4, "dist")
+    os.makedirs(inner, exist_ok=True)
+    census4 = os.path.join(inner, "census-inside-the-tree.json")
+    with open(census4, "w") as f:
+        json.dump({"scope": "whole-table", "rows": {
+            "wt.claim.house-lane": {"path": str(tree4), "state": "active",
+                                    "slug": "house-lane",
+                                    "owner_instance": "inst-creator",
+                                    "release_version": "9.9.6",
+                                    "stage_tag": "v9.9.6",
+                                    "head_sha": fr["head6"]}},
+            "context_keys": {"wt.claim.house-lane": "ctx-partition-1"}}, f)
+    ist4 = write_instance_status(tmp_path, "is-p5-unver.json",
+                                  {"inst-creator": "completed"})
+    ev4 = os.path.join(str(tmp_path), "p5-unverified-evidence")
+    r4 = run(*base_args(fr), "--census", census4, "--instance-status", ist4,
+             "--close", tree4, "--evidence-dir", ev4)
+    assert r4.returncode == 0, (r4.stdout, r4.stderr)
+    record4 = _close_record(ev4, tree4)
+    assert record4["kv_retire_verification"] == "unverified", record4
+    assert _line_kv_leg(r4.stdout) == "unverified", r4.stdout
