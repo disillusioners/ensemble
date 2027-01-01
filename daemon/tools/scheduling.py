@@ -373,7 +373,6 @@ def create_scheduling_tools(
         """Update a scheduled task (reschedule / re-message / pause / resume / condition). Use tool_help("task_schedule_update") for details."""
         try:
             from daemon.services.scheduling_service import (
-                CONDITION_TIER_SYSTEM_SPEC,
                 ScheduleUpdatePayload,
                 condition_tier_note,
             )
@@ -421,10 +420,23 @@ def create_scheduling_tools(
             # registry spec.  One derivation point (the service's
             # ``condition_tier_note``) so the tool and the REST route can
             # never disagree about the tier.
-            echo["condition_tier"] = condition_tier_note(
-                echo.get("owner") or OWNER_AGENT,
-                system_key=echo.get("system_key"),
-            )
+            #
+            # FIX 3 (rev-3): GATE on whether THIS request carried a condition.
+            # The REST route is the REFERENCE (it gates its tier on
+            # `_carries_condition` and returns None for a no-condition write);
+            # the tool was the outlier (it set the tier UNCONDITIONALLY).  The
+            # tier becomes null for a no-condition write, so the two surfaces
+            # AGREE.  The REFUSAL path (below) is UNTOUCHED — it keeps naming
+            # the tier AND the code owner; that is the leg that cures anomaly
+            # 2fdadb23.  Only the SUCCESS receipt's tier becomes null for a
+            # no-condition write.
+            if clear_condition or condition is not None:
+                echo["condition_tier"] = condition_tier_note(
+                    echo.get("owner") or OWNER_AGENT,
+                    system_key=echo.get("system_key"),
+                )
+            else:
+                echo["condition_tier"] = None
             # R2 — the receipt carries the RE-ARM OUTCOME (``rearm_status`` /
             # ``rearm_detail`` / ``last_rearmed_at``, straight from the
             # service): did the RUNNING adapter pick the new condition up?

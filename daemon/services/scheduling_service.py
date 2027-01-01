@@ -2168,8 +2168,22 @@ async def update_schedule(
         # FAILED (the row persists; the schedule starts on the next boot).
         # ``last_rearmed_at`` is the TIME OF THE RE-ARM (not of the
         # request) and it stays ``None`` when no re-arm happened.
+        #
+        # FIX 2 (rev-3): GATE ON ``_condition_present``.  A request that
+        # carried NO condition is NOT a gate re-arm — the adapter may be
+        # incidentally rebuilt on any update, but that is not a claim about
+        # the GATE, and the receipt must not make it.  Emit the fourth state
+        # (REARM_NOT_APPLICABLE) and stamp no "last re-armed at".  The REST
+        # surface is the REFERENCE (routers/schedules.py already emits
+        # "not_applicable"); the service is brought into line here.
         last_rearmed_at: str | None = None
-        if not config_enabled:
+        if not _condition_present:
+            rearm_status = REARM_NOT_APPLICABLE
+            rearm_detail = (
+                "the request carried no condition — no gate re-arm was needed"
+            )
+            last_rearmed_at = None
+        elif not config_enabled:
             rearm_status = REARM_NOT_REARMED_PAUSED
             rearm_detail = (
                 "the row is paused (enabled=false) — there is no running "
