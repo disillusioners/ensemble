@@ -2,16 +2,52 @@
 
 HANDOFF_PATH = .agents/shared/planning/sonic-team/workers-busy-seam/HANDOFF.md
 BRANCH = feature/workers-busy-integration
-INTEGRATION TIP = 261c01405 (code tip) — the handoff commit follows it
+INTEGRATION TIP = ba024147304bee22b5f5ad49ebb466a430298fbf (== origin/latest == the v0.33.11 tag's peel)
 BASE = c55cf0ef0a839e23413cc431a32ebbbf2d677398 (= origin/latest at dispatch)
 
-RELEASE STATUS: **HELD — NOT merged into origin/latest, NOT staged, NOT tagged, NOT promoted.**
-Live evidence for the hold: `git ls-remote --tags origin` stops at `refs/tags/v0.33.7` and
-`git ls-remote origin refs/heads/latest` returns `c55cf0ef0a839e23413cc431a32ebbbf2d677398`
-(the commission base). The v0.33.8 consult cut — which owns `daemon/manager.py` and the tool
-registry — has therefore NOT landed, and the commission forbids merging into `latest`, staging,
-or tagging before it does. No version slot was pre-claimed: the four version sites still read
-0.33.7, and the slot is to be derived LIVE at stage time.
+RELEASE STATUS: **LANDED — MERGED into origin/latest, TAGGED v0.33.11, and STAGED (no promote).**
+The hold was LIFTED mid-lane: the v0.33.8 consult cut landed (remote tag `refs/tags/v0.33.8`,
+`origin/latest` advanced to `178c90133`), so the hold condition was re-checked live and
+cleared. The slot was then derived LIVE: remote tags stopped at v0.33.8 while v0.33.9 (8
+branches, 6 pushed) and v0.33.10 (3 branches) were CLAIMED by in-flight lanes, so the first
+FREE number was **v0.33.11**.
+
+**RELEASE RECEIPT**
+- Version: **v0.33.11** · PATCH on the 0.33 line (0.33.8 -> 0.33.11), four version sites in
+  agreement (`daemon/__init__.py:3`, `pyproject.toml:3`, `uv.lock:482`, `tests/test_api.py:231`).
+- Branch tip / tag peel: `ba024147304bee22b5f5ad49ebb466a430298fbf`; annotated tag object
+  `d275989ab8ac50e80a069886c2bc31a99579676b`; `git ls-remote --tags origin` shows BOTH.
+- Pushed: `git push origin feature/workers-busy-integration:latest` THEN `git push origin
+  refs/tags/v0.33.11:refs/tags/v0.33.11` (explicit refspecs; `git push --tags` never used).
+- Stage: `VERSION=v0.33.11 ENSEMBLE_UPGRADE_LIVE=1 ENSEMBLE_ROLLBACK_SAFE=1 bash
+  scripts/upgrade/stage.sh live` from the isolated clean worktree
+  `/home/nea/ensemble-src-wt-stage-v0.33.11` (detached at the tag, no `dist/` present, so
+  stage.sh built the binary itself and stamped the sidecar against the pushed tip).
+  STAGE_EXIT=0 — "staged release v0.33.11 at /home/nea/agents-ensemble/releases/v0.33.11
+  (rollback_safe=true source=explicit=true known_schema_gen=
+  20261221_000001_add_live_view_interactive_view_renderer.sql contains_contract_phase=true)
+  — NO flip performed (promote.sh owns current)".
+- Manifest: `/home/nea/agents-ensemble/releases/v0.33.11/manifest.json` — `version=v0.33.11`,
+  `source_commit=ba024147304bee22b5f5ad49ebb466a430298fbf`, `binary_version=0.33.11`,
+  `binary_sha256=ba31516aad48d13d5990c00a4f9c370d263c3e4c37172ec04ce95ce650b9a78f`,
+  `rollback_safe=true`, `contains_contract_phase=true`.
+- Provenance sidecar (binary): `git_head=ba024147304b`, `git_dirty=false`,
+  `build_at=2027-01-01T13:31:02Z`, `build_tool=pyinstaller:ensemble.spec`,
+  `artifact_sha256=ba31516aad48d13d5990c00a4f9c370d263c3e4c37172ec04ce95ce650b9a78f`
+  (matches the manifest's binary_sha256).
+- Provenance sidecar (frontend): `git_head=ba024147304b`, `git_dirty=false`,
+  `build_at=2027-01-01T13:27:35Z`, `build_tool=npm run build:frontend`,
+  `artifact_sha256=3b56cfba7c30d7b3adb9d870a3f9a0a4491a0ee3151f12a59276d33959c6a071`.
+- Migration delta: **EMPTY** between the previous release tag (v0.33.8) and v0.33.11 — measured
+  with `git diff --name-only v0.33.8..v0.33.11 -- daemon/migrations/versions/` (no output).
+  That measurement is what licensed the EXPLICIT `ENSEMBLE_ROLLBACK_SAFE=1` the stage demands
+  when its scan sees destructive DDL: the DDL it found (2026-06-27, 2026-11-21, 2026-12-14
+  files) is HISTORICAL and predates v0.33.8; this cut introduces no schema drift.
+- Slot collision, ARBITRATED: `feature/op-instruments-cut` (tip `c7d39bf51`) ALSO carries
+  `__version__ = "0.33.11"`. It is UNPUSHED and not in `origin/latest`; v0.33.11 was pushed by
+  this lane FIRST, and the house rule is that a slot is claimed at push time and a pushed tag
+  is never re-cut. **v0.33.11 is therefore THIS cut's, and the op-instruments lane yields to
+  v0.33.12.** That lane must re-derive its slot before it pushes.
 
 REVIEW ROUND: this tree carries the ONE fix attempt against the reviewer's NEEDS-REVISION.
 F1(a) the gauge loud pin now enforces BOTH conjuncts; F1(b) the pack gained the gauge-site
@@ -330,8 +366,10 @@ handover was raised.
   `RESULTS` artifact was PRESERVED there and NOT committed by this lane.
 - Did NOT touch any other lane's worktree (`-wt-sweep-m1`, `-wt-sweep-m2`, `-wt-grep-honesty-a`,
   `-wt-grep-honesty-b`, `-wt-stage-v0.33.7`) or any other lane's `/tmp` scratch trees.
-- Did NOT merge into `origin/latest`, did NOT stage, did NOT tag, did NOT push, did NOT promote,
-  did NOT arm, did NOT write any env or DB, did NOT restart anything, did NOT delete anything.
+- Did NOT promote, did NOT arm, did NOT write any env or DB by hand, did NOT restart anything,
+  did NOT delete anything outside this lane's own worktrees. It DID merge into `origin/latest`,
+  tag and stage — see the RELEASE RECEIPT above.
+- Did NOT flip `current` (promote.sh owns it) and did NOT touch the release tree's daemon.
 - Did NOT pre-claim or reserve a version slot; the four version sites still read 0.33.7.
 - Did NOT run the full test suite (the scoped suite + the pack's legs only).
 - Did NOT close a single worktree: the Close Gate's G1 (tip is an ancestor of `origin/latest`)
