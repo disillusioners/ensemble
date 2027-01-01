@@ -1,0 +1,262 @@
+# HANDOFF — "workers-busy" dead seam: `ensemble_workers_busy` made a REAL measurement
+
+HANDOFF_PATH = .agents/shared/planning/sonic-team/workers-busy-seam/HANDOFF.md
+BRANCH = feature/workers-busy-integration
+INTEGRATION TIP = d94672ea89b869b478232fec8166657093169ae3
+BASE = c55cf0ef0a839e23413cc431a32ebbbf2d677398 (= origin/latest at dispatch)
+
+RELEASE STATUS: **HELD — NOT merged into origin/latest, NOT staged, NOT tagged, NOT promoted.**
+Live evidence for the hold: `git ls-remote --tags origin` stops at `refs/tags/v0.33.7` and
+`git ls-remote origin refs/heads/latest` returns `c55cf0ef0a839e23413cc431a32ebbbf2d677398`
+(the commission base). The v0.33.8 consult cut — which owns `daemon/manager.py` and the tool
+registry — has therefore NOT landed, and the commission forbids merging into `latest`, staging,
+or tagging before it does. No version slot was pre-claimed: the four version sites still read
+0.33.7, and the slot is to be derived LIVE at stage time.
+
+## Files touched across modules
+
+**Module `busy-attr` (slot 1 — the repaired READ).**
+- `daemon/services/worker_busy.py` (NEW) — the one canonical derivation.
+- `daemon/services/metrics_query/wiring/w2.py` — `_busy_count` delegates; `adapt_f11` loud-failure containment.
+- `daemon/tools/instance_read.py` — `_build_capacity_summary` delegates; unknown-sentinel payload.
+
+**Module `busy-pins` (slot 2 — the pins).**
+- `tests/unit/metrics/test_workers_busy_production_binding.py` (NEW)
+- `tests/unit/metrics/test_worker_fake_attribute_parity.py` (NEW)
+- `tests/unit/metrics/test_metrics_family_w2.py` (EDIT — the `_FakeWorker` double reconciled)
+- `tests/unit/metrics/test_workers_busy_published_at_boot.py` (EDIT — the `_FakeWorker` double reconciled)
+
+**Module `busy-pack` (slot 3 — the gate-verifiable pack + the registry).**
+- `test/packs/workers_busy_seam_unit_test.sh` (NEW)
+- `.agents/tester/PACKS.md` (EDIT — one newest-first block, registered in the SAME commit as the pack)
+
+**NOT touched, and verified as such:** `daemon/services/worker_pool.py` is BYTE-IDENTICAL to base
+(`git diff --name-only c55cf0ef0..HEAD | grep worker_pool.py` → empty). The production `Worker`
+gained no attribute and no state.
+
+Contention checked: `daemon/tools/instance_read.py` — measured contention ZERO across remote
+`feature/*` and `fix/*` branches (no branch carries an unmerged commit touching it), so the
+second call site was taken. The directory-level fence `daemon/tools/*` belongs to the tool cut
+(0f529bef): `daemon/tools/_tool_registry.py` and `daemon/tools/instance.py` were NOT touched.
+
+## What changed
+
+**The seam (at base).** `daemon/services/worker_pool.py` — `class TaskHeartbeat` owns
+`self._current_task_id` (`__init__` / `set_task`); `class Worker(threading.Thread)` does NOT
+define it. `Worker.__init__` builds `self._heartbeat = TaskHeartbeat(...)`, so the real binding
+is `worker._heartbeat._current_task_id`, and `TaskHeartbeat.set_task(task.id)` / `set_task(None)`
+ALREADY bracket exactly the claim→complete span inside `Worker.run`. Two readers asked the
+WORKER for `_current_task_id` through a defaulting `getattr`, so both were structurally 0 forever:
+`daemon/services/metrics_query/wiring/w2.py::_busy_count` (feeding the gauge
+`ensemble_workers_busy`, help text "The number of workers currently holding a task.") and
+`daemon/tools/instance_read.py::_build_capacity_summary` (the `fleet_capacity_summary` tool's
+`worker_pool` busy/idle/saturated read). The gauge was therefore arithmetically incapable of
+being non-zero.
+
+**The fix — a READ repair, not a state change.** One canonical derivation,
+`daemon/services/worker_busy.py::count_busy_workers(workers)`, reads
+`worker._heartbeat._current_task_id` DIRECTLY — no defaulting `getattr` anywhere on the path —
+and BOTH call sites delegate to it:
+1. `w2.py::_busy_count` → the `ensemble_workers_busy` gauge (F11 family).
+2. `instance_read.py::_build_capacity_summary` → the `fleet_capacity_summary` tool's
+   `worker_pool` dict (tool declared at `instance_read.py:1706`, builder at `:2872`).
+
+**Why this and not the alternatives.** A production `Worker` attribute was considered and
+rejected: `Worker`'s docstring declares workers "completely stateless — no in-memory state", so
+adding task-binding state there contradicts the class contract and creates a SECOND copy of
+task-ownership state to keep in lockstep with the heartbeat's — two copies, two places to
+forget. Repointing `_busy_count` at some other quantity was rejected: thread `is_alive` is
+LIVENESS, not task-occupancy, and a DB count of `task.status='running'` is a different quantity
+with different latency that also counts non-pool workers. Only the worker's OWN task binding
+means "currently holding a task", and that binding already exists at exactly the right
+boundaries — so the read, not the state, was the fault.
+
+**The cure must not reintroduce the disease.** A repaired read written as
+`getattr(worker, "_heartbeat", None)` → `getattr(hb, "_current_task_id", None)` is the SAME trap
+one level down: it converts "I could not tell" into a published 0. So an unreadable binding now
+fails LOUDLY and never becomes a 0:
+- `adapt_f11` logs at ERROR and REFUSES to publish the `ensemble_workers_busy` series for that
+  pool — no 0, and no stale value masquerading as fresh; the metrics sampler is not taken down.
+- the tool payload reports `busy`, `idle` and `saturated` as `None` (unknown) instead of a
+  fabricated 0.
+
+**The pins (module `busy-pins`).**
+- **Production-driven movement test** — drives the REAL `daemon.services.worker_pool.Worker`
+  (no fake standing in for it) and asserts the busy count MOVES 0 → 1 → 0, recording the
+  observation inside the `run_task` collaborator double and asserting it OUTSIDE the worker
+  thread (an exception raised inside `run_task` is swallowed by `Worker.run`'s own
+  `except Exception`, which would make the test pass vacuously).
+- **Seam-parity pin** — a TREE property, AST-discovered over every `tests/**/*.py`: every
+  attribute a test-side Worker stand-in defines must ALSO exist on the production `Worker`
+  class. It discovers stand-ins by name (a stand-in marker adjacent to `worker`), excludes pool
+  doubles and pytest test classes, fails CLOSED naming the double, the attribute and the
+  file:line, and is non-vacuous (it asserts the discovery found ≥1 stand-in with ≥1 attribute
+  and that the production class was located with a non-empty attribute set).
+- **Loud-failure pins** at both call sites, plus a **one-derivation leg** (the two call sites
+  must report the SAME non-zero value for one pool holding one task).
+- **Both live doubles reconciled.** `_FakeWorker` in `test_metrics_family_w2.py` AND
+  `_FakeWorker` in `test_workers_busy_published_at_boot.py` now MIRROR the production shape
+  (they carry a `_heartbeat` whose `_current_task_id` is the binding; the idle case is an
+  explicit `None`, present rather than missing). The direct `self._current_task_id` on a worker
+  was the anti-pattern the parity pin exists to catch.
+
+**REPORT ADDITION — the census in the commission brief was WRONG.** The brief stated "exactly ONE
+live double; the 'two fakes' count is wrong — ONE is the truth". Measured in the BASE tree there
+are TWO: `tests/unit/metrics/test_metrics_family_w2.py:98` and
+`tests/unit/metrics/test_workers_busy_published_at_boot.py:49`. The census had been taken in the
+dirty main checkout, which sits on a stale branch that does not carry the second file's tracked
+content. The upstream "two fakes" count was RIGHT. The second double was added by commit
+`e5418756e` — the empress-love sweep, i.e. the very schedule row whose condition reads
+`ensemble_workers_busy < 3`; the anti-pattern double was introduced BY the feature that depends
+on the gauge. (The same stale-checkout blind spot affected this lane's own opening census.)
+
+**REPORT ADDITION — not a v0.33.7 regression.** The defect is IDENTICAL in v0.33.6, so the flat
+`observed: 0.0` receipts SPAN THE PROMOTION BOUNDARY. It is a long-standing structural fault
+that survived ~6 releases because nothing pinned the seam.
+
+**REPORT ADDITION — the label-blindness.** The condition language CANNOT bind a labelled metric
+(`_ALLOWED_KEYS` rejects extra keys; `Metric.get()` with no labels SUMS every series, so a
+labelled candidate such as `ensemble_instance_status_count{status="running"}` reads as a
+meaningless total — 8573). `ensemble_workers_busy` is the semantically correct AND the only
+bindable instrument: it counts worker threads currently holding a task, one per executing agent
+turn, across the worker and chat pools, so `lt 1` = zero lanes in flight.
+
+**REPORT ADDITION — no arming-provenance field exists.** The condition receipt is a fixed
+nine-key mapping; 382 condition receipts on this row contain armed/boot/hash/source_id/built/
+provenance ZERO times; `schedule_executions` has 15 columns, none provenance. The receipt can
+prove a comparison was made against a FRESH value and CANNOT prove the condition compared was
+the CURRENT one. No such field was built — that is the tool cut's (0f529bef) job. Disclosed here
+so the gap is not mistaken for coverage.
+
+## What is UNTESTED
+
+Module-level untested (carried from the module reports, verbatim in substance):
+- `busy-attr`: the live daemon / boot was NOT exercised; no live DB leg; the schedule condition
+  refusing end-to-end was NOT exercised (the gauge is now CAPABLE of being non-zero, but no
+  end-to-end "the condition refuses at `lt 1`" run was performed).
+- `busy-pins`: no full-suite run (scoped to the four files + scratch mutation legs); no
+  live / daemon / DB leg.
+- `busy-pack`: the live daemon / promote / schedule-condition end-to-end were NOT exercised
+  (hermetic by design); PostgreSQL unexercised.
+
+Integration seams this merge created — NOT exercised by any shipped test:
+- The CHAT pool lane (`manager._chat_worker_pool`) through a REAL `WorkerPool`: the unit pins
+  drive a fake pool, so no test ever observed a real chat-pool worker holding a task.
+- The `busy: None` unknown sentinel as consumed by a real consumer. There is NO in-tree consumer
+  of `worker_pool.busy` (verified: it is a leaf field of the tool payload), so the sentinel's
+  downstream effect is unexercised in-tree.
+- The tool's JSON contract for a NULLABLE `worker_pool.busy` / `idle` / `saturated`: no schema
+  pin exists, and no shipped test asserts the nullability of those fields. An out-of-tree MCP
+  client that assumes an integer would now see `null` — see Known risks.
+- The repaired `_busy_count` is exercised through the two call sites in unit tests only; the
+  periodic sampler path is covered only by the PRE-EXISTING
+  `test_one_sampler_tick_publishes_the_gauge`, which was NOT re-authored by this cut.
+- The four 2026-12-26 `wt-sonic-*` / `/tmp` worktrees belonging to OTHER lanes were left
+  untouched; this lane's own scratch trees are all removed.
+
+## Known risks
+
+- **The tool payload's shape changed.** `fleet_capacity_summary`'s `worker_pool.busy` /
+  `.idle` / `.saturated` can now be `null` (unknown) where they were previously `0`. There is NO
+  in-tree consumer (leaf field, verified), but an out-of-tree MCP client assuming an integer
+  would now see `null`. This is the deliberate trade: a published 0 meaning "unknown" was the
+  lie this cut exists to kill. NO schema pin covers the nullability.
+- **A DIFFERENT silent zero survives, deliberately out of scope.** In `_build_capacity_summary`
+  the OUTER handler (a `pool.get_stats()` failure, or `pool is None`) still leaves the default
+  dict `{"size": 0, "busy": 0, "idle": 0, "saturated": False}`. That is a pre-existing,
+  UNCHANGED silent zero on a DIFFERENT failure (the pool's stats read, not the binding read).
+  It was not widened into this cut.
+- **The metric catalog's `seam=` for `ensemble_workers_busy` is STILL STALE** — it points at
+  `daemon/tools/instance_read.py:2092` while the live read site has drifted. DISCLOSED and
+  deliberately NOT fixed (front-door fence: the registration block is untouchable). After this
+  cut the derivation lives at `daemon/services/worker_busy.py::count_busy_workers`.
+- Four planning docs under `.agents/shared/planning/central-metrics-v1/` (`requirements.md`,
+  `decisions.md`, `architecture-recommendation.md`, `research-findings.md`) still cite
+  `instance_read.py:2092` as the busy-derivation seam. Another lane's artifacts; not touched.
+- **17 INHERITED reds in the scoped suite** (measured identical at base and tip):
+  `test_metrics_family_adjudication.py` ×6, `test_metrics_family_w3.py` ×1,
+  `test_metrics_family_w4.py` ×1, `test_metrics_query_routes.py` ×1,
+  `test_metrics_query_scope_cage.py` ×4, and
+  `test_instance_read_shakedown_defects.py::TestF12StatusForwardSeam` ×4 (a `_RecordingRepo`
+  missing method, unrelated to this cut).
+- **Merge-order coupling (integration seam).** The two reconciled files' pre-existing assertions
+  were RED in `busy-pins`' branch (base read asks the worker itself) AND RED in `busy-attr`'s
+  branch (base double lacks `_heartbeat`); they are GREEN only with BOTH merged. Dropping slot 1
+  turns both files red.
+- **The repaired read now RAISES on a worker that lacks `_heartbeat`.** A future refactor that
+  removes the heartbeat from `Worker` would turn the F11 family into a loud ERROR plus an
+  unpublished gauge rather than a silent 0 — intended, but a behaviour change for such a worker.
+- **The release is HELD**, so the tree is unmerged, unstaged, untagged and unpromoted; no
+  version slot was claimed; the four version sites still read 0.33.7.
+
+## How to verify
+
+On the MERGED tree (`feature/workers-busy-integration` @ `d94672ea8`):
+
+```
+cd <tree>
+timeout 900 bash test/packs/workers_busy_seam_unit_test.sh     # => RESULT: PASS (exit 0)
+```
+
+- The pins alone: `python -m pytest tests/unit/metrics/test_workers_busy_production_binding.py
+  tests/unit/metrics/test_worker_fake_attribute_parity.py tests/unit/metrics/test_metrics_family_w2.py
+  tests/unit/metrics/test_workers_busy_published_at_boot.py -q` → **36 passed, 0 failed**.
+- The scoped suite: `python -m pytest tests/unit/metrics/ tests/message_queue_redesign/test_worker_pool.py
+  tests/unit/test_instance_read_shakedown_defects.py tests/unit/services/test_empress_lovely_care_schedule.py -q`
+  → **17 failed / 843 passed** at tip vs **17 failed / 836 passed** at base — the FAILED-id sets
+  are byte-identical ⇒ **NET-NEW REDS 0** (+7 new passing tests).
+- The invariants:
+  `git diff --name-only c55cf0ef0..HEAD | grep worker_pool.py` → empty (the production Worker is
+  unchanged); `git grep -n "def count_busy_workers" -- daemon/` → exactly ONE definition
+  (`daemon/services/worker_busy.py`); `grep -rn "getattr(worker" daemon/services/worker_busy.py
+  daemon/services/metrics_query/wiring/w2.py daemon/tools/instance_read.py` → empty (no defaulting
+  getattr on the binding).
+- The fence: `grep -n "env -u POSTGRES_\*" test/packs/workers_busy_seam_unit_test.sh` → empty
+  (the `POSTGRES_*` GLOB is a silent no-op; the pack scrubs per variable).
+
+## Bash-raises used
+
+**none.** No raise from sonic-leader was consumed: every command ran inside the default ≤600 s
+budget. Two environment obstacles were worked around WITHOUT a raise:
+- the fleet RAM guard refused some commands with `code=ram_limit_exceeded` /
+  `reason=budget-reservation-saturated` (fleet saturated by other lanes) — retried with a
+  `sleep` prefix; nothing was armed, so the retry was safe;
+- the bash tool pre-verifies every git path literal as an existing repository, so a new worktree
+  needs two calls (`mkdir -p` + `git init -q`, then `rm -rf <p>/.git && git worktree add`).
+
+## Complexity self-assessment
+
+**`medium`** — the band assessed before dispatch, NEVER softened.
+
+The band did not change when the front door repointed the fix direction mid-flight (from
+"populate the attribute on the production `Worker`" to "repair the READ at the attribute level").
+That repoint was an override of the APPROACH, attributed to the front door / sonic-leader, not of
+the complexity verdict; it REDUCED the cut (the production `Worker` was left byte-identical, so
+the change to a 1659-line file the whole house uses was avoided) while ADDING the loud-failure
+contract, the one-derivation leg and the tree-wide parity property. Module `busy-pack` reported
+`medium`; the other modules reported `low`/`medium`. The commission remained in the
+proceed band (low/medium) throughout, so no handover was raised.
+
+### What this commission did NOT do (explicit)
+
+- Did NOT change `daemon/services/worker_pool.py` (byte-identical to base).
+- Did NOT add `_current_task_id` to the production `Worker` (the superseded approach; a first
+  pass did land it and it was reverted).
+- Did NOT touch the metric registry / the `register_family_metric` block for
+  `ensemble_workers_busy` — including its STALE `seam=` pointer, which is DISCLOSED, not fixed.
+- Did NOT add a label selector, and did NOT go looking for a "cleaner" metric.
+- Did NOT build any provenance / arming field into the derivation (none exists anywhere in the
+  system; that is the tool cut's job).
+- Did NOT touch the fenced files: `daemon/services/system_schedules/registry.py`,
+  `daemon/services/futurer_sweep/*`, `daemon/tools/_tool_registry.py`,
+  `daemon/tools/instance.py`, `daemon/services/event_registry/*`, `daemon/manager.py`.
+- Did NOT touch the dirty main checkout `/home/nea/ensemble-src` (it is on a stale branch and its
+  modified `.agents/tester/*` files, including PACKS.md, were never committed).
+- Did NOT touch any other lane's worktree (`-wt-sweep-m1`, `-wt-sweep-m2`, `-wt-grep-honesty-a`,
+  `-wt-grep-honesty-b`, `-wt-stage-v0.33.7`) or any other lane's `/tmp` scratch trees.
+- Did NOT merge into `origin/latest`, did NOT stage, did NOT tag, did NOT push, did NOT promote,
+  did NOT arm, did NOT write any env or DB, did NOT restart anything, did NOT delete anything.
+- Did NOT pre-claim or reserve a version slot; the four version sites still read 0.33.7.
+- Did NOT run the full test suite (the scoped suite + the pack's four legs only).
+- Did NOT close a single worktree: the Close Gate's G1 (tip is an ancestor of `origin/latest`)
+  fails for all four because the release is HELD — see the close receipts in the report.
