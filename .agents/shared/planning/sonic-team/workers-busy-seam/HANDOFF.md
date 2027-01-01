@@ -2,7 +2,7 @@
 
 HANDOFF_PATH = .agents/shared/planning/sonic-team/workers-busy-seam/HANDOFF.md
 BRANCH = feature/workers-busy-integration
-INTEGRATION TIP = d94672ea89b869b478232fec8166657093169ae3
+INTEGRATION TIP = 261c01405 (code tip) — the handoff commit follows it
 BASE = c55cf0ef0a839e23413cc431a32ebbbf2d677398 (= origin/latest at dispatch)
 
 RELEASE STATUS: **HELD — NOT merged into origin/latest, NOT staged, NOT tagged, NOT promoted.**
@@ -13,26 +13,33 @@ registry — has therefore NOT landed, and the commission forbids merging into `
 or tagging before it does. No version slot was pre-claimed: the four version sites still read
 0.33.7, and the slot is to be derived LIVE at stage time.
 
+REVIEW ROUND: this tree carries the ONE fix attempt against the reviewer's NEEDS-REVISION.
+F1(a) the gauge loud pin now enforces BOTH conjuncts; F1(b) the pack gained the gauge-site
+mutation leg M5; F2 this handoff's overstatement is CORRECTED and the residual DISCLOSED; F3 the
+tool site and the metric site now AGREE; F4 the scoped-suite legs run under a fresh per-run
+TMPDIR so foreign `/tmp` state cannot redden the gate.
+
 ## Files touched across modules
 
-**Module `busy-attr` (slot 1 — the repaired READ).**
+**Module `busy-attr` (slot 1 — the repaired READ) + FIX F3.**
 - `daemon/services/worker_busy.py` (NEW) — the one canonical derivation.
 - `daemon/services/metrics_query/wiring/w2.py` — `_busy_count` delegates; `adapt_f11` loud-failure containment.
-- `daemon/tools/instance_read.py` — `_build_capacity_summary` delegates; unknown-sentinel payload.
+- `daemon/tools/instance_read.py` — `_build_capacity_summary` delegates; unknown-sentinel payload; **F3**: an absent OR empty `_workers` is now UNKNOWN (None), agreeing with `_busy_count`.
 
-**Module `busy-pins` (slot 2 — the pins).**
-- `tests/unit/metrics/test_workers_busy_production_binding.py` (NEW)
+**Module `busy-pins` (slot 2 — the pins) + FIX F1(a).**
+- `tests/unit/metrics/test_workers_busy_production_binding.py` (NEW) — **F1(a)**: the gauge loud pin enforces both conjuncts.
 - `tests/unit/metrics/test_worker_fake_attribute_parity.py` (NEW)
 - `tests/unit/metrics/test_metrics_family_w2.py` (EDIT — the `_FakeWorker` double reconciled)
 - `tests/unit/metrics/test_workers_busy_published_at_boot.py` (EDIT — the `_FakeWorker` double reconciled)
 
-**Module `busy-pack` (slot 3 — the gate-verifiable pack + the registry).**
-- `test/packs/workers_busy_seam_unit_test.sh` (NEW)
+**Module `busy-pack` (slot 3 — the gate-verifiable pack + the registry) + FIX F1(b)/F4.**
+- `test/packs/workers_busy_seam_unit_test.sh` (NEW) — **F1(b)**: leg M5; **F4**: per-run TMPDIR.
 - `.agents/tester/PACKS.md` (EDIT — one newest-first block, registered in the SAME commit as the pack)
 
 **NOT touched, and verified as such:** `daemon/services/worker_pool.py` is BYTE-IDENTICAL to base
 (`git diff --name-only c55cf0ef0..HEAD | grep worker_pool.py` → empty). The production `Worker`
-gained no attribute and no state.
+gained no attribute and no state. `daemon/checkpoint_metrics.py` is also untouched (see the
+NAMED FOLLOW-UP under Known risks).
 
 Contention checked: `daemon/tools/instance_read.py` — measured contention ZERO across remote
 `feature/*` and `fix/*` branches (no branch carries an unmerged commit touching it), so the
@@ -71,14 +78,21 @@ with different latency that also counts non-pool workers. Only the worker's OWN 
 means "currently holding a task", and that binding already exists at exactly the right
 boundaries — so the read, not the state, was the fault.
 
-**The cure must not reintroduce the disease.** A repaired read written as
-`getattr(worker, "_heartbeat", None)` → `getattr(hb, "_current_task_id", None)` is the SAME trap
-one level down: it converts "I could not tell" into a published 0. So an unreadable binding now
-fails LOUDLY and never becomes a 0:
-- `adapt_f11` logs at ERROR and REFUSES to publish the `ensemble_workers_busy` series for that
-  pool — no 0, and no stale value masquerading as fresh; the metrics sampler is not taken down.
+**The cure must not reintroduce the disease — the TRUE statement (F2, corrected).** A repaired
+read written as `getattr(worker, "_heartbeat", None)` → `getattr(hb, "_current_task_id", None)`
+is the SAME trap one level down: it converts "I could not tell" into a published 0. So an
+unreadable binding fails LOUDLY and is never written as a fresh 0:
+- `adapt_f11` logs at ERROR and publishes **NOTHING NEW** for that pool — the metrics sampler is
+  not taken down, and no fabricated 0 is written.
 - the tool payload reports `busy`, `idle` and `saturated` as `None` (unknown) instead of a
   fabricated 0.
+**It does NOT withdraw the lane's series.** `daemon/checkpoint_metrics.py::Metric.set` writes
+into a PERSISTENT per-label `_series` map, so a lane that is not `set` KEEPS ITS LAST VALUE and
+the registry exports that value with no timestamp. MEASURED at this tip: after a successful
+publish of 3.0 for a lane, the failure path left that lane reading 3.0 — not withdrawn, not
+zeroed — and it still appeared in `published_snapshot()`. The honest claim is therefore "no NEW
+value was published for that lane during the failure", which is exactly what the strengthened
+pin enforces — NOT "the lane is absent". The residual is disclosed under Known risks.
 
 **The pins (module `busy-pins`).**
 - **Production-driven movement test** — drives the REAL `daemon.services.worker_pool.Worker`
@@ -94,11 +108,24 @@ fails LOUDLY and never becomes a 0:
   and that the production class was located with a non-empty attribute set).
 - **Loud-failure pins** at both call sites, plus a **one-derivation leg** (the two call sites
   must report the SAME non-zero value for one pool holding one task).
+- **F1(a) — the gauge loud pin now enforces BOTH conjuncts.** It previously asserted a
+  DISJUNCTION whose first arm (`derivation_raised is not None`) is always true once the
+  derivation raises — so the caller-side arm never ran and a fabricated 0 on the failure path
+  sailed through a green gate. It now asserts (i) the derivation RAISED and (ii) NO value was
+  published for that lane DURING the failure, with (ii) implemented by INSTRUMENTING the
+  gauge's `set` CALL (a spy installed on the `cm.Metric` class, filtered by object identity,
+  delegating to the original, window bounded to the `adapt_f11` call) — deliberately NOT by
+  inspecting `_series`/`published_snapshot` afterwards, which cannot tell a leftover series
+  from one written during the failure. The dead `_published_lanes()` helper was deleted.
 - **Both live doubles reconciled.** `_FakeWorker` in `test_metrics_family_w2.py` AND
   `_FakeWorker` in `test_workers_busy_published_at_boot.py` now MIRROR the production shape
   (they carry a `_heartbeat` whose `_current_task_id` is the binding; the idle case is an
   explicit `None`, present rather than missing). The direct `self._current_task_id` on a worker
   was the anti-pattern the parity pin exists to catch.
+
+**F3 — the two call sites now AGREE.** The tool site fabricated `busy=0` for a pool with no
+`_workers` (a fabricated zero one level ABOVE the binding) while the metric site returned
+`None` for the same case. The tool site now treats an absent OR empty `_workers` as UNKNOWN.
 
 **REPORT ADDITION — the census in the commission brief was WRONG.** The brief stated "exactly ONE
 live double; the 'two fakes' count is wrong — ONE is the truth". Measured in the BASE tree there
@@ -151,21 +178,52 @@ Integration seams this merge created — NOT exercised by any shipped test:
 - The repaired `_busy_count` is exercised through the two call sites in unit tests only; the
   periodic sampler path is covered only by the PRE-EXISTING
   `test_one_sampler_tick_publishes_the_gauge`, which was NOT re-authored by this cut.
+- **The series-withdrawal follow-up is NOT built and NOT tested** (see Known risks): the gauge
+  can still read a STALE value on the failure path, and nothing in this cut pins that behaviour
+  either way.
 - The four 2026-12-26 `wt-sonic-*` / `/tmp` worktrees belonging to OTHER lanes were left
   untouched; this lane's own scratch trees are all removed.
 
 ## Known risks
 
-- **The tool payload's shape changed.** `fleet_capacity_summary`'s `worker_pool.busy` /
-  `.idle` / `.saturated` can now be `null` (unknown) where they were previously `0`. There is NO
-  in-tree consumer (leaf field, verified), but an out-of-tree MCP client assuming an integer
-  would now see `null`. This is the deliberate trade: a published 0 meaning "unknown" was the
-  lie this cut exists to kill. NO schema pin covers the nullability.
+- **RESIDUAL (measured, disclosed) — the gauge can still read a STALE value on the failure path.**
+  * MECHANISM: `daemon/checkpoint_metrics.py::Metric.set` writes into a persistent per-label
+    `_series` map; a lane that is not `set` keeps its last value, and the registry exports it
+    with no timestamp. MEASURED at this tip: a lane published 3.0, then the binding was made
+    unreadable → the lane still read 3.0 (not withdrawn, not zeroed) and still appeared in
+    `published_snapshot()`. The `Metric` series API is exactly `_empty_series`, `_series`,
+    `series_keys` — there is NO removal/unset/clear primitive anywhere in the metrics layer.
+  * FAILURE MODE: if the last measured value for the lane was 0, the gate can read a STALE 0 ⇒
+    an unknown could still AUTHORISE. This cut removes the FABRICATED 0 (an unknown is never
+    written as a fresh 0); it does NOT remove the STALE 0.
+  * REACHABILITY WINDOW: `Worker.__init__` assigns `self._heartbeat` LAST, so a sampler racing a
+    worker's construction sees a Worker with no `_heartbeat` → the unreadable-binding path → the
+    loud path FIRES in production, not only in tests. The window is narrow (construction) but
+    real.
+  * FAIRNESS: the family's "last value stands on failure" semantics are PRE-EXISTING — the
+    `pool.get_stats()` failure path already left the lane's value untouched before this cut. The
+    cut's error was OVERSTATING it in the durable record, not inventing it.
+  * **NAMED FOLLOW-UP (NOT done here — it would widen the cut):** add a series-withdrawal
+    primitive to `daemon/checkpoint_metrics.py` (e.g. `Metric.withdraw(labels)` removing the
+    per-label `_series` entry), then have `adapt_f11` withdraw the lane's series on the failure
+    path, so an ABSENT series ⇒ the schedule condition's `on_no_data: closed` ⇒ the gate can
+    never authorise on unknown.
+    COST: a new public primitive on the class EVERY metric in the system shares (so it needs its
+    own contract, its own tests, and a review of who may call it); it changes the registry's
+    published-set semantics (a withdrawn lane disappears from `published_snapshot()` and from
+    the exposition), which touches the metrics census / scope-cage / roster expectations; and
+    the same "stale value stands" exposure exists in the F10 job-queue family, so the primitive
+    would have to be applied consistently. The Emperor can order it; this cut deliberately did not.
+- **The tool payload's shape changed.** `fleet_capacity_summary`'s `worker_pool.busy` / `.idle` /
+  `.saturated` can now be `null` (unknown) where they were previously `0` — including, after
+  F3, for a pool with zero workers. There is NO in-tree consumer (leaf field, verified), but an
+  out-of-tree MCP client assuming an integer would now see `null`. This is the deliberate trade:
+  a published 0 meaning "unknown" was the lie this cut exists to kill. NO schema pin covers the
+  nullability.
 - **A DIFFERENT silent zero survives, deliberately out of scope.** In `_build_capacity_summary`
   the OUTER handler (a `pool.get_stats()` failure, or `pool is None`) still leaves the default
   dict `{"size": 0, "busy": 0, "idle": 0, "saturated": False}`. That is a pre-existing,
   UNCHANGED silent zero on a DIFFERENT failure (the pool's stats read, not the binding read).
-  It was not widened into this cut.
 - **The metric catalog's `seam=` for `ensemble_workers_busy` is STILL STALE** — it points at
   `daemon/tools/instance_read.py:2092` while the live read site has drifted. DISCLOSED and
   deliberately NOT fixed (front-door fence: the registration block is untouchable). After this
@@ -185,13 +243,13 @@ Integration seams this merge created — NOT exercised by any shipped test:
   turns both files red.
 - **The repaired read now RAISES on a worker that lacks `_heartbeat`.** A future refactor that
   removes the heartbeat from `Worker` would turn the F11 family into a loud ERROR plus an
-  unpublished gauge rather than a silent 0 — intended, but a behaviour change for such a worker.
+  unpublished lane rather than a silent 0 — intended, but a behaviour change for such a worker.
 - **The release is HELD**, so the tree is unmerged, unstaged, untagged and unpromoted; no
   version slot was claimed; the four version sites still read 0.33.7.
 
 ## How to verify
 
-On the MERGED tree (`feature/workers-busy-integration` @ `d94672ea8`):
+On the MERGED tree (`feature/workers-busy-integration`):
 
 ```
 cd <tree>
@@ -204,7 +262,14 @@ timeout 900 bash test/packs/workers_busy_seam_unit_test.sh     # => RESULT: PASS
 - The scoped suite: `python -m pytest tests/unit/metrics/ tests/message_queue_redesign/test_worker_pool.py
   tests/unit/test_instance_read_shakedown_defects.py tests/unit/services/test_empress_lovely_care_schedule.py -q`
   → **17 failed / 843 passed** at tip vs **17 failed / 836 passed** at base — the FAILED-id sets
-  are byte-identical ⇒ **NET-NEW REDS 0** (+7 new passing tests).
+  are byte-identical ⇒ **NET-NEW REDS 0** (+7 new passing tests). The pack runs this under a
+  fresh per-run TMPDIR so foreign `/tmp` state cannot redden the gate.
+- The pack's LEG 2 matrix (every mutant MUST go RED, then revert byte-identically by sha256):
+  **M1** repoint the read → the movement + one-derivation pins RED; **M2** the trap one level
+  down (`getattr(worker, "_heartbeat", None)` → `getattr(hb, "_current_task_id", None)`) → both
+  loud pins RED; **M3** the parity anti-pattern re-planted → the parity pin RED naming it;
+  **M4** the loud containment removed → the TOOL loud pin RED; **M5** (F1(b)) `adapt_f11`'s
+  failure branch publishes a fabricated 0 → the GAUGE loud pin RED.
 - The invariants:
   `git diff --name-only c55cf0ef0..HEAD | grep worker_pool.py` → empty (the production Worker is
   unchanged); `git grep -n "def count_busy_workers" -- daemon/` → exactly ONE definition
@@ -233,9 +298,12 @@ The band did not change when the front door repointed the fix direction mid-flig
 That repoint was an override of the APPROACH, attributed to the front door / sonic-leader, not of
 the complexity verdict; it REDUCED the cut (the production `Worker` was left byte-identical, so
 the change to a 1659-line file the whole house uses was avoided) while ADDING the loud-failure
-contract, the one-derivation leg and the tree-wide parity property. Module `busy-pack` reported
-`medium`; the other modules reported `low`/`medium`. The commission remained in the
-proceed band (low/medium) throughout, so no handover was raised.
+contract, the one-derivation leg and the tree-wide parity property. The ONE fix round against
+the reviewer's NEEDS-REVISION stayed in the same band: it tightened an existing pin (no new
+surface), added one pack leg, one determinism fence and one small production agreement — no
+widening of the cut. Module `busy-pack` reported `medium`; the other modules reported
+`low`/`medium`. The commission remained in the proceed band (low/medium) throughout, so no
+handover was raised.
 
 ### What this commission did NOT do (explicit)
 
@@ -247,16 +315,24 @@ proceed band (low/medium) throughout, so no handover was raised.
 - Did NOT add a label selector, and did NOT go looking for a "cleaner" metric.
 - Did NOT build any provenance / arming field into the derivation (none exists anywhere in the
   system; that is the tool cut's job).
+- Did NOT touch `daemon/checkpoint_metrics.py` — the series-withdrawal primitive is a NAMED
+  FOLLOW-UP, deliberately NOT built here.
+- Did NOT withdraw a lane's series on the failure path (that is the follow-up above).
+- Did NOT weaken, soften or delete any pin; the gauge loud pin was STRENGTHENED (a disjunction
+  became two enforced conjuncts) and the tool-side pin was left exactly as the reviewer verified it.
+- Did NOT drop `test_instance_read_shakedown_defects.py` from the scoped suite (that would have
+  changed the published base/tip fail-set identity); the flake was fenced with a per-run TMPDIR.
 - Did NOT touch the fenced files: `daemon/services/system_schedules/registry.py`,
   `daemon/services/futurer_sweep/*`, `daemon/tools/_tool_registry.py`,
   `daemon/tools/instance.py`, `daemon/services/event_registry/*`, `daemon/manager.py`.
-- Did NOT touch the dirty main checkout `/home/nea/ensemble-src` (it is on a stale branch and its
-  modified `.agents/tester/*` files, including PACKS.md, were never committed).
+- Did NOT touch the dirty main checkout `/home/nea/ensemble-src` (it is on a stale branch; its
+  modified `.agents/tester/*` files, including PACKS.md, were never committed). The tester's
+  `RESULTS` artifact was PRESERVED there and NOT committed by this lane.
 - Did NOT touch any other lane's worktree (`-wt-sweep-m1`, `-wt-sweep-m2`, `-wt-grep-honesty-a`,
   `-wt-grep-honesty-b`, `-wt-stage-v0.33.7`) or any other lane's `/tmp` scratch trees.
 - Did NOT merge into `origin/latest`, did NOT stage, did NOT tag, did NOT push, did NOT promote,
   did NOT arm, did NOT write any env or DB, did NOT restart anything, did NOT delete anything.
 - Did NOT pre-claim or reserve a version slot; the four version sites still read 0.33.7.
-- Did NOT run the full test suite (the scoped suite + the pack's four legs only).
+- Did NOT run the full test suite (the scoped suite + the pack's legs only).
 - Did NOT close a single worktree: the Close Gate's G1 (tip is an ancestor of `origin/latest`)
   fails for all four because the release is HELD — see the close receipts in the report.
