@@ -249,12 +249,43 @@ class _FakeAdapter:
         self.stopped = True
 
 
+def _build_real_adapter(row: Any) -> Any:
+    """Build a REAL ``SchedulerAdapter`` from a row — the adapter's OWN
+    captured ``_condition`` is the assertion surface of leg (g).
+
+    ``SchedulerAdapter`` parses the ``condition`` block ONCE, at
+    construction (``daemon/sources/adapters/scheduler.py``), and never
+    re-reads it at fire time — so the adapter object IS the gate.  The
+    harness builds it exactly the way the production registry does (from
+    the row's persisted config), so the leg asserts against the real
+    parse, not a stand-in.
+    """
+    from daemon.sources.adapters.scheduler import SchedulerAdapter
+    from daemon.sources.base import SourceConfig
+
+    async def _on_message(_msg: Any) -> None:
+        return None
+
+    config = SourceConfig(
+        source_id=getattr(row, "source_id", "?"),
+        source_type=getattr(row, "source_type", "scheduler"),
+        name=getattr(row, "name", "?"),
+        config=dict(getattr(row, "config", None) or {}),
+        credentials=None,
+        enabled=bool(getattr(row, "enabled", True)),
+    )
+    return SchedulerAdapter(config, _on_message)
+
+
 class _FakeRegistry:
     """The source registry double.
 
-    ``_create_adapter_from_config`` RECORDS the condition each rebuild would
-    arm — the observable proof that the agent-tool path re-arms the adapter
-    (and that the REST path does too, since R3).
+    ``_create_adapter_from_config`` builds a REAL ``SchedulerAdapter`` from
+    the row's persisted config (the way the production registry does) and
+    RECORDS it — the adapter's own captured ``_condition`` is the
+    assertion surface of leg (g): "the row reads new" and "the RUNNING
+    adapter enforces the new condition" are DIFFERENT facts, and only the
+    second one is the gate.
 
     ``fail_rebuild`` makes the builder raise (the re-arm FAILED state);
     ``broken`` makes the registry itself unreadable (``get`` raises — the
@@ -262,6 +293,8 @@ class _FakeRegistry:
     """
 
     def __init__(self) -> None:
+        self.adapters: dict[str, Any] = {}
+        self.built: list[Any] = []
         self.rebuilt_conditions: list[Any] = []
         self.rebuilt_source_ids: list[str] = []
         self.registered: list[Any] = []
@@ -273,11 +306,11 @@ class _FakeRegistry:
     def get(self, source_id: str) -> Any:
         if self.broken:
             raise RuntimeError("test harness: the registry is unreadable")
-        # A live adapter IS registered (the evict path must be exercised).
-        return _FakeAdapter(source_id)
+        return self.adapters.get(source_id)
 
     def unregister(self, source_id: str) -> None:
         self.evicted.append(source_id)
+        self.adapters.pop(source_id, None)
         return None
 
     async def _create_adapter_from_config(self, row: Any) -> Any:
@@ -286,10 +319,13 @@ class _FakeRegistry:
         self.rebuilt_conditions.append(config.get("condition"))
         if self.fail_rebuild:
             raise RuntimeError("test harness: the adapter builder failed")
-        return SimpleNamespace(source_id=getattr(row, "source_id", "?"), stop=None)
+        adapter = _build_real_adapter(row)
+        self.built.append(adapter)
+        return adapter
 
     def register(self, adapter: Any) -> None:
         self.registered.append(adapter)
+        self.adapters[getattr(adapter, "source_id", "?")] = adapter
 
     async def start_adapter(self, source_id: str) -> bool:
         self.started.append(source_id)
@@ -446,6 +482,8 @@ def client(manager):
 # (c) THE PRE-FIX TREE CANNOT DO IT AT ALL
 # ---------------------------------------------------------------------------
 class TestTheChannelExists:
+    """LEG (c) — the pre-fix tree CANNOT do it at all."""
+
     def test_the_agent_tool_input_schema_carries_a_condition(self):
         """LEG (c): the tool's args_schema has BOTH condition channels."""
         from daemon.tools.scheduling import TaskScheduleUpdateInput
@@ -490,6 +528,8 @@ class TestTheChannelExists:
 # (a) SET A THRESHOLD THROUGH THE AGENT TOOL AND READ IT BACK
 # ---------------------------------------------------------------------------
 class TestAgentToolSetsAndReadsBack:
+    """LEG (a) — set a condition through the agent tool, read it back."""
+
     @pytest.mark.asyncio
     async def test_leg_a_threshold_3_to_1_is_read_back_through_the_list(
         self, tools, repo, agent_row
@@ -580,6 +620,311 @@ class TestAgentToolSetsAndReadsBack:
         assert result.startswith("ERROR:")
         assert "mutually exclusive" in result
         assert repo.rows[AGENT_SOURCE_ID].config["condition"] == _VALID_CONDITION
+
+
+# ---------------------------------------------------------------------------
+# LEG (g) — RE-ARM: after a REST `condition` update, THE RUNNING ADAPTER
+# HOLDS THE NEW CONDITION.
+#
+# The assertion is against the ADAPTER, not the row: the adapter's captured
+# ``self._condition`` (parsed ONCE at construction) IS the gate.  The
+# harness builds a REAL ``SchedulerAdapter`` from the row's persisted
+# config — the way the production registry does — so the leg asserts the
+# real parse, not a stand-in.
+# ---------------------------------------------------------------------------
+class TestLegGRearmTheRunningAdapterHoldsTheNewCondition:
+    def test_leg_g_the_rest_path_re_arms_the_running_adapter(
+        self, client, repo, agent_row, registry
+    ):
+        """LEG (g) — the REST path: the RUNNING adapter holds the NEW
+        condition after the update."""
+        # THE NEGATIVE CONTROL (before): the adapter that is running NOW
+        # holds the OLD condition — so the after-assertion cannot pass
+        # vacuously (it is not reading a condition that was always there).
+        running = _build_real_adapter(agent_row)
+        registry.register(running)
+        assert running._condition is not None, (
+            "the harness's adapter did not parse the condition at all — the "
+            "leg would be vacuous"
+        )
+        assert running._condition.threshold == 3.0, (
+            f"the negative control is broken: the running adapter holds "
+            f"{running._condition.threshold!r}, expected the OLD 3.0"
+        )
+        assert running._condition.raw == _VALID_CONDITION
+
+        new_condition = {**_VALID_CONDITION, "threshold": 1}
+        resp = client.put(
+            f"/api/schedules/{AGENT_SOURCE_ID}", json={"condition": new_condition}
+        )
+        assert resp.status_code == 200, resp.text
+
+        # THE ADAPTER (the gate): the one the route re-built, registered and
+        # started — it holds the NEW condition.
+        armed = registry.adapters[AGENT_SOURCE_ID]
+        assert armed is not running, (
+            "the route did not replace the running adapter — the OLD gate "
+            "would still be enforcing the OLD condition"
+        )
+        assert armed._condition is not None
+        assert armed._condition.threshold == 1.0, (
+            f"the RUNNING adapter holds threshold "
+            f"{armed._condition.threshold!r}, expected the NEW 1.0"
+        )
+        assert armed._condition.raw == new_condition
+        # The evicted adapter still holds the OLD condition (it was
+        # REPLACED, never mutated) — the row and the gate were different
+        # objects all along.
+        assert running._condition.threshold == 3.0
+
+    @pytest.mark.asyncio
+    async def test_leg_g_the_service_path_receipt_and_the_running_adapter_agree(
+        self, tools, repo, agent_row, registry
+    ):
+        """LEG (g) — the SERVICE path: the receipt carries the re-arm
+        outcome AND the running adapter holds the new condition."""
+        running = _build_real_adapter(agent_row)
+        registry.register(running)
+        assert running._condition.threshold == 3.0  # the negative control
+
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=AGENT_SOURCE_ID,
+            condition={**_VALID_CONDITION, "threshold": 1},
+        )
+        assert not isinstance(result, str), f"unexpected error string: {result}"
+        assert result["rearm_status"] == "rebuilt_and_started"
+        armed = registry.adapters[AGENT_SOURCE_ID]
+        assert armed is not running
+        assert armed._condition.threshold == 1.0
+        assert armed._condition.raw == {**_VALID_CONDITION, "threshold": 1}
+
+    @pytest.mark.asyncio
+    async def test_leg_g_a_failed_rearm_leaves_the_running_gate_on_the_old_condition(
+        self, tools, repo, agent_row, registry
+    ):
+        """LEG (g), failure case: "saved" is not "in force" — when the
+        re-arm FAILS the receipt says so AND the running adapter still
+        holds the OLD condition (the row is written, the gate is not
+        moved)."""
+        running = _build_real_adapter(agent_row)
+        registry.register(running)
+        registry.fail_rebuild = True
+
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=AGENT_SOURCE_ID,
+            condition={**_VALID_CONDITION, "threshold": 1},
+        )
+        assert not isinstance(result, str), f"unexpected error string: {result}"
+        assert result["rearm_status"] == "rearm_failed"
+        assert result["last_rearmed_at"] is None, (
+            "a failed re-arm stamped a 'last re-armed at' — it implies a "
+            "re-arm that did not occur"
+        )
+        # The gate did NOT move to the new condition: the old adapter was
+        # EVICTED and the rebuild failed, so NO adapter holds the new
+        # condition (the schedule has no running gate until the next boot).
+        assert registry.evicted == [AGENT_SOURCE_ID]
+        assert registry.adapters.get(AGENT_SOURCE_ID) is None
+        assert running._condition.threshold == 3.0
+        # ...but the ROW was written (the write is durable; the gate is not).
+        assert repo.rows[AGENT_SOURCE_ID].config["condition"]["threshold"] == 1
+
+
+# ---------------------------------------------------------------------------
+# LEG (i) — THE PROJECTION MUST STOP LYING: a system-owned row's condition
+# is CODE-OWNED (read-only) and the owner is NAMED.
+# ---------------------------------------------------------------------------
+class TestLegITheProjectionStopsLying:
+    @pytest.mark.asyncio
+    async def test_leg_i_a_system_row_condition_is_marked_code_owned(
+        self, tools, repo
+    ):
+        """LEG (i): the agent-visible projection marks a ``system_key``-
+        bearing row's condition CODE-OWNED and NAMES the owner (the
+        registry member)."""
+        from daemon.services.system_schedules.registry import (
+            DISK_WATCHDOG_BACKSTOP,
+        )
+
+        repo.rows[SYSTEM_SOURCE_ID] = _FakeRow(
+            SYSTEM_SOURCE_ID,
+            "scheduler",
+            DISK_WATCHDOG_BACKSTOP.label,
+            _agent_config(
+                system_key=DISK_WATCHDOG_BACKSTOP.key,
+                condition=dict(_VALID_CONDITION),
+            ),
+            system_owned=True,
+        )
+
+        listed = await tools["task_schedule_list"].coroutine()
+        item = next(
+            s for s in listed["schedules"] if s["source_id"] == SYSTEM_SOURCE_ID
+        )
+        assert item["condition_code_owned"] is True, (
+            "the projection renders a system row's condition like any other "
+            "— the operator reads a gate that is not in force"
+        )
+        assert item["condition_code_owner"], (
+            "the code-owned marker does not NAME the owner"
+        )
+        assert DISK_WATCHDOG_BACKSTOP.key in item["condition_code_owner"]
+        assert DISK_WATCHDOG_BACKSTOP.owner in item["condition_code_owner"]
+
+    @pytest.mark.asyncio
+    async def test_leg_i_an_agent_row_renders_normally(self, tools, repo, agent_row):
+        """LEG (i): an agent-owned row renders NORMALLY (no code-owned
+        marker, no owner)."""
+        listed = await tools["task_schedule_list"].coroutine()
+        item = next(
+            s for s in listed["schedules"] if s["source_id"] == AGENT_SOURCE_ID
+        )
+        assert item["condition_code_owned"] is False
+        assert item["condition_code_owner"] is None
+
+    @pytest.mark.asyncio
+    async def test_leg_i_the_resolution_fails_soft_and_names_the_system_key(
+        self, tools, repo, system_row
+    ):
+        """LEG (i): a ``system_key`` that is NOT a registry member still gets
+        a NAMED owner (the key itself) — never a bare "cannot"."""
+        listed = await tools["task_schedule_list"].coroutine()
+        item = next(
+            s for s in listed["schedules"] if s["source_id"] == SYSTEM_SOURCE_ID
+        )
+        assert item["condition_code_owned"] is True
+        assert item["condition_code_owner"]
+        assert "test_system_key_cond" in item["condition_code_owner"]
+        assert "cannot" not in item["condition_code_owner"].lower()
+
+    def test_the_code_owner_resolution_fails_soft_when_the_registry_is_unreadable(
+        self, monkeypatch
+    ):
+        """The resolution FAILS SOFT: an unreadable registry names the
+        ``system_key`` itself — never a bare "cannot"."""
+        import daemon.services.system_schedules as pkg
+
+        class _Broken:
+            def __getattr__(self, _name: str) -> Any:
+                raise RuntimeError("registry unreadable")
+
+        monkeypatch.setattr(pkg, "registry", _Broken())
+        from daemon.services.scheduling_service import condition_code_owner
+
+        note = condition_code_owner("some_system_key")
+        assert "some_system_key" in note
+        assert "cannot" not in note.lower()
+
+
+# ---------------------------------------------------------------------------
+# LEG (f) STRENGTHENED — the refusal names the CODE OWNER and the column
+# is UNCHANGED BYTE-FOR-BYTE.
+# ---------------------------------------------------------------------------
+class TestLegFTheRefusalNamesTheCodeOwner:
+    @pytest.mark.asyncio
+    async def test_leg_f_the_refusal_names_the_code_owner_and_the_column_is_unchanged(
+        self, tools, repo
+    ):
+        """LEG (f), strengthened: the typed code stays, the refusal NAMES
+        THE CODE OWNER (the registry member), and the stored column is
+        UNCHANGED BYTE-FOR-BYTE."""
+        import json
+
+        from daemon.services.system_schedules.registry import (
+            DISK_WATCHDOG_BACKSTOP,
+        )
+
+        repo.rows[SYSTEM_SOURCE_ID] = _FakeRow(
+            SYSTEM_SOURCE_ID,
+            "scheduler",
+            DISK_WATCHDOG_BACKSTOP.label,
+            _agent_config(
+                system_key=DISK_WATCHDOG_BACKSTOP.key,
+                condition=dict(_VALID_CONDITION),
+            ),
+            system_owned=True,
+        )
+        before = json.dumps(
+            repo.rows[SYSTEM_SOURCE_ID].config, sort_keys=True
+        ).encode("utf-8")
+
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=SYSTEM_SOURCE_ID,
+            condition={**_VALID_CONDITION, "threshold": 1},
+        )
+        assert isinstance(result, str)
+        assert "SYSTEM_SCHEDULE_CONDITION_EDIT" in result
+        assert DISK_WATCHDOG_BACKSTOP.key in result, (
+            f"the refusal does not NAME the code owner: {result!r}"
+        )
+        assert DISK_WATCHDOG_BACKSTOP.owner in result
+        assert "cannot" not in result.lower(), (
+            "the refusal is a bare 'cannot' — the operator is not told whose "
+            "gate it is"
+        )
+        after = json.dumps(
+            repo.rows[SYSTEM_SOURCE_ID].config, sort_keys=True
+        ).encode("utf-8")
+        assert after == before, (
+            "the refused edit CHANGED the stored column — it must be "
+            "unchanged byte-for-byte"
+        )
+        assert repo.update_calls == []
+
+
+# ---------------------------------------------------------------------------
+# THE OBSERVABILITY FIELD — "last re-armed at <ts>"
+# ---------------------------------------------------------------------------
+class TestTheLastRearmedAtField:
+    @pytest.mark.asyncio
+    async def test_the_receipt_carries_the_time_of_the_re_arm(
+        self, tools, repo, agent_row
+    ):
+        """The receipt carries "last re-armed at <ts>" — the ISO-8601 UTC
+        time OF THE RE-ARM."""
+        import datetime as _dt
+
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=AGENT_SOURCE_ID,
+            condition={**_VALID_CONDITION, "threshold": 1},
+        )
+        assert not isinstance(result, str), f"unexpected error string: {result}"
+        assert result["rearm_status"] == "rebuilt_and_started"
+        stamp = result["last_rearmed_at"]
+        assert stamp, "the receipt carries no 'last re-armed at'"
+        parsed = _dt.datetime.fromisoformat(stamp)
+        assert parsed.tzinfo is not None, (
+            "the re-arm timestamp must carry its timezone"
+        )
+
+    @pytest.mark.asyncio
+    async def test_no_rearm_means_no_timestamp(self, tools, repo, agent_row):
+        """A paused row stamps NO "last re-armed at" — it must never imply a
+        re-arm that did not occur."""
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=AGENT_SOURCE_ID, paused=True
+        )
+        assert not isinstance(result, str), f"unexpected error string: {result}"
+        assert result["rearm_status"] == "not_rearmed_paused"
+        assert result["last_rearmed_at"] is None
+
+    @pytest.mark.asyncio
+    async def test_the_timestamp_is_not_persisted_into_the_row_config(
+        self, tools, repo, agent_row
+    ):
+        """The timestamp rides the RECEIPT only — it is NOT written into
+        ``source_configs.config``: on a system row such a key is outside
+        the registry's drift contract, so the boot seeder would treat it as
+        DRIFT and REPAIR IT AWAY."""
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=AGENT_SOURCE_ID,
+            condition={**_VALID_CONDITION, "threshold": 1},
+        )
+        assert result["last_rearmed_at"]
+        stored = repo.rows[AGENT_SOURCE_ID].config
+        assert not any("rearm" in str(key).lower() for key in stored), (
+            f"a re-arm timestamp was persisted into the row config: {stored!r}"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -750,6 +1095,8 @@ class TestTheProjectionCarriesThePriority:
 # (b) AN INVALID CONDITION IS REFUSED WITH THE TYPED CODE — AND NO WRITE
 # ---------------------------------------------------------------------------
 class TestInvalidConditionIsRefused:
+    """LEG (b) — an invalid condition is refused with the typed code."""
+
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "bad,expected_code",
@@ -809,6 +1156,8 @@ class TestInvalidConditionIsRefused:
 # (d) / (e) OMITTED = UNCHANGED
 # ---------------------------------------------------------------------------
 class TestOmittedLeavesTheStoredConditionUnchanged:
+    """LEGS (d)/(e) — an OMITTED field leaves the stored condition alone."""
+
     @pytest.mark.asyncio
     async def test_leg_d_a_null_condition_stays_null_when_the_field_is_omitted(
         self, tools, repo, agent_row_without_condition
@@ -882,6 +1231,8 @@ class TestOmittedLeavesTheStoredConditionUnchanged:
 # (f) THE SYSTEM-ROW FENCE
 # ---------------------------------------------------------------------------
 class TestSystemRowFence:
+    """LEG (f) — the SYSTEM-row fence (the agent tool inherits it)."""
+
     @pytest.mark.asyncio
     async def test_leg_f_the_agent_tool_refuses_a_condition_edit_on_a_system_row(
         self, tools, repo, system_row
@@ -973,6 +1324,8 @@ class TestSystemRowFence:
 # THE VERB DERIVATION (the fence the brief calls MANDATORY)
 # ---------------------------------------------------------------------------
 class TestVerbDerivation:
+    """LEG (j) — ``_update_verb`` must yield VERB_CONDITION_EDIT."""
+
     def test_a_condition_payload_is_the_condition_edit_family(self):
         from daemon.services.schedule_row_class import VERB_CONDITION_EDIT
         from daemon.services.scheduling_service import (
@@ -1116,6 +1469,10 @@ class TestRestFirstClassConditionChannel:
         """R3: the REST condition write RE-ARMS the adapter — the running
         gate picks the new condition up (the adapter parses the condition
         ONCE, at construction)."""
+        # A RUNNING adapter (the thing the re-arm must replace).
+        running = _build_real_adapter(agent_row)
+        registry.register(running)
+
         resp = client.put(
             f"/api/schedules/{AGENT_SOURCE_ID}",
             json={"condition": {**_VALID_CONDITION, "threshold": 1}},
@@ -1203,7 +1560,10 @@ class TestRestFirstClassConditionChannel:
     def test_the_rest_refusal_names_the_spec_tier(
         self, client, repo, system_row
     ):
-        """R1: the SYSTEM-row refusal NAMES THE OWNING SPEC TIER."""
+        """R1: the SYSTEM-row refusal NAMES THE OWNING SPEC TIER and THE
+        CODE OWNER (the ``system_key`` — here not a registry member, so the
+        key itself is named; the resolution fails SOFT, never a bare
+        "cannot")."""
         resp = client.put(
             f"/api/schedules/{SYSTEM_SOURCE_ID}",
             json={"condition": {**_VALID_CONDITION, "threshold": 1}},
@@ -1212,8 +1572,9 @@ class TestRestFirstClassConditionChannel:
         detail = resp.json()["detail"]
         assert detail["code"] == "SYSTEM_SCHEDULE_CONDITION_EDIT"
         assert detail["condition_tier"] == (
-            "condition is derived — the registry spec owns it; the boot "
-            "seeder repairs this value"
+            "condition is derived — the registry spec owns it (the registry "
+            "spec member 'test_system_key_cond'); the boot seeder repairs "
+            "this value"
         )
         assert "CONDITION TIER" in detail["message"]
 
@@ -1222,6 +1583,9 @@ class TestRestFirstClassConditionChannel:
 # (g) DURABILITY ACROSS THE SEEDER
 # ---------------------------------------------------------------------------
 class TestDurabilityAcrossTheSeeder:
+    """LEG (h) — DURABILITY, TWO SHAPES: an agent-owned condition SURVIVES the
+    convergence path; a system-owned condition IS overwritten by it."""
+
     def test_find_system_row_does_not_match_an_agent_owned_row(
         self, repo, agent_row
     ):
