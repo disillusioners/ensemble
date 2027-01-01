@@ -902,10 +902,13 @@ class TestTheLastRearmedAtField:
         """A paused row stamps NO "last re-armed at" — it must never imply a
         re-arm that did not occur."""
         result = await tools["task_schedule_update"].coroutine(
-            source_id=AGENT_SOURCE_ID, paused=True
+            source_id=AGENT_SOURCE_ID,
+            condition={**_VALID_CONDITION, "threshold": 1},
+            paused=True,
         )
         assert not isinstance(result, str), f"unexpected error string: {result}"
         assert result["rearm_status"] == "not_rearmed_paused"
+        assert "paused" in result["rearm_detail"]
         assert result["last_rearmed_at"] is None
 
     @pytest.mark.asyncio
@@ -983,13 +986,66 @@ class TestTheReceiptCarriesTheRearmOutcome:
     async def test_the_receipt_reports_not_rearmed_paused(
         self, tools, repo, agent_row
     ):
-        """R2: a PAUSED row — there is no running gate to update."""
+        """R2: a PAUSED row that CARRIES a condition — the gate exists but
+        the row is paused, so there is no running gate to update."""
         result = await tools["task_schedule_update"].coroutine(
-            source_id=AGENT_SOURCE_ID, paused=True
+            source_id=AGENT_SOURCE_ID,
+            condition={**_VALID_CONDITION, "threshold": 1},
+            paused=True,
         )
         assert not isinstance(result, str), f"unexpected error string: {result}"
         assert result["rearm_status"] == "not_rearmed_paused"
         assert "paused" in result["rearm_detail"]
+        assert result["last_rearmed_at"] is None
+
+    @pytest.mark.asyncio
+    async def test_a_no_condition_update_reports_not_applicable(
+        self, tools, repo, agent_row
+    ):
+        """FIX 2 (rev-3): a request that carried NO condition is NOT a gate
+        re-arm — the service receipt must not claim 'rebuilt_and_started'.
+        ``REARM_NOT_APPLICABLE`` + ``last_rearmed_at=None``."""
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=AGENT_SOURCE_ID, label="renamed"
+        )
+        assert not isinstance(result, str), f"unexpected error string: {result}"
+        assert result["rearm_status"] == "not_applicable"
+        assert result["last_rearmed_at"] is None
+        assert result["condition_tier"] is None
+
+    @pytest.mark.asyncio
+    async def test_the_two_surfaces_agree_for_a_no_condition_write(
+        self, client, repo, agent_row
+    ):
+        """FIX 3 (rev-3): the two surfaces AGREE for the same no-condition
+        write — both report ``not_applicable`` / ``None`` tier.  The REST
+        surface is the reference; the tool/service is brought into line."""
+        resp = client.put(
+            f"/api/schedules/{AGENT_SOURCE_ID}", json={"name": "renamed"}
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["rearm_status"] == "not_applicable"
+        assert resp.json()["condition_tier"] is None
+        # The service path (the tool) agrees.
+        from daemon.services.scheduling_service import ScheduleUpdatePayload
+
+        svc_result = __import__(
+            "asyncio"
+        ).get_event_loop().run_until_complete  # not used; below uses await
+        # Mirror the REST write through the service path to prove agreement.
+        import asyncio as _asyncio
+
+        async def _call():
+            from daemon.services import scheduling_service as _svc
+
+            r = await _svc.update_schedule(
+                AGENT_SOURCE_ID, ScheduleUpdatePayload(label="renamed")
+            )
+            return r
+
+        svc_echo = await _call()
+        assert svc_echo.rearm_status == "not_applicable"
+        assert svc_echo.last_rearmed_at is None
 
     @pytest.mark.asyncio
     async def test_the_receipt_reports_rearm_failed(
@@ -1020,11 +1076,15 @@ class TestTheReceiptCarriesTheRearmOutcome:
         )
         states.add(result["rearm_status"])
         result = await tools["task_schedule_update"].coroutine(
-            source_id=AGENT_SOURCE_ID, paused=True
+            source_id=AGENT_SOURCE_ID,
+            condition={**_VALID_CONDITION, "threshold": 1},
+            paused=True,
         )
         states.add(result["rearm_status"])
         result = await tools["task_schedule_update"].coroutine(
-            source_id=AGENT_SOURCE_ID, paused=False
+            source_id=AGENT_SOURCE_ID,
+            condition={**_VALID_CONDITION, "threshold": 3},
+            paused=False,
         )
         states.add(result["rearm_status"])
         registry.fail_rebuild = True

@@ -15,16 +15,16 @@
 #   seeder.
 #
 #   LEG 1 (the lane's own acceptance legs)
-#     tests/unit/test_schedule_condition_edit.py                      65 nodes
+#     tests/unit/test_schedule_condition_edit.py                      67 nodes
 #   LEG 2 (the pre-existing scheduling pins — the regression set)
 #     tests/unit/routers/test_schedules_condition_rest.py
 #     tests/unit/test_system_owned_write_guard.py
 #     tests/unit/tools/test_tool_full_doc_scheduling.py
 #     tests/unit/tools/test_module_level_inputs_a.py                   83 nodes
 #
-#   Total: 148 nodes (mechanical --collect-only census at this freeze —
-#   re-verified at this base: 148 collected, RC=0, 0 collection errors;
-#   per-leg 65 / 83; slicing proof OK).
+#   Total: 150 nodes (mechanical --collect-only census at this freeze —
+#   re-verified at this base: 150 collected, RC=0, 0 collection errors;
+#   per-leg 67 / 83; slicing proof OK).
 #
 # CONTRACT (house shape)
 #   - Dual-layer timeout: inner timeout 280; caller wraps with 300.
@@ -49,7 +49,7 @@
 set -u
 
 PACK_NAME="schedule_condition_edit_unit_test"
-EXPECTED_NODES=148
+EXPECTED_NODES=150
 
 echo "=== Test Pack: ${PACK_NAME} ==="
 
