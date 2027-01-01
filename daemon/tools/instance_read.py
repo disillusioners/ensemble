@@ -2879,6 +2879,10 @@ def _build_capacity_summary(manager: Any) -> dict[str, Any]:
     numbers that could not reconcile. See
     ``SQLModelInstanceRepository.count_fleet_by_status_and_agent`` for
     the query shape and the KB-exclusion contract.
+
+    Worker-pool busy count is derived via ``count_busy_workers``; if the
+    binding is unreadable, ``worker_pool["busy"]`` is ``None`` (unknown)
+    — never a fabricated 0.
     """
     repo = getattr(manager, "_instance_repository", None)
     if repo is None or not hasattr(repo, "count_fleet_by_status_and_agent"):
@@ -2944,14 +2948,22 @@ def _build_capacity_summary(manager: Any) -> dict[str, Any]:
         try:
             stats = pool.get_stats()
             size = int(stats.get("num_workers") or 0)
-            from ..services.worker_pool import count_busy_workers
+            try:
+                from ..services.worker_busy import count_busy_workers
 
-            busy = count_busy_workers(getattr(pool, "_workers", []) or [])
+                busy = count_busy_workers(getattr(pool, "_workers", []) or [])
+            except Exception as exc:  # noqa: BLE001 — unreadable binding
+                logger.error(
+                    "instance_read: worker-pool busy derivation failed: %s", exc
+                )
+                busy = None
             worker_pool = {
                 "size": size,
                 "busy": busy,
-                "idle": max(0, size - busy),
-                "saturated": bool(size) and busy >= size,
+                "idle": (max(0, size - busy) if busy is not None else None),
+                "saturated": (bool(size) and busy >= size)
+                if busy is not None
+                else False,
             }
         except Exception as exc:  # noqa: BLE001 — read-only probe
             logger.debug("instance_read: worker-pool read failed: %s", exc)

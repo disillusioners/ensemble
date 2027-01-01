@@ -272,7 +272,7 @@ workers_busy = register_family_metric(
     name="ensemble_workers_busy",
     kind="gauge",
     verdict="PARTIAL",
-    seam="daemon/services/worker_pool.py::count_busy_workers",
+    seam="daemon/tools/instance_read.py:2092",
     label_keys=("pool",),
     allowed_values={"pool": vocab.WORKER_POOL_NAMES},
     help="The number of workers currently holding a task.",
@@ -643,7 +643,7 @@ def _busy_count(pool: Any) -> int | None:
     workers = getattr(pool, "_workers", None)
     if not workers:
         return None
-    from daemon.services.worker_pool import count_busy_workers
+    from daemon.services.worker_busy import count_busy_workers
 
     return count_busy_workers(workers)
 
@@ -667,8 +667,8 @@ def adapt_f11(sampler: Any) -> None:
         busy = None
         try:
             busy = _busy_count(pool)
-        except Exception:  # noqa: BLE001 — a broken pool degrades the family
-            logger.debug("metrics wiring: F11 busy read failed", exc_info=True)
+        except Exception:  # noqa: BLE001 — a broken binding degrades the family
+            logger.error("metrics wiring: F11 busy derivation failed", exc_info=True)
         if busy is not None:
             workers_busy.set(busy, pool=lane)
         efficiency = stats.get("wakeup_efficiency")
