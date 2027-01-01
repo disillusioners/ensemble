@@ -440,7 +440,7 @@ def create_scheduling_tools(
             # R2 — the receipt carries the RE-ARM OUTCOME (``rearm_status`` /
             # ``rearm_detail`` / ``last_rearmed_at``, straight from the
             # service): did the RUNNING adapter pick the new condition up?
-            # Three states, never a boolean that silently lies.
+            # Four states, never a boolean that silently lies.
             return echo
         except SystemScheduleRefused as refusal:
             # R1 — a CONDITION-EDIT refusal NAMES THE OWNING SPEC TIER **AND
@@ -662,7 +662,7 @@ The response carries:
     truth and SURVIVES a boot); on a system row the spec-tier statement
     above.
   * `rearm_status` — whether the RUNNING adapter picked the new condition
-    up. THREE states, never a yes/no:
+    up. FOUR states, never a yes/no:
       "rebuilt_and_started" — the adapter was rebuilt and started with the
         new condition, so the running gate now enforces it;
       "not_rearmed_paused" — the schedule is PAUSED: there is no running
@@ -671,6 +671,8 @@ The response carries:
       "rearm_failed" — the adapter could not be re-armed. The row IS
         updated, but the running gate still holds the OLD condition until
         the next daemon boot.
+      "not_applicable" — the request carried no condition — no gate re-arm
+        was needed; the stored condition, if any, is unchanged.
   * `rearm_detail` — a one-line note for the status above.
   * `last_rearmed_at` — the ISO-8601 UTC time OF THE RE-ARM ("last re-armed
     at <ts>"), NOT the time of the request. It is null when NO re-arm
