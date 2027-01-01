@@ -1,122 +1,237 @@
-# HANDOFF — stage-tree-compact-tag-version-parse
+# HANDOFF — stage-tree-compact-tag-version-parse (RELEASE VEHICLE v0.33.14)
 
-Branch: `fix/stage-tree-compact-tag-version-parse`  CODE TO VERIFY: the TREE AT THE BRANCH TIP.
-Trunk merged in (trunk-into-branch, NEVER rebased — the house pattern the other lanes adopted too): `892cef08cb` (the disk6-repair-head-guard cut + the v0.33.13 release vehicle), `afea94c7c` (the op-instruments-cut DOCS landing), `d9985fb48` (the disk6-guard-fix-cut DOCS landing). ALL of those deltas touch NONE of this commission's four files, and EVERY one is visible in the branch history as a merge commit whose subject starts `merge(origin/latest):` — that enumeration, not a diff against a moving base, is the stable reference. This handoff's own docs commits ride on top; nothing is pushed and trunk is NOT modified. `git diff origin/latest..<branch-tip>` = EXACTLY this commission's 5 files: the 4 code/test files + this HANDOFF.md (if trunk advances again, diff against the trunk base named above, or use the enumeration).
-History: the two module merges (`--no-ff`, slot 1 then slot 2) -> the HANDOFF commit -> the trunk-into-branch merges. The trunk merges exist ONLY so the leader's diff against `origin/latest` is this commission's delta and not a revert of unrelated upstream work; they are code-neutral for this commission (the upstream deltas touch none of its four files) and the gates were re-run on the final tip after each.
-Base: `origin/latest` @ `b1d965075414f475a1add71f09b38c44954d815b` (docs-only move from the commissioned `e78dcf3cc`; all four in-scope files byte-identical between the two)
-Worktree: `/home/nea/ensemble-src-wt-compact-tag-parse`   Module branches: `…-m1` @ `df3038f44ba829eef7830a676cb3ea3241f1e11c`, `…-m2` @ `b1006004fd19f49a3dcc598500907e3d1a50551a`
-Merges: slot 1 `37c8b0509caea76abcd28746386c5036dca5ac52`, slot 2 `fdfe78fea1936fd86fd649763ea775ab47c1bd71` (both `--no-ff`, both clean — disjoint file sets)
-Scope: BRANCH ONLY. No merge to trunk, no push, no tag, no stage, no promote, no arming, no release-lane action. No env/DB/KV write, no worktree closed, no tree touched.
+This handoff now describes the MERGED surface: the compact stage-tag version-parse fix, merged into the
+trunk, carried as the **v0.33.14** release vehicle. It supersedes the branch-only handoff that described
+`fix/stage-tree-compact-tag-version-parse` in isolation.
+
+**RELEASE TIP — NAMED BY RECIPE, NEVER BY A SPELLED-OUT SHA.** The version carrier is
+`git log --oneline -1 -S'0.33.14' -- daemon/__init__.py`, and the merge below it is
+`git rev-parse <that-commit>^`. **A RECIPE CANNOT GO STALE; A VALUE CAN.**
+The version carrier is `45109e61a` (`chore(release): bump version 0.33.13 -> 0.33.14`); the merge below it
+is `94ca7c2eb` (`merge(fix/stage-tree-compact-tag-version-parse): ...`).
+
+**THE LEG-1 COMMIT LEDGER (integration branch `release/v0.33.14`, oldest first):**
+
+| role | commit | subject |
+|---|---|---|
+| content merge (M) | `94ca7c2eb` | `merge(fix/stage-tree-compact-tag-version-parse): the compact stage-tag version parse ...` |
+| version bump (B) | `45109e61a` | `chore(release): bump version 0.33.13 -> 0.33.14` |
+| floor pair | `0e68045e3` | `chore(release): bump PIPELINE_SCRIPTS_REV + PIPELINE_SCRIPTS_FLOOR_COMMIT to 94ca7c2eb... (single-writer pair bump)` |
+| evidence artifact | `3fcf6dfa1` | `docs(tester): the compact stage-tag parse verification artefact - the artifact of record for the PASS` |
+| changelog | `142c263e5` | `docs(changelog): the v0.33.14 entry - the compact stage tag decides, and the residual is stated, not fixed` |
+| this handoff | (the tip) | `docs(handoff): the v0.33.14 release-vehicle handoff ...` |
+
+**SCOPE OF THIS LEG: NO TAG CUT, NO STAGE, NO PROMOTE.** Also: no arming, no nonce, no `.env` write, no DB
+write, no KV write, no release-dir write, no FE rebuild, no daemon restart, no worktree closed. The tag and
+the disk-gated stage are a SEPARATE leg, and they run only after the leader's verification wave clears this
+merged surface. The promote queue was NOT touched (it takes NO promote slot).
+
+Worktree: `/home/nea/ensemble-src-wt-cut-v03314` (branch `release/v0.33.14`, cut from `origin/latest` @
+`d9985fb48`). The dirty checkout at `/home/nea/ensemble-src` was NEVER worked in — it is on
+`maint/reattach-20261222T064816Z` with a dirty tree, and cutting from a stale main checkout fails silently.
 
 ## Files touched across modules
 
-UNION across modules (4 files, 262 insertions, 6 deletions vs base; NO new file, NO file outside the commissioned scope):
+UNION across modules — **5 files, +384/-6** against `origin/latest` @ `d9985fb48` (recipe:
+`git diff --shortstat d9985fb48..94ca7c2eb`). NO file outside the commissioned scope.
 
 - module `m1-python-site` (branch `fix/stage-tree-compact-tag-version-parse-m1`)
-  - `scripts/maintenance/worktree_retire.py` (+27 / -2)
-  - `tests/unit/test_worktree_retire.py` (+67)
+  - `scripts/maintenance/worktree_retire.py` (+25 / -2)
+  - `tests/unit/test_worktree_retire.py` (+67 / -0)
 - module `m2-shell-site` (branch `fix/stage-tree-compact-tag-version-parse-m2`)
-  - `scripts/maintenance/retire_stage_trees.sh` (+28 / -4)
-  - `tests/unit/test_retire_stage_trees.py` (+146)
+  - `scripts/maintenance/retire_stage_trees.sh` (+24 / -4)
+  - `tests/unit/test_retire_stage_trees.py` (+146 / -0)
+- the commission's own handoff (this file)
+  - `.agents/shared/planning/sonic-team/stage-tree-compact-tag-version-parse/HANDOFF.md` (+122 / -0 at the merge; rewritten here for the merged surface)
+
+THE RELEASE VEHICLE — **8 further paths**, added by THIS leg on top of the content delta:
+
+- the four version sites (all four now read **0.33.14**)
+  - `daemon/__init__.py:3`
+  - `pyproject.toml:3`
+  - `uv.lock:482` (the `name = "ensemble"` block — a bare `0.33` grep on `uv.lock` also matches third-party versions)
+  - `tests/test_api.py:231`
+- the floor pair (BOTH re-pinned to the merge commit, in ONE commit)
+  - `daemon/tools/upgrade_tools.py:5588` `PIPELINE_SCRIPTS_FLOOR_COMMIT`
+  - `scripts/upgrade/lib.sh:108` `PIPELINE_SCRIPTS_REV`
+- the evidence artifact of record (NEW file — it was absent from the repo's canonical versioned dir)
+  - `.agents/tester/RESULTS/sonic-stage-tree-compact-tag-version-parse-results.md` (+98)
+- the changelog
+  - `CHANGELOG.md` (+14 — the `## [v0.33.14]` entry, above the v0.33.13 entry)
 
 ## What changed
 
-BEHAVIOUR: a COMPACT stage tag now DECIDES. `v032143` parses as `(0, 32, 143)` (major 1 digit + minor 2 digits + patch 3 digits) instead of `(32143,)`, so it compares as LOWER than the live current `(0, 33, 7)` instead of higher-than-everything.
+**THE FIX — a COMPACT stage tag now DECIDES.** `v032143` parses as `(0, 32, 143)` (major = 1 digit,
+minor = 2 digits, patch = 3 digits) instead of `(32143,)`, so it compares as **LOWER** than the live current
+`(0, 33, 7)` instead of higher-than-everything.
 
-THE SHARED PARSE — file:line, canonical implementation AND both call sites:
+**THE ONE NORMALISATION, IN BOTH INSTRUMENTS.** `normalize_version_core()` —
+`scripts/maintenance/worktree_retire.py:281` and `scripts/maintenance/retire_stage_trees.sh:1133`. The two
+bodies are **AST-identical**; the cross-instrument agreement is enforced by a TEST over a 21-entry shared
+corpus, not by import (the shell's embedded python is deliberately self-contained: the standalone-exec
+harness `exec`s the extracted functions with an explicit namespace). Each instrument keeps its OWN
+front-end, so the shell's acceptance is NOT widened. A dotted core keeps its parts; a compact core expands
+ONLY at exactly SIX digits; every other width is INCOMPARABLE (`None`).
 
-- CANONICAL IMPLEMENTATION (the one normalisation, in both files):
-  - `scripts/maintenance/worktree_retire.py:281` — `def normalize_version_core(core: str) -> tuple[int, ...] | None:`
-  - `scripts/maintenance/retire_stage_trees.sh:1133` — `def normalize_version_core(core):` (the shell's embedded python)
-- CALL SITE 1 (the `.py` site): `scripts/maintenance/worktree_retire.py:311` `return normalize_version_core(match.group(1))` and `:313` `return normalize_version_core(text)`, inside `parse_version` (`:304`).
-- CALL SITE 2 (the `.sh` embedded-Python site): `scripts/maintenance/retire_stage_trees.sh:1161` `return normalize_version_core(core)`, inside `parse_version` (`:1156`).
-- The two bodies are EXECUTABLE-IDENTICAL. The only differences are the `.py`'s type annotation (`core: str) -> tuple[int, ...] | None`; the embedded block carries no annotations) and one vocabulary word in the docstring — "BLOCKED, never retired." (`.py`: a candidate is BLOCKED) vs "refused, never retired." (`.sh`: a tree is refused). Each speaks its own instrument's language; the RULE is one rule.
-- The `.py` front-end (`VERSION_RE`/`BARE_VERSION_RE` search-anywhere + bare fallback) and the `.sh` front-end (`v`-prefix required, `-`/`+` suffixes stripped) are UNCHANGED — unifying them would have widened the shell's acceptance (a malformed tag would have become acceptable). What is unified is the NORMALISATION, which is where the defect lived.
-- The `.py` sites that carry the fix downstream: `:983` (release-history blob), `:1124`/`:1535` (current/rollback), `:1419` (`stage_version_tag(base)` — the tree NAME), `:1504` (the candidate's own version).
+**MEASURED, ON THE MERGED TREE.** Widths 1, 2, 3, 4, 5, 7, 8 and 9 all read `None`; only width 6 reads a
+tuple. `version_newer('v0.33.7','v032143')` is `True` (the compact tag reads OLDER) and the reverse is
+`False`.
 
-BEFORE/AFTER OF THE FIVE COMPACT TAGS — measured by executing the real functions at base `b1d965075` and at the merged tip (not by hand):
+**THE RELEASE VEHICLE (what this leg added on top of the fix).** The four version sites read **0.33.14**;
+the two floor constants are re-pinned **to the merge commit** and are **equal to each other**; the
+evidence artifact of record now ships in the repo; the `## [v0.33.14]` CHANGELOG entry is at the top.
 
-live current = `v0.33.7` -> `(0, 33, 7)`  (from the LIVE census path `/home/nea/agents-ensemble/releases/state.json`; the checkout's own `releases/state.json` is untracked+stale and was NOT used)   rollback = `v0.33.6` -> `(0, 33, 6)`
+**THE FLOOR NAMES THE MERGE, NEVER THE BUMP.** Both constants read `94ca7c2ebc779d0f5f2e8c0490cfa3741586dee0`
+— the merge commit that INTRODUCED this content, which IS an ancestor of the tip
+(`git merge-base --is-ancestor 94ca7c2eb HEAD` exits 0). A commit cannot contain its own sha.
 
-| tag | `.py` before | `.py` after | `.sh` before | `.sh` after | keep-role before | keep-role after | `version_gt(current, tag)` before -> after |
-|---|---|---|---|---|---|---|---|
-| `v032143` | `(32143,)` | `(0, 32, 143)` | `(32143,)` | `(0, 32, 143)` | `in-pipeline` | `None` (falls through) | `False` -> `True` |
-| `v032144` | `(32144,)` | `(0, 32, 144)` | `(32144,)` | `(0, 32, 144)` | `in-pipeline` | `None` (falls through) | `False` -> `True` |
-| `v032145` | `(32145,)` | `(0, 32, 145)` | `(32145,)` | `(0, 32, 145)` | `in-pipeline` | `None` (falls through) | `False` -> `True` |
-| `v032146` | `(32146,)` | `(0, 32, 146)` | `(32146,)` | `(0, 32, 146)` | `in-pipeline` | `None` (falls through) | `False` -> `True` |
-| `v032147` | `(32147,)` | `(0, 32, 147)` | `(32147,)` | `(0, 32, 147)` | `in-pipeline` | `None` (falls through) | `False` -> `True` |
-
-CLASSIFICATION CHANGE: `keep-role:in-pipeline` -> the tree FALLS THROUGH to the ordinary age/gate ladder (successor proof, D4, cleanliness, pushed-ness). The fix does NOT retire anything by itself. No-regression legs, measured: dotted `v0.32.143` still `(0, 32, 143)`; a genuinely newer dotted tag (`v0.33.8`) still reads newer AND is still kept `in-pipeline`; `v032143` == `v0.32.143`.
-
-THE COMPACT-WIDTH FAIL-CLOSED RULE: a single numeric core is expanded ONLY at exactly SIX digits (`major`=d[0], `minor`=d[1:3], `patch`=d[3:6]). ANY other single-component width (1-5, 7+) is AMBIGUOUS — `0338` is `0.3.38` OR `0.33.8`; `03214` is `0.32.14` OR `0.3.214` — and is therefore INCOMPARABLE (`None`). An incomparable version NEVER compares as newer; in the `.py` an unparseable tree version is `V_BLOCK`/`stage-version-unparseable` (`:1504`), in the `.sh` it is refused. Fail-closed in the SAFE direction: such a tree is never retired.
-
-THE "ONE SHARED PARSE" SHAPE CHOSEN — (c): identical normalisation implementations in both files, with the agreement ENFORCED BY TEST rather than by import. WHY:
-1. `scripts/upgrade/executor_family.sh` keeps the SHIPPED set as an EXPLICIT hand-listed file array (lines 126-144) — and the repo ALREADY RECORDS this as a durable rule, twice, independently of this commission: POK `disk-safety-01-list-is-the-transport` ("a script ships only if declared in executor_family_paths + the daemon mirror + the exec-bit list. Undeclared means absent from the release, SILENTLY") and POK `executor-family-03-maintenance-census-strict` ("New file under scripts/maintenance/ HARD-FAILS the strict census in executor_family.sh: declare it in the executor family (and mirror it in Python), or put the spec in an inert home instead"). Shape (a)/(b) would have needed exactly those out-of-scope declarations. A new `scripts/maintenance/` helper would NOT ship: the staged payload (derived from that list by `tests/unit/scripts/maintenance/_staged_payload.py`) would lose the sibling, and the janitors that load `worktree_retire.py` hard-refuse (`SiblingUnavailable`); the INSTALLED copy under `/home/nea/agents-ensemble/current/scripts/maintenance/` would lack it too. Making (a)/(b) work would have required editing a FIFTH source file — outside the commissioned scope and a release-surface change.
-2. The shell's embedded python is deliberately SELF-CONTAINED: the standalone-exec harness (`tests/unit/test_retire_stage_trees.py:~3508`) exec's extracted functions with only an explicit namespace. A runtime import seam would either break that contract or add a fail-closed DEGRADATION path to a gate whose job is to remove trees.
-3. Drift is not left to discipline: `test_shell_and_python_instruments_normalize_identically` loads BOTH parsers (the `.py` via `importlib`, the `.sh` via AST-extract + exec) and asserts they agree on ONE 21-entry shared tag corpus. A future edit that forks the normalisation turns that test RED.
-4. Each file keeps its OWN front-end (see above), so the fix does not widen what the shell accepts.
+**THE SLOT WAS DERIVED LIVE, ACROSS FIVE OCCUPANCY SURFACES** (not inherited from a version number):
+(a) `git ls-remote --tags origin` shows NO `v0.33.14`; (b) `releases/v0.33.14` does not exist; (c) no
+`.staging.v0.33.14*` (the only `.staging.*` present is `.staging.v0.32.53.2708416`); (d) NO `v0.33.14` row in
+the release journal — `releases/upgrade.log` does not exist at this install, and the live journal
+`data/upgrade.log` carries no `v0.33.14` row; (e) the LOCAL `origin/latest` tip was `d9985fb48`, and NO
+local branch or tag resolves to `v0.33.14`. Lower free-looking slots are HELD: `v0.33.12` CLAIMED+MERGED,
+`v0.33.13` TAGGED+STAGED, `v0.33.10` held by a live lane.
 
 ## What is UNTESTED
 
-- The END-TO-END effect on the five real trees was NOT exercised: no retire/close pass was run against them (no `--apply`, no `--close`, no tree touched — commission fence). The before/after table above is a function-level measurement of the real code at base and at the merged tip, NOT an observed retire run.
-- The fix was NOT run against the LIVE INSTALLED executor (`/home/nea/agents-ensemble/current/scripts/maintenance/retire_stage_trees.sh` -> `releases/v0.33.7`), which still carries the bug: the branch is not merged, not promoted, not installed. Nothing about the live tree set changed.
-- `test_worktree_retire.py` was exercised only by pytest (no `--execute` path); the instrument's execute/remove path is untouched by the diff and was NOT run.
-- No test exists for a COMPACT-NAMED git TAG (the `.sh` reads the tag via `git describe --tags --exact-match`; no such tag exists in this repo today), so the `.sh`'s compact branch is proven at the function level only.
-- The `.sh` was not run in `--apply`/`--close` mode in any form, so no shell-level integration beyond the embedded-python unit surface was exercised.
-- The 1 skipped test in the merged run is PRE-EXISTING and unrelated to this change: `tests/unit/test_worktree_retire.py:2392` — the opt-in read-only canary (`WORKTREE_RETIRE_REAL_CANARY=1`), deliberately NOT run here because it targets the LIVE repo. No new test skips.
+Carried over from the module reports, PLUS the seams this merge created:
+
+- **THE END-TO-END effect on the five real trees was NOT exercised.** No retire/close pass was run against
+  them (no `--apply`, no `--close`, no tree touched). The before/after table is a FUNCTION-LEVEL
+  measurement of the real code at base and at the merged tip, NOT an observed retire run.
+- **THE LIVE INSTALLED EXECUTOR still carries the OLD parse.** Verified at
+  `/home/nea/agents-ensemble/current/scripts/maintenance/retire_stage_trees.sh` — its `parse_version` has no
+  `normalize_version_core`. The five trees (`…-wt-stage-v032143`, `-v032144`, `-v032145`, `-v032146-dwr`,
+  `-v032147-dwr`) are registered and UNTOUCHED; they stay PINNED until a release carrying this fix is
+  promoted AND installed.
+- **THE NEW AGREEEMENT TEST PINS `parse_version` OUTPUTS ONLY — NOT THE COMPARISON HELPERS' None-CONTRACT,
+  NOR WIDTHS 1/3/8+.** This is the RESIDUAL, stated and NOT fixed. `version_gt`
+  (`scripts/maintenance/worktree_retire.py:321`) **RAISES** `TypeError: object of type 'NoneType' has no
+  len()` on a `None` operand (measured), while `version_newer` (`scripts/maintenance/retire_stage_trees.sh:1164`)
+  **RETURNS `None`** (measured). The agreement corpus covers compact widths 2, 4, 5, 6 and 7 — width 1
+  appears only on the python side (`tests/unit/test_worktree_retire.py:2737`), and widths 3 and 8+ appear
+  NOWHERE in either test file. **TODAY IT IS SAFE, AND THE SAFETY IS INCIDENTAL, NOT PINNED:** the
+  classification site early-returns `stage-version-unparseable` at
+  `scripts/maintenance/worktree_retire.py:1507` BEFORE `version_gt` is reached. (NOTE the measured line is
+  **:1507**, not :1504 — the number was re-measured against THIS tree.)
+- `test_worktree_retire.py` was exercised only by pytest (no `--execute` path); the instrument's
+  execute/remove path is untouched by the diff and was NOT run.
+- No test exists for a COMPACT-NAMED git TAG (the `.sh` reads the tag via `git describe --tags
+  --exact-match`; no such tag exists in this repo today), so the `.sh`'s compact branch is proven at the
+  function level only.
+- The `.sh` was not run in `--apply`/`--close` mode in any form.
+- **THE RELEASE VEHICLE'S OWN SEAMS, UNEXERCISED BY THIS LEG:** NO tag was cut and NO stage was run, so the
+  stage-time gates (the `lib.sh` REV==FLOOR gate, the `stage.sh` executor-family coverage gate, the
+  `ENSEMBLE_ROLLBACK_SAFE=1` adjudication, the provenance sidecars) are NOT exercised by this leg. The
+  migration delta is MEASURED empty (the licence), but the adjudication itself is the next leg's.
+- **THE FULL TEST SUITE WAS NOT RUN** in this leg — only the two touched test files (plus the executor-family
+  coverage gate and the migration-delta measurement). A net-new red elsewhere in the suite is NOT excluded
+  by this leg's evidence.
+- The 1 skipped test in this leg's run is PRE-EXISTING and unrelated to this change:
+  `tests/unit/test_worktree_retire.py:2392` — the opt-in read-only canary
+  (`WORKTREE_RETIRE_REAL_CANARY=1`), deliberately NOT run because it targets the LIVE repo. No new skips.
 
 ## Known risks
 
-- DOES THE FIX NEED THE STAGE-TREE CLOSE GATE RE-RUN ON THOSE FIVE? — YES, and it CANNOT HAPPEN YET. WHY: the five trees are pinned by the LIVE INSTALLED executor, which is `…/releases/v0.33.7/…/retire_stage_trees.sh` and still carries the buggy parse (verified at `:1133-1141` of that installed file). A parse fix on a branch changes nothing for the acting executor: the installed copy changes only when a RELEASE carrying the fix is promoted and installed. The required order is (1) merge this branch to the release base, (2) promote/install a release that carries it, (3) THEN re-run the retire/close pass over the five trees. WHO OWNS THAT RE-RUN: the disk-reclaim / worktree-reclaim lane that owns `scripts/maintenance/retire_stage_trees.sh` execution (the manual reclaim lane currently running the installed copy) — NOT this commission, and NOT the close-gate ceremony lane (which owns release-stage trees carrying provenance sidecars). THIS COMMISSION MUST NOT RUN IT, and did not.
-- After the fix reaches the installed executor, the five trees DROP OUT of `in-pipeline` and become RETIRE CANDIDATES on the next pass — still gated by the successor proof, D4, cleanliness and pushed-ness. That is the intended effect, but it IS a live behaviour change at install time and should be announced to the reclaim lane.
-- MEASURED NUANCE (both module reports agree, independently verified): the five trees' DIRECTORY NAMES are compact (`wt-stage-v032143`) while their GIT TAGS are dotted (`v0.32.143`..`v0.32.147`). The `.py` derives the stage tag from the tree NAME (`stage_version_tag`, `:308`/`:1419`) — so the `.py` is where the live mis-pinning is produced. The `.sh` reads the tag from `git describe --tags --exact-match` (dotted), so the `.sh`'s compact shape was LATENT. The `.sh` fix therefore closes a latent divergence and makes the two instruments agree on the same input; it retires nothing by itself. Anyone reading "five trees were pinned by the .sh" would be wrong.
-- An ambiguous tag now yields `None` instead of a number: a tree tagged e.g. `v32` is REFUSED/BLOCKED rather than compared. No live tree is affected today (no tree carries a compact or ambiguous git tag).
-- A compact tag that is genuinely NEWER than the current release (a future `v0338xx` shape) would still be kept `in-pipeline` — the fix does not make compact tags retirable when they are ahead of the current release.
-- The two normalisation bodies are two COPIES (shape (c)). The agreement is enforced by one test, not by construction — a future edit that updates one file and not the other is caught by `test_shell_and_python_instruments_normalize_identically`, but only if that test is run.
-- The `.py`'s bare-version path now expands a bare compact core (`"032143"` -> `(0, 32, 143)`) where it previously produced `(32143,)`; same rule, same direction.
-- A DIFFERENT "compact-tag parse" exists in the CLAIM-ROW path (POK `diskwatch-claim-row-blocks-close`: the claim row's `release_version` / `head_sha` fields). It is NOT the version parse this commission fixed, it was NOT touched, and it must not be conflated with this fix.
-- `…-wt-ram-guard-rederive-stage` (211.7 h) is DELIBERATELY UNTOUCHED. It is the BY-DESIGN name-glob divergence: the stage glob catches it but the close gate has no stage verdict for it. It was neither classified, nor retired, nor closed, nor touched by this commission — it is outside the parse and outside the five targets.
-- No other commission's files were touched; the overlap with `sonic/disk6-repair-head-guard` was re-verified against the CURRENT `origin/latest` before branching (it touches `daemon/services/disk_watchdog/actuation.py`, `tests/unit/services/disk_watchdog/test_skill_head_guard.py` and its own HANDOFF) — no overlap.
-- `wt-reclaim` POK family is at its 6/6 cap; NO `wt-reclaim` row was written. NO POK row was written AT ALL: the one attempt (the fix's branch + the shipped-list constraint) was REFUSED by the POK durability gate as an episode note and PARKED (`park:ea389ab06d7b5693be76aa4f`); the gate named the durable invariant that already carries the constraint (`disk-safety-01-list-is-the-transport`), so nothing needed writing.
+- **THE FLOOR-PAIR CONTRACT IS ENFORCED MECHANICALLY, BUT THE STAGE GATES ARE EXISTENCE-ONLY.** The pair was
+  written by the SINGLE WRITER `scripts/bump-pipeline-floor.sh` (one sha ⇒ BOTH constants ⇒ ONE commit,
+  fail-closed, re-verified after the commit), and the two are EQUAL to each other as `lib.sh`'s own gate
+  compares them. The floor names the MERGE, never the bump.
+- **THE TWO NORMALISATION BODIES ARE TWO COPIES (shape (c)).** The agreement is enforced by ONE test, not by
+  construction — a future edit that updates one file and not the other is caught by
+  `test_shell_and_python_instruments_normalize_identically`, but only if that test is run.
+- **THE MULTI-COMMIT VEHICLE DIFFERS FROM THE v0.33.13 SINGLE-COMMIT SHAPE.** The v0.33.13 cut folded its
+  bump, its floor pair and its CHANGELOG into ONE release-vehicle commit. THIS cut's vehicle is FIVE commits
+  (merge → bump → floor pair → artifact → changelog → handoff), because `scripts/bump-pipeline-floor.sh` is a
+  self-committing single writer and this leg's commission prescribes the artifact, the CHANGELOG and the
+  handoff as their own steps. **CONSEQUENCE FOR THE NEXT LEG:** the tag will name the pushed branch HEAD,
+  NOT the version carrier; the house recipe above still identifies the carrier and its merge parent exactly.
+- **AFTER THE FIX REACHES THE INSTALLED EXECUTOR, THE FIVE TREES DROP OUT OF `in-pipeline` AND BECOME RETIRE
+  CANDIDATES** on the next pass — still gated by the successor proof, D4, cleanliness and pushed-ness. That
+  is the intended effect, but it IS a live behaviour change at install time and the reclaim lane must be
+  ANNOUNCED. The required order is: (1) merge, (2) promote/install a release that carries the fix, (3) THEN
+  re-run the retire/close pass. That re-run belongs to the disk-reclaim / worktree-reclaim lane, NOT to this
+  commission.
+- **MEASURED NUANCE:** the five trees' DIRECTORY NAMES are compact (`wt-stage-v032143`) while their GIT TAGS
+  are dotted (`v0.32.143`..`v0.32.147`). The `.py` derives the stage tag from the tree NAME
+  (`stage_version_tag`) — so the `.py` is where the live mis-pinning is produced. The `.sh` reads the tag from
+  `git describe --tags --exact-match` (dotted), so the `.sh`'s compact shape was LATENT. The `.sh` fix
+  therefore closes a latent divergence; it retires nothing by itself.
+- An ambiguous tag now yields `None` instead of a number: a tree tagged e.g. `v32` is REFUSED/BLOCKED rather
+  than compared. No live tree is affected today.
+- A compact tag that is genuinely NEWER than the current release would still be kept `in-pipeline` — the fix
+  does not make compact tags retirable when they are ahead of the current release.
+- A DIFFERENT "compact-tag parse" exists in the CLAIM-ROW path. It is NOT the version parse this cut fixed,
+  it was NOT touched, and it must not be conflated with this fix.
+- **THE PUSHED TIP IS NOT TAGGED.** Until the next leg cuts the tag and runs the stage, `origin/latest` at
+  0.33.14 is a MERGED, UNRELEASED tip: the live daemon runs 0.33.7 and nothing in this leg changes that.
 
 ## How to verify
 
-On the merged tree `/home/nea/ensemble-src-wt-compact-tag-parse` @ `fdfe78fea1936fd86fd649763ea775ab47c1bd71`:
+On the MERGED tree `/home/nea/ensemble-src-wt-cut-v03314` (branch `release/v0.33.14`):
 
 ```
-cd /home/nea/ensemble-src-wt-compact-tag-parse
+cd /home/nea/ensemble-src-wt-cut-v03314
 export ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ENSEMBLE_RAM_GUARD=0
-/home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/test_worktree_retire.py tests/unit/test_retire_stage_trees.py -q -rs -p no:cacheprovider
+.venv/bin/python -m pytest tests/unit/test_worktree_retire.py tests/unit/test_retire_stage_trees.py -q -rs -p no:cacheprovider
 bash -n scripts/maintenance/retire_stage_trees.sh
 ```
+
 Both pins are REQUIRED from a daemon-child shell: either sweep left at default kills live processes.
 
-RESULT ON THE MERGED TREE: `203 passed, 1 skipped` (exit 0). Neighbouring suites on the same tree: `167 passed` (executor-family retention elements, truthful close receipt pins, stage-tree S2O3 leg, disk executor family declaration, stage-tree lifecycle docs, resource-threshold response revision) and `56 passed` (daemon-side consumers `test_stage_tree_leg.py`, `test_leg_parity_and_cap.py`, `test_drain_safe_census.py`, and `tests/unit/scripts/maintenance/test_staged_payload_janitors.py` — the last one proves the SHIPPED-PAYLOAD contract still holds).
-GATES RE-RUN ON THE FINAL TIP `f0ffada26` (after the trunk merge): `259 passed, 1 skipped` (exit 0) over `test_worktree_retire.py` + `test_retire_stage_trees.py` + the three daemon-side consumers + `test_staged_payload_janitors.py`. The one skip is the pre-existing opt-in canary.
+**MEASURED RESULT ON THIS MERGED TREE: `203 passed, 1 skipped, 1 warning in 282.34s` (exit 0).** The skip is
+the pre-existing opt-in canary. These are the SAME counts the reviewer's artifact of record recorded
+(84 passed / 1 skipped and 119 passed), so the merged surface reproduces the verified numbers exactly.
 
-THE NEW TESTS (there were NO `parse_version` tests in either file before this change; these are the first):
+THE MEASUREMENTS THIS LEG RAN (recipes, so they cannot go stale):
 
-`tests/unit/test_worktree_retire.py` (module m1):
-- `test_compact_stage_tag_parses_to_its_dotted_tuple` (:2706) — the five real compact tags expand to `(0, 32, 143)`..`(0, 32, 147)`; `v032143` == `v0.32.143`.
-- `test_dotted_and_bare_versions_parse_unchanged` (:2720) — dotted `v0.32.143`/`v0.33.7`/`v0.33` and bare `0.33.7` unchanged (no regression).
-- `test_newer_dotted_tag_still_reads_newer` (:2728) — a genuinely newer dotted tag still reads newer; `(0, 32, 143)` is NOT newer than `(0, 33, 7)`.
-- `test_unexpandable_compact_width_fails_closed` (:2735) — `v32`, `v0338`, `v03214`, `v0321434` -> `None`; the fail-closed DIRECTION (never newer).
-- `test_compact_tag_is_no_longer_kept_as_in_pipeline` (:2745) — the acceptance surface: `stage_keep_decision` on `v032143` is no longer `in-pipeline`, while `v0.33.8` STILL is.
-- `test_dotted_and_compact_equivalents_classify_identically` (:2756) — `v0.32.143` and `v032143` classify identically.
+```
+# the four version sites
+grep -n '__version__' daemon/__init__.py ; grep -n '^version = ' pyproject.toml
+sed -n '482p' uv.lock ; sed -n '231p' tests/test_api.py
 
-`tests/unit/test_retire_stage_trees.py` (module m2, all against the shell's embedded python extracted + exec'd STANDALONE by the file's existing AST harness):
-- `test_shell_embedded_parse_expands_compact_tag` (:4220) — the five compact tags expand.
-- `test_shell_embedded_parse_keeps_dotted_tags` (:4235) — dotted tags unchanged, `-dwr` / `+build5` suffixes stripped.
-- `test_shell_embedded_parse_fails_closed_on_unexpandable_width` (:4246) — the ambiguous widths -> `None`.
-- `test_shell_version_newer_reads_compact_as_older` (:4258) — `version_newer("v0.33.7","v032143") is True`; the reverse is `False`; `v0.33.8` vs `v0.33.7` still `True`.
-- `test_shell_and_python_instruments_normalize_identically` (:4268) — THE SHARED AGREEMENT TEST: both instruments over the 21-entry corpus. RED BY CONSTRUCTION in module m2's branch (the `.py` counterpart was at base there); GREEN on the merged tree.
+# the floor pair - both must read the merge commit, and be EQUAL to each other
+grep -n '^PIPELINE_SCRIPTS_REV=' scripts/upgrade/lib.sh
+grep -n '^PIPELINE_SCRIPTS_FLOOR_COMMIT = ' daemon/tools/upgrade_tools.py
 
-NOT A VERIFICATION STEP (the commission forbids it): do NOT run the retire/close pass over the five trees, and do NOT run `retire_stage_trees.sh --apply` / `--close` or `worktree_retire.py --execute` from this branch.
+# the executor-family coverage gate (the check stage.sh runs) - must be EMPTY
+bash -c '. scripts/upgrade/executor_family.sh; executor_family_verify_stamp_coverage "$(pwd)" 94ca7c2ebc779d0f5f2e8c0490cfa3741586dee0'
+
+# the migration delta that licenses ENSEMBLE_ROLLBACK_SAFE=1 - must be EMPTY
+git diff --name-only v0.33.13^{} 94ca7c2ebc779d0f5f2e8c0490cfa3741586dee0 -- daemon/migrations/versions/
+
+# the evidence artifact - byte-identical to the installed copy
+sha256sum .agents/tester/RESULTS/sonic-stage-tree-compact-tag-version-parse-results.md
+cmp /home/nea/agents-ensemble/.agents/tester/RESULTS/sonic-stage-tree-compact-tag-version-parse-results.md \
+    .agents/tester/RESULTS/sonic-stage-tree-compact-tag-version-parse-results.md
+
+# the release tip, by RECIPE
+git log --oneline -1 -S'0.33.14' -- daemon/__init__.py
+git rev-parse $(git log --oneline -1 -S'0.33.14' -- daemon/__init__.py | cut -d' ' -f1)^
+```
+
+**NOT A VERIFICATION STEP (this leg's fences forbid it):** do NOT cut the tag, do NOT run the stage, do NOT
+run `retire_stage_trees.sh --apply` / `--close` or `worktree_retire.py --execute`, do NOT arm, do NOT
+promote, do NOT write `.env` / DB / KV / the release dir.
 
 ## Bash-raises used
 
-none. No command exceeded the 600 s bash default. The two long test runs were executed as BACKGROUND processes, not blocking bash calls: `proc-73c2da3f` (the two test files, 277 s), `proc-2c5d37b8` (the same with `-rs`), `proc-649d915e` (daemon consumers + staged-payload janitors), `proc-e18d7b2d` (neighbouring suites). No `git stash`, no `git add -A`, no force-push, no tag, no push.
+**none.** No command exceeded the 600 s bash default; the long ones were BACKGROUND processes, not blocking
+bash calls: `proc-30b62431` (`uv sync`, the venv build for this tree) and `proc-06c73f6e` (the two touched
+test files, 282.34 s). No `git stash`, no `git add -A`, no force-push, no tag, no `--tags` push, no
+`git worktree remove` (this leg closes NO worktree — the commission fence puts the close gate in another
+leg).
 
 ## Complexity self-assessment
 
-`medium` — NOT softened. Reasons from the plan: the change is small in line count but lands in TWO instruments that gate tree removal, one of which is a shell script with an embedded python block whose self-containment is load-bearing for the standalone-exec harness; it required a cross-file contract (the shared corpus) that only goes green AFTER the integration merge; and the "one shared parse" shape had to be settled against a measured packaging constraint (the hand-listed shipped set) rather than on preference. It was NOT `high`: the diagnosis was pre-pinned by the leader, the blast radius is the version comparison only, no claim/close-gate semantics moved, no DB/KV/env write, no release-lane action, and the fail-closed direction is strictly safer than the status quo. No handover was raised; the commission proceeded at the `medium` band.
+`medium` — NOT softened. Reasons from the plan: the CONTENT fix is small (5 files, +384/-6) and was already
+reviewed and tested green before this leg began; the RELEASE VEHICLE is what set the band, because it is a
+nine-step ritual in which each step carries a measured trap — a slot collision across five occupancy
+surfaces, a floor pair that must be written by ONE single writer and must name the MERGE (never the bump),
+a bumper whose changelog fold would otherwise ship a stale prior body, a CHANGELOG whose every number had
+to be RE-MEASURED against this base rather than copied, and a vehicle shape that had to be reconciled with
+the v0.33.13 single-commit precedent. It was NOT `high`: nothing was invented, the blast radius is the
+version comparison plus a patch bump, no claim/close-gate semantics moved, no DB/KV/env/release-dir write,
+no tag, no stage, no promote, and the fail-closed direction is strictly safer than the status quo. No
+handover was raised; the commission proceeded at the `medium` band.
