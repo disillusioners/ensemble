@@ -15,11 +15,38 @@ The row is found by the EXISTING idempotency key
 ``futurer-sweep-consult:{project_id}:{batch_id}``
 (``daemon/services/futurer_sweep/consult.py``:
 ``consult_idempotency_key``; ``find_by_idempotency_key`` at
-``daemon/repositories/job_queue/repository.py``).  The tool reads EXACTLY
-ONE row — the batch the caller names — and returns ONLY that row's
-canonical facts.  It can never return another batch's facts: the key is
-per-batch, and the row's own metadata is re-checked (``trigger`` and
-``batch_id``) before anything is returned.
+``daemon/repositories/job_queue/repository.py``).
+
+THE OWNERSHIP GATE — WHY THE KEY ALONE IS NOT A BOUND
+------------------------------------------------------
+The idempotency key is CALLER-SUPPLIED input: the caller names a
+``project_id`` and a ``batch_id``, and the key is built from them.  A key
+therefore ADDRESSES a row; it does not AUTHORIZE one.  So the key is
+followed by the OWNERSHIP GATE: the row the key found must be provably
+THE CALLER'S OWN ROW, and the read is REFUSED (typed, loud) otherwise.
+
+The binding that makes the ownership provable is the row's OWN
+``instance_id`` COLUMN, and it is a PRODUCTION binding, not an
+assumption:
+
+* the consult row is WRITTEN with ``instance_id`` NULL (the dispatcher
+  enqueues a TASK job with no target instance), and
+* the JOB PROCESSOR binds it at ADMISSION — ``JobQueueService.start_job``
+  calls ``JobRepository.start_job_atomic_with_lock``, whose UPDATE writes
+  ``instance_id`` together with ``admission_state='active'`` — and it then
+  spawns the instance with EXACTLY that id
+  (``daemon/services/job_processor.py``: ``spawn_instance_with_mcp(...,
+  instance_id=started_job.instance_id, ...)``).
+
+So while a consult RUNS, the row the CONSULT KEY addresses — and only
+that row, since the key carries a partial UNIQUE index on
+``idempotency_key`` (``job_queue/models.py``) — carries that instance's
+id.  The gate therefore compares the found row's ``instance_id``
+against the CALLER'S instance id, and additionally re-checks the row's
+own ``trigger`` / ``batch_id`` / ``project_id`` against the request.  A
+row that fails ANY of those checks is REFUSED with the typed token
+``CONSULT_BUNDLE_NOT_OWNED`` — another batch's facts are NEVER
+returned, in this or any other project.
 
 WHY NO FILESYSTEM GRANT
 -----------------------
@@ -37,6 +64,12 @@ THE GATES
 * **READ ONLY.** There is no write path, no curation, no deletion and no
   pin/unpin anywhere in this module — the only repository call is
   ``find_by_idempotency_key`` (a SELECT).
+* **THE OWNERSHIP GATE.** The row the key found must be provably the
+  CALLER'S OWN row (its ``instance_id`` is the caller's, and its
+  trigger / batch id / project id are the ones named).  A row that
+  fails any of those checks is REFUSED with the typed token
+  ``CONSULT_BUNDLE_NOT_OWNED`` — another batch's facts are NEVER
+  returned, in this or any other project.
 * **NOT a new privileged category.** The category key ``futurer-bundle``
   is NOT in ``PRIVILEGED_TOOL_CATEGORIES`` — no new privileged category
   is added on this path.
@@ -79,6 +112,11 @@ CONSULT_TRIGGER = "futurer-sweep-consult"
 #: {project_id}:{batch_id}``).
 CONSULT_KEY_PREFIX = "futurer-sweep-consult"
 
+#: The typed refusal for a row that is NOT the caller's own row — the
+#: OWNERSHIP GATE's token.  Loud by construction: a foreign batch's
+#: facts are NEVER returned, and the refusal NAMES the reason.
+CONSULT_BUNDLE_NOT_OWNED = "CONSULT_BUNDLE_NOT_OWNED"
+
 
 class FuturerBundleReadInput(BaseModel):
     """Input schema for ``futurer_bundle_read``.
@@ -116,18 +154,13 @@ def _bundle_key(project_id: str, batch_id: str) -> str:
     return "%s:%s:%s" % (CONSULT_KEY_PREFIX, project_id, batch_id)
 
 
-def _extract_bundle(row: Any, *, batch_id: str) -> dict[str, Any] | None:
-    """The row's OWN bundle — ``None`` when the row is not this batch's.
+def _extract_bundle(row: Any) -> dict[str, Any] | None:
+    """The row's OWN bundle payload — ``None`` when it carries none.
 
-    Defense-in-depth beyond the idempotency key: the row's metadata must
-    carry the consult trigger AND the batch id the caller named, so a
-    colliding key can never leak another batch's facts.
+    The bundle's SHAPE is checked here; the row's IDENTITY (whose row it
+    is) is checked by :func:`_ownership_refusal`, which runs FIRST.
     """
     metadata = dict(getattr(row, "job_metadata", None) or {})
-    if metadata.get("trigger") != CONSULT_TRIGGER:
-        return None
-    if str(metadata.get("batch_id") or "") != str(batch_id):
-        return None
     bundle = metadata.get("bundle")
     if not isinstance(bundle, dict):
         return None
@@ -135,6 +168,63 @@ def _extract_bundle(row: Any, *, batch_id: str) -> dict[str, Any] | None:
     if not isinstance(subjects, list):
         return None
     return bundle
+
+
+def _ownership_refusal(
+    row: Any,
+    *,
+    batch_id: str,
+    project_id: str,
+    current_instance_id: str,
+) -> str | None:
+    """Why this row is NOT the caller's OWN row — ``None`` when it IS.
+
+    THE OWNERSHIP GATE.  Every check must PASS; the first failure
+    returns the reason the read is REFUSED (and the caller NEVER sees
+    another row's facts).
+
+    * **THE INSTANCE BINDING** — the row's own ``instance_id`` column
+      must equal the CALLER's instance id.  This is a PRODUCTION
+      binding, not an assumption: the consult row is enqueued with
+      ``instance_id`` NULL and the JOB PROCESSOR binds it at ADMISSION
+      (``JobQueueService.start_job`` → ``start_job_atomic_with_lock``),
+      then spawns the instance with EXACTLY that id
+      (``job_processor.py``: ``spawn_instance_with_mcp(...,
+      instance_id=started_job.instance_id, ...)``).  So while a consult
+      RUNS, its OWN row carries that instance's id — and a row bound to
+      a DIFFERENT instance (or to none) is NOT the caller's row.
+    * **THE TRIGGER** — the row's metadata must carry the consult
+      trigger, so a colliding key can never address a foreign row.
+    * **THE BATCH** — the row's own ``batch_id`` must be the batch the
+      caller named.
+    * **THE PROJECT** — the row's own ``project_id`` must be the
+      project the caller named.
+
+    The caller-supplied ids are therefore ASSERTIONS, never addresses
+    that grant access: they can only ever CONFIRM the row the caller
+    already owns.
+    """
+    caller = str(current_instance_id or "").strip()
+    if not caller:
+        # No caller identity -> no ownership can be proven -> refuse.
+        return "the caller carries no instance id to prove ownership with"
+
+    row_instance = str(getattr(row, "instance_id", None) or "").strip()
+    if not row_instance:
+        return "the row is not bound to any instance yet"
+    if row_instance != caller:
+        return "the row belongs to another instance"
+
+    metadata = dict(getattr(row, "job_metadata", None) or {})
+    if metadata.get("trigger") != CONSULT_TRIGGER:
+        return "the row is not a consult row"
+    if str(metadata.get("batch_id") or "") != str(batch_id):
+        return "the row carries another batch"
+
+    row_project = str(getattr(row, "project_id", None) or "").strip()
+    if row_project != str(project_id or "").strip():
+        return "the row belongs to another project"
+    return None
 
 
 def create_futurer_bundle_tools(
@@ -160,9 +250,11 @@ def create_futurer_bundle_tools(
             anything answering ``find_by_idempotency_key(key)`` (the job
             repository itself, the job-queue service's ``repository``,
             or the manager's ``job_queue_repository`` mount).
-        current_instance_id: The caller's instance id (unused by this
-            read — the tool reads the caller's OWN batch, addressed by
-            the ids the consult message names).
+        current_instance_id: The caller's instance id — THE OWNERSHIP
+            ANCHOR of the read.  The row the key found must be bound to
+            THIS instance (the production admission write binds a
+            consult row to the instance it spawns), so another batch's
+            facts are never returned.
         agent_id: The caller's agent id, captured at factory time.
         agent_tag: The caller's version tag, captured at factory time.
         project_id: The DEFAULT project scope for the idempotency key —
@@ -221,7 +313,24 @@ def create_futurer_bundle_tools(
                 % (batch, proj, _bundle_key(proj, batch))
             )
 
-        bundle = _extract_bundle(row, batch_id=batch)
+        refusal = _ownership_refusal(
+            row,
+            batch_id=batch,
+            project_id=proj,
+            current_instance_id=current_instance_id,
+        )
+        if refusal is not None:
+            # THE OWNERSHIP GATE — the row the key ADDRESSED is not the
+            # caller's OWN row.  REFUSE loudly and NEVER return its
+            # facts: another batch's frozen facts are the one thing this
+            # read must never do.
+            return _error(
+                "%s: the consult row for batch %r in project %r is not "
+                "this caller's own row (%s)"
+                % (CONSULT_BUNDLE_NOT_OWNED, batch, proj, refusal)
+            )
+
+        bundle = _extract_bundle(row)
         if bundle is None:
             return _error(
                 "CONSULT_BUNDLE_UNSTAGED: the consult row for batch %r "
@@ -244,6 +353,11 @@ priority, facts per subject) ride THIS consult job row's metadata, and
 this tool reads back EXACTLY the row my batch names — found by the
 batch's idempotency key, never guessed.
 
+The key ADDRESSES a row; it does not AUTHORIZE one. The row it finds
+must be bound to THIS instance (the row my consult was admitted under),
+so a read can never hand me another batch's facts — the refusal is
+typed and loud, never a silent empty answer.
+
 The facts are the snapshot the digests were computed over: advise on
 THESE, and use ``board_get`` as the independent cross-check against
 later board edits — never as the digest-bearing source.
@@ -262,6 +376,9 @@ Returns:
 Errors (never an exception):
     "ERROR: batch_id is required ..." — a bare invocation.
     "ERROR: CONSULT_BUNDLE_MISSING: ..." — no row for the batch.
+    "ERROR: CONSULT_BUNDLE_NOT_OWNED: ..." — the row found is not this
+        caller's own row (another instance's, another batch's, or
+        another project's); no facts are returned.
     "ERROR: CONSULT_BUNDLE_UNSTAGED: ..." — the row carries no bundle.
 
 Examples:
@@ -276,6 +393,7 @@ __all__ = [
     "BUNDLE_AGENT_ID",
     "BUNDLE_AGENT_TAG",
     "CATEGORY_KEY",
+    "CONSULT_BUNDLE_NOT_OWNED",
     "CONSULT_KEY_PREFIX",
     "CONSULT_TRIGGER",
     "create_futurer_bundle_tools",

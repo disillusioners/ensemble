@@ -17,6 +17,7 @@ import daemon.constants as dc
 
 from daemon.services.futurer_sweep.sweep import run_tick, SweepStatus
 from daemon.services.futurer_sweep.delivery import DELIVERED
+from daemon.services.futurer_sweep.subjects import select_subjects
 from daemon.services.empress_lovely_care import reset_for_tests, FlagState, SOURCE_ENV
 
 
@@ -808,7 +809,8 @@ async def test_A1a_a_refused_dispatch_says_so_IN_THE_STATUS(tmp_path, monkeypatc
     """A1 — THE REFUSAL IS IN THE STATUS, not only in the ``detail``.
 
     The background queue is ABSENT: the dispatch cannot be handed off, so
-    the tick must report ``DISPATCH_REFUSED`` and name a TYPED reason.
+    the tick must report the CONSULT'S OWN typed token
+    (``CONSULT_QUEUE_MISSING``) and name a TYPED reason.
 
     Pre-fix the tick reported ``status="DISPATCH_SCHEDULED"`` (the status
     LIED) with ``consult="CONSULT_BUNDLE_UNSTAGED"`` => RED on BOTH
@@ -852,8 +854,9 @@ async def test_A1b_a_refused_enqueue_says_so_IN_THE_STATUS(tmp_path, monkeypatch
     """A1 — THE REFUSAL IS IN THE STATUS when the ENQUEUE is refused.
 
     The queue RESOLVES but the enqueue raises: the dispatch was attempted
-    and refused, so the tick must report ``DISPATCH_REFUSED`` and the
-    refusal must be visible as a TYPED reason (never an exception blob).
+    and refused, so the tick must report the CONSULT'S OWN typed token
+    (``CONSULT_ENQUEUE_REFUSED``) and the refusal must be visible as a
+    TYPED reason (never an exception blob).
 
     Pre-fix the enqueue was never even REACHED (the bundle refused first),
     so ``consult`` was ``CONSULT_BUNDLE_UNSTAGED`` and the status lied =>
@@ -1058,8 +1061,9 @@ async def test_A3_unparseable_advice_is_REJECTED_and_lands_no_fence_note(
 async def test_A3_a_REFUSED_dispatch_lands_no_advice_note_at_all(tmp_path, monkeypatch):
     """A3 (REFUSED) — a refused dispatch lands NOTHING and says so.
 
-    The status must be ``DISPATCH_REFUSED`` and the subject's item must
-    carry NO advice-fence note.
+    The status must carry the CONSULT'S OWN typed token
+    (``CONSULT_QUEUE_MISSING``) and the subject's item must carry NO
+    advice-fence note.
     """
     from daemon.services.futurer_sweep.writer import ADVICE_FENCE
 
@@ -1364,4 +1368,132 @@ async def test_a_capped_board_read_names_the_cap_in_the_tick_detail(tmp_path, mo
     assert "board list capped at 200" in (status.detail or ""), (
         "the tick's detail must name the census reason (the 200 cap): %r"
         % (status.detail,)
+    )
+
+
+# ---------------------------------------------------------------------------
+# A1c — THE FRONT DOOR'S EXACT CASE: consult == CONSULT_BUNDLE_UNSTAGED
+# ---------------------------------------------------------------------------
+
+
+class _UnattachableSubject:
+    """A subject whose ``facts`` cannot be read.
+
+    THE REAL ATTACH-FAILURE TRIGGER.  The consult's evidence bundle is
+    attached by building ``metadata["bundle"]`` from the subjects
+    (``daemon/services/futurer_sweep/consult.py``); a subject whose
+    ``facts`` raise makes that build fail, and the dispatcher returns
+    ``ConsultOutcome(status=CONSULT_BUNDLE_UNSTAGED, ...)`` — the front
+    door's EXACT measured case.  No dispatcher is stubbed: the PRODUCTION
+    dispatcher runs and produces the outcome.
+    """
+
+    kind = "board-item"
+    id = "wi-unattachable"
+    title = "an unattachable subject"
+    digest = "a" * 64
+    priority = 3
+
+    @property
+    def facts(self) -> dict:
+        raise RuntimeError("the facts of this subject cannot be read")
+
+
+@pytest.mark.asyncio
+async def test_A1c_an_unstaged_bundle_carries_its_own_token_IN_THE_STATUS(
+    tmp_path, monkeypatch
+):
+    """A1c — ``CONSULT_BUNDLE_UNSTAGED`` IS the top-level status.
+
+    THE FRONT DOOR'S EXACT MEASURED CASE.  The bundle could not be
+    attached to the consult row, so the consult's own typed token is
+    ``CONSULT_BUNDLE_UNSTAGED`` — and that token must be what the
+    TOP-LEVEL status reports, so a reader keying on ``status`` alone can
+    never read a failed-closed dispatch as a scheduled one.
+
+    The DRIVER is the REAL attach-failure site: the production dispatcher
+    builds the bundle from the subjects and a subject whose ``facts``
+    raise makes that build fail, so the outcome is produced by PRODUCTION
+    code (``consult.py``'s ``ConsultOutcome(status=CONSULT_BUNDLE_UNSTAGED,
+    ...)``) — not by a stubbed dispatcher.
+
+    The CONTRAST is in THIS SAME TEST: the success case must still report
+    ``DISPATCH_SCHEDULED``, so the fix cannot have flattened the two
+    cases into one.
+    """
+    from daemon.services.futurer_sweep.subjects import SelectionResult
+
+    mgr, eng = _manager(tmp_path)
+    _arm_and_fire(monkeypatch)
+    jobs = _WorkingJobQueueService()
+    mgr.job_queue_service = jobs
+    mgr._job_queue_service = jobs
+    mgr.board_service.create_item(
+        title="open", body_md="b", project_id=dc.SYSTEM_DEFAULT_PROJECT_ID,
+        tags=[], created_by_instance="x",
+    )
+
+    # The subject selection yields the UNATTACHABLE subject — the real
+    # attach-failure trigger.
+    real_select = select_subjects
+
+    def _select_unattachable(sources, **kwargs):
+        return SelectionResult(
+            subjects=[_UnattachableSubject()], census=[], disposition=None
+        )
+
+    monkeypatch.setattr(
+        "daemon.services.futurer_sweep.sweep.select_subjects",
+        _select_unattachable,
+    )
+
+    status = await run_tick(mgr)
+
+    # (a) The TOP-LEVEL status IS the consult's own token — and it is
+    # NOT the hand-off literal.
+    assert status.status == "CONSULT_BUNDLE_UNSTAGED", (
+        "a consult whose bundle could not be attached must report its OWN "
+        "typed token IN THE STATUS; got status=%r consult=%r detail=%r"
+        % (status.status, status.consult, status.detail)
+    )
+    assert status.status != "DISPATCH_SCHEDULED", (
+        "a failed-closed dispatch must NEVER report DISPATCH_SCHEDULED; "
+        "got %r" % (status.status,)
+    )
+    # (b) The consult field names the same token.
+    assert status.consult == "CONSULT_BUNDLE_UNSTAGED", (
+        "the consult's own typed token must be carried; got %r"
+        % (status.consult,)
+    )
+    # (c) The DETAIL still names the precise reason — the token is not
+    # lost by being promoted to the status.
+    assert "CONSULT_BUNDLE_UNSTAGED" in (status.detail or ""), (
+        "the detail must still carry the precise reason; got %r"
+        % (status.detail,)
+    )
+
+    # (d) THE CONTRAST — the SUCCESS case must still report the hand-off
+    # literal.  The two cases must stay distinguishable.
+    monkeypatch.setattr(
+        "daemon.services.futurer_sweep.sweep.select_subjects", real_select
+    )
+    ok_mgr, ok_eng = _manager(tmp_path)
+    _arm_and_fire(monkeypatch)
+    ok_jobs = _WorkingJobQueueService()
+    ok_mgr.job_queue_service = ok_jobs
+    ok_mgr._job_queue_service = ok_jobs
+    ok_mgr.board_service.create_item(
+        title="open", body_md="b", project_id=dc.SYSTEM_DEFAULT_PROJECT_ID,
+        tags=[], created_by_instance="x",
+    )
+
+    ok_status = await run_tick(ok_mgr)
+
+    assert ok_status.status == "DISPATCH_SCHEDULED", (
+        "a handed-off dispatch must still report DISPATCH_SCHEDULED; got %r "
+        "(consult=%r)" % (ok_status.status, ok_status.consult)
+    )
+    assert ok_status.status != "CONSULT_BUNDLE_UNSTAGED", (
+        "the success case must NOT be flattened into the failure token; "
+        "got %r" % (ok_status.status,)
     )

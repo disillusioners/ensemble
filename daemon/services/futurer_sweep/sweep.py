@@ -178,6 +178,30 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
         )
 
         # find finished consults
+        #
+        # THE SCAN'S COST — BOUNDED BY DESIGN, AND MEASURED.
+        #
+        # The scan loads WHOLE ``JobItem`` rows, so each row carries its
+        # ``job_metadata`` — and a consult row's metadata carries the
+        # EVIDENCE BUNDLE (the frozen facts of the batch's subjects).
+        # The per-row cost is therefore bounded by the two subject caps:
+        # ``MAX_FACTS_CHARS_PER_SUBJECT`` (M = 1200 chars per subject)
+        # times ``MAX_SUBJECTS_PER_BATCH`` (N = 12 subjects per batch).
+        #
+        #   THE ARITHMETIC (the bound):  M x N = 1200 x 12 = 14,400
+        #   chars of facts per row; at the scan limit of 500 rows that
+        #   is 7,200,000 chars = 6.87 MiB of facts ALONE (plus the JSON
+        #   envelope, the digest list and the per-subject fields).
+        #
+        #   THE MEASUREMENT (the real number): a produced consult row
+        #   whose facts FILL the M budget serialises to ~15,083 bytes of
+        #   metadata per row, so a 500-row scan is ~7.19 MiB.
+        #
+        # So the scan's worst case is ~7 MiB of transient row data per
+        # tick — BOUNDED by the M/N caps and the 500-row limit, and
+        # never unbounded by the number of consults ever dispatched.
+        # (The rows are released when the scan's list goes out of scope;
+        # only the subjects that survive the filter are retained.)
         finished_rows: list[Any] = []
         try:
             from daemon.repositories.job_queue.repository import JobRepository
