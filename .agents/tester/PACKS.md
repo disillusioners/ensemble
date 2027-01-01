@@ -1,3 +1,11 @@
+<!-- sonic-truthfulness-trio-reverify-20270101-begin -->
+## SONIC TRUTHFULNESS TRIO RE-VERIFY — v0.33.9 (sonic tester) — tip `a6a379b9f` (content tip `d880d41de`), base `c55cf0ef0` (2027-01-01 — NEWEST-FIRST)
+
+<|message|> Pack / leg | Invocation | Scope | Last run | Status |
+|---|---|---|---|---|
+| `sonic_truthfulness_trio_reverify` (NEW 2027-01-01 — re-verify leg, sonic tester) | `cd $WT && timeout 600 bash test/packs/sonic_truthfulness_trio_reverify.sh` (inner `timeout 300` per leg; `PYTHON_BIN` overridable, default `/home/nea/ensemble-src/.venv/bin/python`; `ENSEMBLE_PYTEST_SCRATCH_ROOT` pinned under a mktemp dir; per-variable env scrub + `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` + `ENSEMBLE_RAM_GUARD=0` + `PYTHONDONTWRITEBYTECODE=1`; the tree under test is NEVER mutated — shell mutants run via the `RETIRE_STAGE_TREES_SCRIPT_OVERRIDE` seam in a scratch dir beside a copy of `disk_reclaim_eligibility.py`, the python mutant via an import-hook plugin; prints `RESULT: PASS\|FAIL\|TIMEOUT`; exit 0/1/124) | LEG 1 POSITIVE CONTROL: P6 mixed-state pin GREEN on the shipped behaviour (`kv-leg=pending-executor`). LEG 2 SENSITIVITY: precedence reverted -> RED; kv-leg field dropped -> RED; probe classification swapped (refused<->timeout, HTTPError->timeout) -> RED. LEG 3 FIXTURE SAFETY: escape guard refuses every live-shaped path; live census unchanged. NOT the full integrated sweep, NOT a cross-commit checkout (those are recorded in the RESULTS file) | 2027-01-01 @ tip `a6a379b9f` — re-verify leg; in-place runs measured: 6 failed/2 passed (close-receipt pins @ d291cc65a^, -k not p6 -> 5/2), 2 failed/7 passed (census-tier pins @ 6d4156c1^), 22 failed/16 passed (probe pins @ base, 38 nodes) and 18/16 (34-node file) | 🟡 registered — gate run pending |
+<!-- sonic-truthfulness-trio-reverify-20270101-end -->
+
 <!-- sonic-ari-room-prompt-surface-20261228-begin -->
 ## ARI ROOM PROMPT SURFACE — INTEGRATION GATE (sonic tester) — lane `feature/ari-room-rejoin-prompt-bullet` (tip `a93e52b25` = origin/latest; base `d2a657f5d`) (2026-12-28 — NEWEST-FIRST, supersedes NOTHING)
 
