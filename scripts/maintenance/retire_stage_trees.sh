@@ -1130,15 +1130,35 @@ def superseded_staged_rows(staged_seen, promoted):
     return out
 
 
+def normalize_version_core(core):
+    """The ONE version normalisation: a version CORE to a tuple, or None.
+
+    A DOTTED core keeps its parts ("0.32.143" -> (0, 32, 143)).  A COMPACT
+    core of exactly six digits expands to (major, minor, patch) — the
+    release tooling's compact spelling of "v0.32.143" is "v032143" — so
+    "032143" -> (0, 32, 143).  ANY OTHER single numeric component is
+    AMBIGUOUS ("0338" is 0.3.38 OR 0.33.8; "03214" is 0.32.14 OR 0.3.214)
+    and is therefore INCOMPARABLE (None): an incomparable version NEVER
+    compares as newer, and a tree whose version cannot be parsed is
+    refused, never retired.
+    """
+    parts = core.split(".")
+    if len(parts) == 1:
+        digits = parts[0]
+        if len(digits) != 6 or not digits.isdigit():
+            return None
+        return (int(digits[0]), int(digits[1:3]), int(digits[3:6]))
+    if not all(part.isdigit() for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
+
+
 def parse_version(tag):
     """Dotted-numeric version tuple, or None when the tag is incomparable."""
     if not tag or not tag.startswith("v"):
         return None
     core = tag[1:].split("-", 1)[0].split("+", 1)[0]
-    parts = core.split(".")
-    if not parts or not all(p.isdigit() for p in parts):
-        return None
-    return tuple(int(p) for p in parts)
+    return normalize_version_core(core)
 
 
 def version_newer(a, b):
