@@ -4,8 +4,8 @@ WHAT THIS PINS
 ==============
 * **member #2** — ``empress_lovely_care_sweep_v1`` exists in the code-owned
   registry with the council's C3 condition (the EXISTING
-  ``ensemble_workers_busy`` gauge, ``lt 3``, ``on_no_data="closed"``),
-  the hourly Ari payload (ONE tool call) and an ``enabled_resolver``
+  ``ensemble_workers_busy`` gauge, ``lt 1``, ``on_no_data="closed"``),
+  the every-two-hours Ari payload (ONE tool call) and an ``enabled_resolver``
   that reads the Empress_Lovely_Care flag's CACHE;
 * **member #1 is BYTE-IDENTICAL** — the disk row's frozen snapshot and
   its two source digests are pinned (the new field is the ONLY delta
@@ -17,8 +17,15 @@ WHAT THIS PINS
   STARTED;
 * **the write-path callback (Y5-d)** — a post-boot arm/disarm flips
   the row (and starts/stops the adapter);
-* **the metric gate** — the REAL evaluator fires below 3, skips at 3
+* **the metric gate** — the REAL evaluator fires below 1, skips at 1
   and never fires on a never-published gauge.
+
+THE EMPEROR'S ORDER (2027-01-01)
+=================================
+``Reduce the threshold to 1`` and ``sweep every two hours``: member #2's
+condition threshold moves ``3 -> 1`` and its cron moves
+``"0 * * * *" -> "0 */2 * * *"``. Every pin below is re-pointed at the
+ORDERED values — never weakened to make the change pass.
 
 Fence discipline: in-process only — a temp SQLite engine, the REAL
 registry / seeder / condition modules, a RECORDING adapter seam. No
@@ -56,21 +63,27 @@ from daemon.services.system_schedules import seeder
 
 # ── the frozen shape ──────────────────────────────────────────────────────
 
-#: The EXACT condition the council bound (C3): the EXISTING gauge, no
-#: new one, ``lt 3``, and ``on_no_data`` CLOSED (never "open").
+#: The EXACT condition the member ships — the member ships EXACTLY this
+#: condition. The council bound the EXISTING gauge (no new one) and
+#: ``on_no_data`` CLOSED (never "open"); the Emperor's 2027-01-01 order
+#: ("Reduce the threshold to 1") moves the threshold ``3 -> 1`` and
+#: nothing else.
 EMPRESS_CONDITION = {
     "type": "metric",
     "metric": "ensemble_workers_busy",
     "op": "lt",
-    "threshold": 3,
+    "threshold": 1,
     "on_no_data": "closed",
 }
 
-#: The EXACT message the row carries (the fired Ari's ONE tool call).
+#: The EXACT message the row carries (the payload carries the fired Ari's
+#: ONE tool call). The Emperor's 2027-01-01 order ("sweep every two
+#: hours") re-points the payload's wording; the ONE-tool-call guard
+#: (``futurer_sweep_tick``) is unchanged.
 EMPRESS_MESSAGE = (
-    "Empress_Lovely_Care hourly sweep — call futurer_sweep_tick exactly once; "
-    "if it reports UNARMED or DEFERRED stop; otherwise read the returned "
-    "status and stop."
+    "Empress_Lovely_Care sweep every two hours — call futurer_sweep_tick "
+    "exactly once; if it reports UNARMED or DEFERRED stop; otherwise read the "
+    "returned status and stop."
 )
 
 #: The FROZEN pre-edit snapshot of MEMBER #1 — the canonical JSON
@@ -473,7 +486,7 @@ async def _settle(predicate, *, attempts: int = 200, delay_s: float = 0.01) -> b
 
 
 class TestMemberTwo:
-    """MEMBER #2 — the Empress_Lovely_Care hourly futurer sweep."""
+    """MEMBER #2 — the Empress_Lovely_Care every-two-hours futurer sweep."""
 
     def test_the_member_is_registered_at_slot_two(self) -> None:
         assert reg.EMPRESS_LOVELY_CARE_SWEEP is reg.SYSTEM_SCHEDULES[1]
@@ -483,7 +496,13 @@ class TestMemberTwo:
         assert reg.get_definition("empress_lovely_care_sweep_v1") is reg.EMPRESS_LOVELY_CARE_SWEEP
 
     def test_the_condition_is_the_council_binding(self) -> None:
-        """C3 — the EXISTING gauge, ``lt 3``, ``on_no_data`` CLOSED."""
+        """The EXISTING gauge, ``lt 1``, ``on_no_data`` CLOSED.
+
+        The council bound the gauge and the closed ``on_no_data``; the
+        Emperor's 2027-01-01 order ("Reduce the threshold to 1") moved
+        the threshold alone. The WHOLE-condition assertion stays: the
+        member ships EXACTLY ``EMPRESS_CONDITION``.
+        """
         member = reg.EMPRESS_LOVELY_CARE_SWEEP
         assert dict(member.condition) == EMPRESS_CONDITION
         assert member.condition["on_no_data"] == "closed"
@@ -491,7 +510,7 @@ class TestMemberTwo:
         assert member.trigger_kind == reg.TRIGGER_KIND_METRIC
         assert member.condition["type"] == member.trigger_kind
 
-    def test_the_payload_is_the_hourly_ari_pass(self) -> None:
+    def test_the_payload_is_the_bi_hourly_ari_pass(self) -> None:
         payload = reg.EMPRESS_LOVELY_CARE_SWEEP.payload
         assert payload["agent"] == "ari"
         assert payload["message"] == EMPRESS_MESSAGE
@@ -499,7 +518,8 @@ class TestMemberTwo:
         assert payload["recurrence"] == "cron"
         assert payload["local_time"] == ""
         assert payload["instance_mode"] == "new_instance"
-        assert payload["schedule"] == "0 * * * *"
+        # The Emperor's 2027-01-01 order — every two hours, not hourly.
+        assert payload["schedule"] == "0 */2 * * *"
         # ONE tool call (the daemon does the rest).
         assert payload["message"].count("futurer_sweep_tick") == 1
 
@@ -514,8 +534,83 @@ class TestMemberTwo:
         condition = parse_condition(reg.EMPRESS_LOVELY_CARE_SWEEP.condition)
         assert condition.metric == "ensemble_workers_busy"
         assert condition.op == "lt"
-        assert condition.threshold == 3.0
+        assert condition.threshold == 1.0
         assert condition.on_no_data == "closed"
+
+
+# ── (a2) the ORDERED constants reach a LIVE row ──────────────────────────
+
+
+class TestTheOrderedConstantsReachTheRow:
+    """THE ACCEPTANCE — the ordered constants are not only in the source.
+
+    Two non-vacuous legs:
+
+    * the RED-on-pre-fix leg reads the condition out of the member's
+      OWN drift contract (``expected_config()`` — the keys the seeder
+      re-asserts on every boot) and asserts the ORDERED threshold; it
+      is RED while the registry still carries the pre-order ``3``;
+    * the convergence leg builds a row that still carries the
+      pre-order values, asks the seeder's OWN drift path which keys
+      drifted, and then drives the seeder's OWN repair path and reads
+      the REPAIRED row back — the order reaches a LIVE row.
+    """
+
+    def test_the_drift_contract_carries_the_ordered_threshold(self) -> None:
+        """RED-on-pre-fix — the drift contract carries threshold 1.
+
+        A test that passes on BOTH trees proves NOTHING: this leg
+        reads the member's own ``expected_config()`` (the contract the
+        seeder repairs a live row against), so it is RED on any tree
+        whose registry still carries the pre-order threshold.
+        """
+        expected = reg.EMPRESS_LOVELY_CARE_SWEEP.expected_config()
+        assert expected["condition"]["threshold"] == 1
+
+    @pytest.mark.asyncio
+    async def test_the_order_reaches_a_live_row_through_the_drift_path(
+        self, engine
+    ) -> None:
+        """THE BOOT-CONVERGENCE LEG — the order reaches a LIVE row.
+
+        ``config_json()`` is a FLAT dict (the payload fields +
+        ``condition`` + ``system_key``), so the nested threshold shows
+        up under the TOP-LEVEL key ``condition`` and the cron under
+        ``schedule``. A row that still carries the PRE-ORDER threshold
+        and the PRE-ORDER cron must be SEEN as drifted by the seeder's
+        own drift path, and its own repair path must write the ordered
+        values back into the row.
+
+        The seeder is DRIVEN AS IT IS — never changed to make this
+        pass.
+        """
+        repo = _Repo(engine)
+        member = reg.EMPRESS_LOVELY_CARE_SWEEP
+
+        # The row as the member's OWN contract carries it, with the
+        # pre-order threshold and the pre-order cron put back.
+        stale = dict(member.expected_config())
+        stale["condition"] = {**stale["condition"], "threshold": 3}
+        stale["schedule"] = "0 * * * *"
+        repo.create_source_config(
+            source_type="scheduler",
+            name=member.label,
+            config=stale,
+            enabled=False,
+            autostart=True,
+            system_owned=True,
+        )
+        row = _empress_row(repo)
+
+        drift = seeder._expected_drift(member, row)
+        assert "condition" in drift, drift
+        assert "schedule" in drift, drift
+
+        await seeder._converge_existing(repo, member, row, start=False)
+
+        repaired = repo.get_source_config(row.source_id)
+        assert repaired.config["condition"]["threshold"] == 1, repaired.config
+        assert repaired.config["schedule"] == "0 */2 * * *", repaired.config
 
 
 # ── (b) member #1 is BYTE-IDENTICAL ──────────────────────────────────────
@@ -955,8 +1050,15 @@ class TestMetricGate:
         condition = parse_condition(reg.EMPRESS_LOVELY_CARE_SWEEP.condition)
         return evaluate(condition, reader=default_reader)
 
-    @pytest.mark.parametrize("busy", [0, 1, 2])
+    @pytest.mark.parametrize("busy", [0])
     def test_the_row_fires_while_the_system_is_idle(self, busy) -> None:
+        """The FIRE side of the ordered boundary (``lt 1`` ⇒ only 0).
+
+        The Emperor's 2027-01-01 order moved the threshold ``3 -> 1``,
+        so the FIRE window shrank to a SINGLE value: only an idle
+        ensemble (zero busy workers) fires the row. The skip side
+        starts at 1 (``test_the_row_skips_at_one_busy_worker``).
+        """
         from daemon.services.metrics_query.wiring import w2
 
         w2.workers_busy.set(busy, pool="worker")
@@ -964,10 +1066,17 @@ class TestMetricGate:
         assert decision.decision == "fire", decision.detail
         assert decision.observed == float(busy)
 
-    def test_the_row_skips_at_three_busy_workers(self) -> None:
+    @pytest.mark.parametrize("busy", [1, 2, 3])
+    def test_the_row_skips_at_one_busy_worker(self, busy) -> None:
+        """The SKIP side of the ordered boundary (``lt 1`` ⇒ skips at 1+).
+
+        Three cases where the old boundary had ONE: the ordered
+        boundary is TIGHTER, so the skip window starts at 1 and is
+        pinned at 1, 2 AND 3.
+        """
         from daemon.services.metrics_query.wiring import w2
 
-        w2.workers_busy.set(3, pool="worker")
+        w2.workers_busy.set(busy, pool="worker")
         decision = self._decide()
         assert decision.decision == "skip", decision.detail
         assert decision.reason == "comparison_false"
