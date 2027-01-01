@@ -1,20 +1,20 @@
 # HANDOFF — v0.33.9 "THE TRUTHFULNESS TRIO" (stage-only, NO promote)
 
-**Content tip: `4db7314a2`** on `feature/v0.33.9-truthfulness-trio` (pushed). This HANDOFF commit
+**Content tip: `d880d41d`** on `feature/v0.33.9-truthfulness-trio` (pushed). This HANDOFF commit
 rides ON TOP of it (a commit cannot contain its own sha; the content tip is the one that
 carries the cut's code, tests, doc and CHANGELOG entry).
 **Cut base: `c55cf0ef0`** (= `origin/latest` = tag `v0.33.7`, the live release).
 **Content delta over `v0.33.7`** (the five module branches, EXCLUDING this file and the
-CHANGELOG's own lines, which are written after the measurement): **10 files, +2419/-100**
-(`git diff --numstat c55cf0ef0 <content-tip> -- <the 10 files>`); the `CHANGELOG.md` entry is
-+10/-0, and this file's own lines are deliberately NOT counted (a file cannot truthfully count itself): the tip is those 11 files plus this one. The integrator's
+CHANGELOG's own lines, which are written after the measurement): **10 files, +2423/-100**
+(`git diff --numstat c55cf0ef0 <content-tip> -- <the 10 files>`): the three ITEM branches 9 files (+2422/-99) and the runbook spec +1/-1; this file's own lines
+are deliberately NOT counted (a file cannot truthfully count itself). The integrator's
 four-site version bump (+4/-4, NOT run) lifts the trunk tip to 16 files.
 **Migration delta over `v0.33.7` under `daemon/migrations/versions/`: EMPTY (0 files)** —
 166 distinct prefixes == 166 `.sql` files.
-**`contains_contract_phase` is TRUE** — the stage derives it from
-`grep -liE 'DROP[[:space:]]+TABLE|DROP[[:space:]]+COLUMN'` over the migration corpus, and
-**139 files match**. (A separate count, so no figure is mistaken for the derivation: 18
-migration files mention the word "contract" in their CONTENT, 0 in their FILENAMES.) Terminals:
+**`contains_contract_phase` is TRUE** — `scripts/upgrade/stage.sh:457` derives it with
+`grep -liE 'DROP[[:space:]]+TABLE|DROP[[:space:]]+COLUMN'` over `daemon/migrations/versions/*.sql`,
+and **139 files match**. (A file count that merely MENTIONS the word "contract" is NOT the derivation and is
+deliberately not quoted here.) Terminals:
 `contains_contract_phase=true` is EXPECTED, and **`ENSEMBLE_ROLLBACK_SAFE=1` MUST be passed
 explicitly at stage time** — the derive-path greps the WHOLE corpus and exits 78 on these
 legacy trees; the EMPTY migration delta is what makes the explicit `=1` a truthful adjudication.
@@ -83,7 +83,13 @@ Per module (disjoint file sets; every merge clean — `ort`, zero conflicts):
    census row for the same path rendered `rc=0 kv-leg=executor-receipted` (success-sounding)
    while a leg was genuinely pending. The expression is now `unverified` > `pending-executor` >
    `executor-receipted` > `settled` (a pure reorder, so the script's line numbers did not move).
-   P6 pins the mixed state ON THE OPERATOR LINE.
+   P6 pins the mixed state ON THE OPERATOR LINE. **AND the adjudicated cleanup (`3d71698f0`,
+   merged `e61418f4c`) — comments and docstrings ONLY, no behaviour change:** the emitter's
+   comment and the P6/helper docstrings said the census was STATIC; the lead adjudicated that
+   over-claim wrong (the census is SHARED) and it now says so. `receipted_keys` is ALL-OR-EMPTY
+   (`if kv_receipt: for action in actions: status = executor-receipted` receipts EVERY action),
+   so a static census can never produce the mixed state — the second row must APPEAR BETWEEN THE
+   TWO READS, which is what the P6 helper injects.
 5. **The stage-tree census names the root it read (item 2, pin-only).** The repo-tier lever was
    ALREADY FIXED at `6d4156c1` (v0.33.6): the managed key `limits.disk_watchdog_stage_tree_repo`
    WINS over the explicit env tier `ENSEMBLE_STAGE_TREE_REPO`, both unset DISABLES the census
@@ -137,11 +143,13 @@ Per module (disjoint file sets; every merge clean — `ort`, zero conflicts):
   (measured verdicts). The mixed state therefore requires the census FILE to differ between the
   two reads — the shared census is an export other lanes refresh, and the executor reads it
   twice (`Ctx()` at :1349, then `read_census` at :3131). **The emitter's own comment at
-  :3124-3130 over-claims**: "the census is a STATIC input ... nothing on this path writes it ...
-  The read therefore yields the SAME rows it yielded before the removal" is TRUE of this path's
-  own writes and NOT guaranteed against other writers. That "therefore" is what makes the mixed
-  state look unreachable; it is REPORTED, not changed (out of the fix list, and a comment edit
-  would shift the line numbers the CHANGELOG cites).
+  :3124-3130 over-CLAIMED**: it said the census was STATIC ("... the read therefore yields the
+  SAME rows ..."). True of this path's own writes, FALSE against other writers of the SHARED
+  census export. **CORRECTED at `3d71698f0` (merged `e61418f4c`), comments only**: the block now
+  says this path writes no census but the census is SHARED (another lane, or a re-armed claim,
+  can change it between the decision-pass read and the re-read — exactly the mixed state), and
+  the P6 docstring and the helper docstring say the same. 6 lines in, 6 lines out, so every
+  CHANGELOG citation still resolves (verified :3174 :3184 :3204 :3247 :3274 :3532 :831 :850).
 - **The RELEASE IS HELD** (see the status header). Until the consult lane's merged trunk tip
   carries `daemon/tools/futurer_bundle.py`, this cut must not be staged.
 - **The version-bump FROM value is ambiguous and is STATED, not resolved:** the four sites read
