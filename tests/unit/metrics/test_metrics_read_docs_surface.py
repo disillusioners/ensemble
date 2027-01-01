@@ -154,7 +154,7 @@ class TestLoaderRendering:
             # category; the CATEGORY_DOC reaches the agent through
             # ``tool_help`` and through the agent's tools_note.md).
             # The asymmetry sentence's landing sites are therefore the
-            # CATEGORY_DOC and the three tools_note.md sections — both
+            # CATEGORY_DOC and the four holder tools_note.md sections — both
             # asserted below (AmC-11).
 
     def test_an_empty_allow_agent_gets_nothing_metrics_shaped(self) -> None:
@@ -235,7 +235,7 @@ class TestToolsNoteSections:
 
 class TestPromptArtifactImplication:
     """The ``agents/`` delta moves the prompt-artifact baseline on EXACTLY
-    the three ``tools_note.md`` files (council W7: ``meta.json`` is NOT a
+    the four holder ``tools_note.md`` files (council W7: ``meta.json`` is NOT a
     versioned prompt artifact)."""
 
     def test_the_baseline_tracks_the_holder_tools_notes_only(self) -> None:
