@@ -35,8 +35,13 @@ THE THREE PINS IN THIS FILE
 2. LOUD FAILURE — an UNREADABLE binding (a worker-like object with no
    ``_heartbeat``, or a ``_heartbeat`` with no ``_current_task_id``)
    must NOT become a published zero. The truth is UNKNOWN, and unknown
-   is not zero: the derivation must raise, or the caller must refuse to
-   publish the series AND log at ERROR.
+   is not zero. The GAUGE-side pin enforces TWO CONJUNCTS: the
+   derivation RAISED, AND no value was published for that lane DURING
+   the failure (the gauge's ``set`` call is INSTRUMENTED for the
+   duration of the adapter call — a snapshot read afterwards could not
+   tell a leftover series from one written during the failure). The
+   TOOL-side pin enforces the explicit-unknown payload plus an ERROR
+   record.
 3. ONE DERIVATION — the two call sites must agree: same pool, same
    moment, same non-zero number.
 
@@ -298,15 +303,6 @@ def _drive_one_task() -> tuple[_Observation, Worker, _PoolDouble, _ManagerDouble
     return observation, worker, pool, manager
 
 
-def _published_lanes() -> set[str]:
-    """The pool lanes the busy gauge has PUBLISHED."""
-    for metric in cm.registered_metrics():
-        if metric.name == GAUGE_NAME:
-            snapshot = metric.published_snapshot() or {}
-            return {dict(key).get("pool") for key in snapshot}
-    raise AssertionError(f"{GAUGE_NAME} is not registered")
-
-
 @pytest.fixture(autouse=True)
 def _clean_registry():
     """A clean metric registry — the publisher state is process-global."""
@@ -383,49 +379,129 @@ def test_the_busy_count_moves_with_the_production_worker() -> None:
 
 
 # ── PIN 2 — the loud failure (the metric call site) ───────────────────────
+class _GaugeSetSpy:
+    """Instruments the busy gauge's ``set`` call for a bounded window.
+
+    The gauge object is a SLOTTED ``cm.Metric`` (no instance ``__dict__``),
+    so the spy is installed on the class and filtered by object identity:
+    the calls it records ARE the calls the ``ensemble_workers_busy`` object
+    itself received. The window is the adapter call and nothing else.
+    """
+
+    def __init__(self, gauge: Any, calls: list[tuple[Any, dict[str, Any]]]) -> None:
+        self._gauge = gauge
+        self._calls = calls
+        self._original = type(gauge).set
+
+    def __enter__(self) -> "_GaugeSetSpy":
+        gauge = self._gauge
+        original = self._original
+        calls = self._calls
+
+        def _spy(metric: Any, value: Any, labels: Any = None, **kwargs: Any) -> Any:
+            if metric is gauge:
+                merged = dict(labels or {})
+                merged.update(kwargs)
+                calls.append((value, merged))
+            return original(metric, value, labels, **kwargs)
+
+        type(gauge).set = _spy  # type: ignore[method-assign]
+        return self
+
+    def __exit__(self, *exc: Any) -> bool:
+        type(self._gauge).set = self._original  # type: ignore[method-assign]
+        return False
+
+
 def test_the_metric_read_is_loud_when_the_binding_is_unreadable(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """An unreadable binding must NOT become a published ZERO."""
+    """An unreadable binding must NOT become a published ZERO.
+
+    THE CONTRACT — TWO CONJUNCTS, BOTH ENFORCED
+    ===========================================
+    (i)  the derivation RAISED for the unreadable binding: an UNKNOWN must
+         never default to a zero;
+    (ii) NO value was published for that lane DURING the failure: the
+         adapter's ``set`` call on the busy gauge is INSTRUMENTED for the
+         duration of that call, and the instrumented call must NOT have
+         happened for the failing lane.
+
+    (ii) is a CONJUNCTION with (i), not an alternative to it. A
+    disjunction would be vacuous here: the derivation raises FIRST, so an
+    "or"-shaped assertion would never reach the caller-side arm and the
+    caller could publish a fabricated zero behind a green gate.
+
+    WHAT (ii) DOES NOT CLAIM
+    ========================
+    (ii) does NOT claim the lane's series is ABSENT, and it does not
+    assert absence: ``daemon/checkpoint_metrics.py::Metric.set`` writes
+    into a PERSISTENT per-label ``_series`` map, and the metrics layer has
+    NO series-removal primitive anywhere (no ``remove_series`` /
+    ``clear_series`` / ``unset``, no ``_series.pop``) — a lane that is not
+    ``set`` keeps its last value and the registry exports it untimestamped.
+    Absence is therefore NOT achievable in this cut, and inspecting
+    ``_series`` / ``published_snapshot`` AFTERWARDS could not tell a
+    leftover series from one written during the failure. The honest,
+    enforceable claim is the narrower one: NO NEW value was published for
+    that lane DURING the failure.
+    """
     pool = _PoolDouble()
     # A worker-like object with NO `_heartbeat` at all.
     pool._workers.append(_UnboundSlot())
     manager = _ManagerDouble(pool)
     wiring_sources.bind_sources(wiring_sources.WiringSources(manager=manager))
 
+    gauge = w2.workers_busy
+    recorded: list[tuple[Any, dict[str, Any]]] = []
+
     derivation_raised: Exception | None = None
     busy: int | None = None
-    try:
-        busy = _busy_count(pool)
-    except Exception as exc:  # noqa: BLE001 — the loud shape (i)
-        derivation_raised = exc
-
     caller_raised: Exception | None = None
+
     with caplog.at_level(logging.ERROR):
+        # (i) THE DERIVATION ITSELF — does it refuse to answer?
         try:
-            w2.adapt_f11(None)
+            busy = _busy_count(pool)
         except Exception as exc:  # noqa: BLE001 — the loud shape (i)
-            caller_raised = exc
-    published = _published_lanes()
+            derivation_raised = exc
+        # (ii) THE CALLER — instrumented for the duration of the call.
+        with _GaugeSetSpy(gauge, recorded):
+            try:
+                w2.adapt_f11(None)
+            except Exception as exc:  # noqa: BLE001 — the loud shape (i)
+                caller_raised = exc
     error_records = [r for r in caplog.records if r.levelno >= logging.ERROR]
 
-    loud = (
-        derivation_raised is not None
-        or caller_raised is not None
-        or (
-            busy is None
-            and "worker" not in published
-            and bool(error_records)
-        )
+    # (i) THE DERIVATION RAISED.
+    assert derivation_raised is not None, (
+        "the derivation did NOT raise for an unreadable binding: it returned "
+        f"{busy!r} — a defaulting getattr turned the UNKNOWN into a zero. "
+        "That fabricated zero is exactly what this pin exists to kill."
     )
-    assert loud, (
-        "an UNREADABLE binding became a PUBLISHED ZERO: the busy "
-        f"derivation returned {busy!r} for a worker whose binding cannot "
-        f"be read, the {GAUGE_NAME} series published for the lanes "
-        f"{sorted(str(lane) for lane in published)}, and "
-        f"{len(error_records)} ERROR-level records were logged. The truth "
-        "is UNKNOWN — unknown is not zero: the derivation must raise, or "
-        "the caller must refuse to publish the series AND log at ERROR."
+
+    # (ii) NOTHING WAS PUBLISHED FOR THAT LANE DURING THE FAILURE.
+    lane_calls = [
+        (value, labels) for value, labels in recorded if labels.get("pool") == "worker"
+    ]
+    assert not lane_calls, (
+        "the caller PUBLISHED a value for the failing lane DURING the "
+        f"failure: {lane_calls!r} — the derivation raised (so the truth is "
+        f"UNKNOWN) and the adapter still wrote a number for that lane on "
+        f"the {GAUGE_NAME} gauge. A fabricated zero that means 'unknown' "
+        "is exactly what this pin exists to kill. NOTE: this pin does not "
+        "claim the lane's series is absent — the metrics layer has no "
+        "series-removal primitive, so a leftover series is indistinguishable "
+        "from one written during the failure; what is enforced is that NO "
+        "NEW value was published for that lane during the failure."
+    )
+
+    # (iii) THE FAILURE WAS LOUD — logged at ERROR, or the exception
+    #       escaped the adapter (an uncaught loud failure).
+    assert error_records or caller_raised is not None, (
+        "the failure was SILENT: the derivation raised, nothing was "
+        "published, but no ERROR-level record was logged and the exception "
+        "did not escape the adapter — an unknown that nobody is told about."
     )
 
 
