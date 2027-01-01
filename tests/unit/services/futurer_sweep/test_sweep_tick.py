@@ -829,7 +829,8 @@ async def test_A1a_a_refused_dispatch_says_so_IN_THE_STATUS(tmp_path, monkeypatc
     status = await run_tick(mgr)
 
     # v0.33.8 RULING 1: the tick's top-level status CARRIES UP the
-    # consult's OWN typed token — there is NO DISPATCH_REFUSED literal.
+    # consult's OWN typed token — there is NO separate refusal literal of
+    # the tick's own.
     # This leg's consult outcome is CONSULT_QUEUE_MISSING (the background
     # queue is ABSENT), and that is the literal the status must carry.
     assert status.status == "CONSULT_QUEUE_MISSING", (
@@ -876,7 +877,8 @@ async def test_A1b_a_refused_enqueue_says_so_IN_THE_STATUS(tmp_path, monkeypatch
 
     # v0.33.8 RULING 1: this leg's consult outcome is CONSULT_ENQUEUE_REFUSED
     # (the queue RESOLVES but the enqueue raises) — that typed token is what
-    # the top-level status must carry (there is NO DISPATCH_REFUSED literal).
+    # the top-level status must carry (there is NO separate refusal literal
+    # of the tick's own).
     assert status.status == "CONSULT_ENQUEUE_REFUSED", (
         "a refused enqueue must carry the consult's OWN typed token IN THE "
         "STATUS; got status=%r consult=%r detail=%r"
@@ -1073,7 +1075,7 @@ async def test_A3_a_REFUSED_dispatch_lands_no_advice_note_at_all(tmp_path, monke
 
     # v0.33.8 RULING 1: the missing-queue driver's consult outcome is
     # CONSULT_QUEUE_MISSING — the top-level status carries THAT token
-    # (there is NO DISPATCH_REFUSED literal).
+    # (there is NO separate refusal literal of the tick's own).
     assert status.status == "CONSULT_QUEUE_MISSING", (
         "a refused dispatch must carry the consult's OWN typed token IN THE "
         "STATUS; got %r (consult=%r)" % (status.status, status.consult)
@@ -1102,8 +1104,8 @@ async def test_A3_the_three_branches_are_GENUINELY_distinguishable(tmp_path, mon
     * UNPARSEABLE  -> status DISPATCH_SCHEDULED, a REJECTION note PRESENT,
                       NO advice-fence note
     * REFUSED      -> the consult's OWN typed refusal token IN THE STATUS
-                      (v0.33.8 RULING 1 — there is NO DISPATCH_REFUSED
-                      literal), NO note at all
+                      (v0.33.8 RULING 1 — there is NO separate refusal
+                      literal of the tick's own), NO note at all
     """
     from daemon.services.futurer_sweep.writer import ADVICE_FENCE, SWEEP_ADVICE_REJECTED
 
@@ -1309,8 +1311,8 @@ async def test_the_consult_dispatch_widens_no_privilege(tmp_path, monkeypatch):
     # The MagicMock queue RESOLVES but its ``enqueue`` is not awaitable, so
     # the enqueue is REFUSED — and v0.33.8 RULING 1 says the tick's
     # top-level status CARRIES UP the consult's OWN typed token
-    # (CONSULT_ENQUEUE_REFUSED for this leg); there is NO DISPATCH_REFUSED
-    # literal.
+    # (CONSULT_ENQUEUE_REFUSED for this leg); there is NO separate refusal
+    # literal of the tick's own.
     assert status.status == "CONSULT_ENQUEUE_REFUSED", (
         "a refused enqueue must carry the consult's OWN typed token IN THE "
         "STATUS; got %r (consult=%r)"

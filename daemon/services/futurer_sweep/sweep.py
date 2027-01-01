@@ -411,7 +411,8 @@ async def _run_tick_impl(manager: Any, *, now: datetime | None = None) -> SweepS
     # dispatch EXCEPTION carries the CLEAN ``CONSULT_DISPATCH_FAILED``
     # token — the exception type stays visible in ``consult`` and in
     # ``detail`` (``consult=CONSULT_DISPATCH_FAILED: <Type>``), never in
-    # the status.  There is NO ``DISPATCH_REFUSED`` literal.
+    # the status.  There is NO separate refusal literal of the tick's own —
+    # the consult's OWN typed token is CARRIED UP verbatim.
     if handed_off:
         tick_status = "DISPATCH_SCHEDULED"
     else:
