@@ -1,6 +1,6 @@
 # HANDOFF — op-instruments-cut (sonic-team, FROZEN [sonic-handoff-v2])
 
-task `op-instruments-cut` · project agents-ensemble (83da04de) · base `c55cf0ef0a839e23413cc431a32ebbbf2d677398` (= `origin/latest` at cut-open, the v0.33.7 source) · release tip `f8cfad0fb080db203666f080464cc8b8577081bf` on `feature/op-instruments-cut` · **STAGE ONLY — NO promote.**
+task `op-instruments-cut` · project agents-ensemble (83da04de) · base `c55cf0ef0a839e23413cc431a32ebbbf2d677398` (= `origin/latest` at cut-open, the v0.33.7 source) · release tip: **the commit that adds THIS HANDOFF REVISION** on `feature/op-instruments-cut` — resolve it LIVE (`git rev-parse feature/op-instruments-cut`); a sha pinned in this file would rot on the next commit, and the reviewer's finding was precisely that this handoff certified a tree it did not describe. (The verification wave reviewed tip `101088d98`; the fix round that followed added the receipt-honesty fix on top of it.) · **STAGE ONLY — NO promote.**
 
 ## Files touched across modules
 
@@ -11,8 +11,8 @@ task `op-instruments-cut` · project agents-ensemble (83da04de) · base `c55cf0e
 - `daemon/routers/schedules.py` — the REST first-class `condition` field, its precedence, the typed 400, and the REST re-arm.
 - `tests/unit/tools/test_tool_full_doc_scheduling.py`, `tests/unit/tools/fixtures/tool_full_doc_scheduling_base.json` — the frozen `_full_doc_` pin, re-pointed in the same commit.
 - `tests/unit/tools/fixtures/module_level_inputs_a_base.json` — OUT-OF-SET re-point (the frozen agent-visible OpenAI payload of the changed tool); adjudicated and accepted.
-- `tests/unit/test_schedule_condition_edit.py` — NEW, 54 acceptance nodes.
-- `test/packs/schedule_condition_edit_unit_test.sh` — NEW, 137 nodes.
+- `tests/unit/test_schedule_condition_edit.py` — NEW, **67** acceptance nodes (the set (a)–(j) plus the fix round's two receipt-honesty legs).
+- `test/packs/schedule_condition_edit_unit_test.sh` — NEW, **150** nodes (LEG 1 = 67 acceptance, LEG 2 = 83 regression).
 - `.agents/tester/PACKS.md` — Module A owns this file.
 
 **Module B — `ari-metrics-read-grant`** (branch `feature/op-instruments-metrics`, tip `2962e1069`; `f1803c6c6` + `675109502` + `2962e1069`) — 22 files:
@@ -33,6 +33,8 @@ task `op-instruments-cut` · project agents-ensemble (83da04de) · base `c55cf0e
 **Item 1 — a schedule's CONDITION became a first-class, agent-visible, settable/changeable/clearable channel.** Before this cut the create path had a condition and every update path did not: `ScheduleUpdatePayload`, `TaskScheduleUpdateInput` and `ScheduleUpdate` carried none, so the agent tool could neither set nor clear a gate and the REST surface carried one only invisibly inside the free-form `config` blob (absent from the OpenAPI schema the front door reads). All three surfaces now carry it, routed into ONE validation path (`_validate_condition_shape` → the frozen `schedule_condition.parse_condition`); no second validator was written. Three states are told apart by `model_fields_set` (pydantic v2), never by the value: OMITTED leaves the stored condition unchanged, EXPLICIT NULL clears it, a mapping replaces it. The agent tool's channel is `condition` + an explicit `clear_condition` boolean, because the tool-call layer hands the function every defaulted field, making an omitted condition and an explicit null indistinguishable at that boundary — the tool controls `model_fields_set` itself. The REST surface gains a first-class field that wins over the legacy `config["condition"]` blob and produces the same typed 400 with the same `condition_*` code.
 
 **The fence follows the field.** `_update_verb` now returns `VERB_CONDITION_EDIT` when the payload carries a condition, including an explicit clear; without that the agent tool would have been fenced as the looser `VERB_UPDATE` family and become a hole around the REST path's `SYSTEM_SCHEDULE_CONDITION_EDIT` refusal.
+
+**REVISION 3 — THE RECEIPT STOPPED CLAIMING MORE THAN HAPPENED (the verification wave's fix round).** The wave came back **TEST: PASS** with **REVIEW: NEEDS-REVISION** — the behaviour was right, two CONTRACT/DOC defects were not. Both are fixed in the delivered tree: **(FIX 2)** the service's re-arm receipt now **gates on `_condition_present`** — a request that carried **no** condition emits `not_applicable` with `last_rearmed_at=None`, so a RENAME no longer reports "the adapter was rebuilt and started with the new config" (the REST surface was the reference all along; the four doc claims were RIGHT and the code was wrong, so no doc was edited to match the bug); **(FIX 3)** the tool's success-receipt `condition_tier` is now gated on whether the condition channel was used, so **both surfaces agree** for the same no-condition write — while the **refusal** path is untouched and still names the tier AND the code owner (the leg that cures anomaly `2fdadb23`); **(FIX 4)** an unused import removed. Two regression legs carry it (a no-condition update reports `not_applicable` with `last_rearmed_at=None`; the two surfaces agree), **mutation-proven** (planted mutant → RED → byte-identical restore) and **RED on the pre-revision tip** (`ee6ec5ab3`: 2 failed / 65 passed, the 65 rev-2 legs staying green). Counts: **67 acceptance nodes**, **150-node** pack, `RESULT: PASS`.
 
 **Revision 2 (the promoted gate): the re-arm is now an ACCEPTANCE LEG, and the projection stopped lying.** **(g)** after a REST (or service) `condition` update the **RUNNING ADAPTER** holds the **NEW** condition — asserted on the adapter's own captured `self._condition` against a REAL `SchedulerAdapter`, with the negative control and the failure case (on the base the leg fails at *"the route did not replace the running adapter"*). **(i)** a `system_key`-bearing row's condition is rendered **CODE-OWNED** (`condition_code_owned` + `condition_code_owner` naming the registry member), so no operator reads a gate that is not in force; the resolution **fails soft** to the `system_key` itself. **(f) strengthened** — the typed refusal **names the code owner** (the registry member and its owning module) and the column is **unchanged byte-for-byte**; **this is the leg that cures anomaly `2fdadb23`**. **"last re-armed at <ts>"** rides the **write receipt** (ISO-8601 UTC of the RE-ARM, `null` when none happened) and is deliberately **not persisted** — a config key outside the registry member's `expected_config()` would be read as DRIFT and repaired away by the boot seeder. Counts: **65 acceptance nodes** (54 → 65), **148-node** pack, rev-2 pre-fix RED **10 failed / 55 passed** on the rev-1 tip (the 55 rev-1 legs stayed green) and **53 failed / 12 passed** on the base.
 
@@ -80,9 +82,11 @@ task `op-instruments-cut` · project agents-ensemble (83da04de) · base `c55cf0e
 - **A NEW CONTENTION APPEARED AT THE FINAL MERGE — NOT MINE, BUT IT WILL BITE:** `feature/v0.33.10-grep-honesty-a` (the grep-honesty lane) now touches **`.agents/tester/PACKS.md`** — the file Module A owns. The merge plan must resolve that file carefully; Module A's PACKS.md edits were kept surgical for exactly this reason (its own row + the three stale metrics rows), and the file was never rewritten wholesale.
 - **NO PROMOTE TIME IS PROMISED.** The promote ledger holds two promotes in 24 h; the window reopens 2027-01-01T19:29:09Z for v0.33.8 and the next derived slot is ~2027-01-02T01:37:12Z for v0.33.9 ⇒ **this cut is NEXT AFTER THE CONSULT.** The version slot is derived LIVE at stage time; the cut currently sits at **v0.33.11**.
 
+- **THE TESTER'S EVIDENCE ARTIFACT IS IN THE TREE:** `.agents/tester/RESULTS/sonic-op-instruments-cut-results.md` — the tester's own record of the wave (it names the worktree, the branch, the tip it ran on and the pack results). **It is committed as the tester wrote it — it records tip `101088d98` and that wave's counts (65 / 148), and it was NOT edited to match the fix round's counts (67 / 150): a tester's record is not mine to rewrite.** The fix round's own gate results are the ones listed in `## How to verify` above, measured on the delivered tip.
+
 ## How to verify
 
-On the **merged** tree (`feature/op-instruments-cut`, release tip `f8cfad0fb`), with the import guard and the per-variable env scrub:
+On the **merged** tree — branch `feature/op-instruments-cut`, tip = **the commit that adds this HANDOFF revision** (`git rev-parse feature/op-instruments-cut`; do NOT read a sha pinned in this file, it rots) — with the import guard and the per-variable env scrub:
 
 ```bash
 cd <worktree>
@@ -95,7 +99,7 @@ PYTHON_BIN=.venv/bin/python
 grep -h '0\.33\.11' daemon/__init__.py pyproject.toml uv.lock tests/test_api.py | sort -u
 PYTHON_BIN -c "import daemon; print(daemon.__version__)"
 
-# 2. Item 1's acceptance pack (137 nodes; LEG 1 = 54 acceptance, LEG 2 = 83 regression)
+# 2. Item 1's acceptance pack (150 nodes; LEG 1 = 67 acceptance, LEG 2 = 83 regression)
 bash test/packs/schedule_condition_edit_unit_test.sh
 
 # 3. Item 2's acceptance pack (155 nodes, 6 legs) — the RESOLVED-SURFACE discriminator
