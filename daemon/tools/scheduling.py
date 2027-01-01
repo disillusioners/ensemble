@@ -146,6 +146,8 @@ class TaskScheduleUpdateInput(BaseModel):
     timezone: Annotated[str | None, Field(default=None, description="IANA timezone; re-interprets wall-clock times in this timezone")]
     paused: Annotated[bool | None, Field(default=None, description="true = " + _GC_DISCLOSURE + "; false = resume")]
     priority: Annotated[int | None, Field(default=None, ge=1, le=10, description="Job priority 1-10")]
+    condition: Annotated[dict[str, Any] | None, Field(default=None, description="Fire CONDITION block that gates the fire: {'type': 'metric', 'metric': <name>, 'op': 'lt|lte|gt|gte|eq', 'threshold': <number>, 'on_no_data': 'open|closed'}. Supplying a block REPLACES the stored condition. OMITTING it leaves the stored condition UNCHANGED (an unrelated edit never clears a live gate). To REMOVE the stored condition use clear_condition=true — a null condition is NOT a removal (null is the omitted value on this channel).")]
+    clear_condition: Annotated[bool, Field(default=False, description="REMOVE the stored fire condition (the gate is deleted). Mutually exclusive with `condition`.")]
 
 
 def create_scheduling_tools(
@@ -362,19 +364,47 @@ def create_scheduling_tools(
         timezone: Annotated[str | None, Field(default=None, description="IANA timezone; re-interprets wall-clock times in this timezone")] = None,
         paused: Annotated[bool | None, Field(default=None, description="true = " + _GC_DISCLOSURE + "; false = resume")] = None,
         priority: Annotated[int | None, Field(default=None, ge=1, le=10, description="Job priority 1-10")] = None,
+        condition: Annotated[dict[str, Any] | None, Field(default=None, description="Fire condition block that gates the fire ({'type': 'metric', 'metric': ..., 'op': ..., 'threshold': ..., 'on_no_data': ...}); supplying a block REPLACES the stored condition, omitting it leaves it UNCHANGED")] = None,
+        clear_condition: Annotated[bool, Field(default=False, description="REMOVE the stored fire condition (mutually exclusive with `condition`)")] = False,
     ) -> dict:
-        """Update a scheduled task (reschedule / re-message / pause / resume). Use tool_help("task_schedule_update") for details."""
+        """Update a scheduled task (reschedule / re-message / pause / resume / condition). Use tool_help("task_schedule_update") for details."""
         try:
             from daemon.services.scheduling_service import ScheduleUpdatePayload
 
-            payload = ScheduleUpdatePayload(
-                label=label,
-                message=message,
-                when=when,
-                timezone=timezone,
-                paused=paused,
-                priority=priority,
-            )
+            if clear_condition and condition is not None:
+                return _error(
+                    "condition and clear_condition are mutually exclusive — "
+                    "pass a condition block to REPLACE the stored gate, or "
+                    "clear_condition=True to REMOVE it"
+                )
+            payload_fields: dict[str, Any] = {
+                "label": label,
+                "message": message,
+                "when": when,
+                "timezone": timezone,
+                "paused": paused,
+                "priority": priority,
+            }
+            # ── the CONDITION channel ──────────────────────────────────────
+            # OMITTED (neither key) = leave the stored condition UNCHANGED.
+            # EXPLICIT CLEAR (``clear_condition=True``) = the payload carries
+            # an explicit null, which the service reads as "REMOVE the
+            # stored condition" (it tells an omitted field from an explicit
+            # null by ``model_fields_set``, NOT by the value).
+            # A BLOCK = REPLACE the stored condition.
+            #
+            # WHY NOT "condition=null means clear": the tool-call layer
+            # (langchain ``_parse_input``) hands the function the field's
+            # DEFAULT for every field that has one — so an OMITTED
+            # condition and an EXPLICIT null are INDISTINGUISHABLE here.
+            # Guessing "null = clear" would silently delete a live gate on
+            # every unrelated edit; the explicit boolean is the honest
+            # channel.
+            if clear_condition:
+                payload_fields["condition"] = None
+            elif condition is not None:
+                payload_fields["condition"] = condition
+            payload = ScheduleUpdatePayload(**payload_fields)
             result = await scheduling_service.update_schedule(source_id, payload)
             return result.model_dump()
         except Exception as exc:  # noqa: BLE001 — house pattern: error string, never raise
@@ -527,13 +557,44 @@ Error cases (returned as "ERROR: ..." strings): both/neither of
 source_id+label, unknown label, unknown schedule, already-cancelled.
 """
 
-    task_schedule_update._full_doc_ = """Update a scheduled task (reschedule / re-message / pause / resume).
+    task_schedule_update._full_doc_ = """Update a scheduled task (reschedule / re-message / pause / resume / condition).
 
 Pause is RESUMABLE (the schedule stays, the trigger stops); cancel is
 TERMINAL (different tool). A pause survives a daemon restart; resume
 picks the schedule back up. Rescheduling a "once" task re-anchors its
 run time; rescheduling daily/weekly tasks rewrites their wall-clock
 cron while keeping the schedule's timezone.
+
+THE FIRE CONDITION (a gate on the fire)
+---------------------------------------
+`condition` is a metric-condition block:
+{"type": "metric", "metric": <gauge name>, "op": "lt"|"lte"|"gt"|"gte"|"eq",
+"threshold": <number>, "on_no_data": "open"|"closed"}.
+The schedule only FIRES when the metric comparison holds; on no data the
+`on_no_data` policy decides (closed = skip, open = fire).
+
+THREE states, and they are NOT the same:
+  * OMIT `condition`        -> the stored condition is left UNCHANGED. An
+    unrelated edit (a rename, a re-message, a pause) NEVER clears a live
+    gate.
+  * PASS a `condition` block -> it REPLACES the stored condition.
+  * `clear_condition=True`  -> the stored condition is REMOVED (the gate
+    is gone and the schedule fires on its schedule alone).
+`condition: null` is NOT a removal: on this channel null IS the omitted
+value, so a null condition is a no-op (leave the stored condition alone).
+`condition` and `clear_condition` are mutually exclusive.
+
+The condition is validated at the write boundary: an invalid block (an
+unknown op, a missing metric name, a non-numeric threshold) is REFUSED
+with its typed `condition_*` code and the stored row is left UNCHANGED.
+A SYSTEM-OWNED schedule (one the daemon owns, e.g. the hourly disk
+watchdog) refuses a condition edit with the typed code
+SYSTEM_SCHEDULE_CONDITION_EDIT — its condition is owned by the daemon,
+not by you.
+
+Read the stored condition back with `task_schedule_list` (each item
+carries `condition` and a one-line `condition_summary`), or from this
+tool's own echo (`condition` / `condition_summary` in the response).
 
 Args:
     source_id: The schedule ID to update.
@@ -544,19 +605,29 @@ Args:
     timezone: IANA name; re-interprets wall-clock times in this timezone.
     paused: true = pause (resumable); false = resume.
     priority: Job priority 1-10.
+    condition: The fire-condition block (replaces the stored one).
+    clear_condition: true = remove the stored fire condition.
 
 Returns:
     dict with source_id, label, status, paused, next_run_at_local,
-    next_run_at_utc, tz_warning.
+    next_run_at_utc, tz_warning, condition and condition_summary.
 
 Examples:
     task_schedule_update(source_id="3f2a...", when="07:30")
     task_schedule_update(source_id="3f2a...", paused=True)
     task_schedule_update(source_id="3f2a...", paused=False)
+    task_schedule_update(source_id="3f2a...",
+                         condition={"type": "metric", "metric": "disk_free_gb",
+                                    "op": "lt", "threshold": 5,
+                                    "on_no_data": "closed"})
+    task_schedule_update(source_id="3f2a...", clear_condition=True)
 
 Error cases (returned as "ERROR: ..." strings): unknown schedule,
 updating a CANCELLED schedule (terminal — create a new one instead),
-duplicate new label, invalid when/timezone.
+duplicate new label, invalid when/timezone, an invalid condition block
+(the typed `condition_*` code names the offending field), a condition
+edit on a SYSTEM-OWNED schedule (SYSTEM_SCHEDULE_CONDITION_EDIT), and
+`condition` together with `clear_condition`.
 """
 
     task_schedule_run_now._full_doc_ = """Run a scheduled task NOW.

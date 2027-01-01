@@ -130,6 +130,26 @@
         "pydantic": "2.12.5",
         "langchain_core": "1.2.16"
       }
+    },
+    "rebaseline_2027_01_01": {
+      "timestamp_utc": "2027-01-01T00:00:00+00:00",
+      "reason": "schedule-condition-edit lane: task_schedule_update gained the condition / clear_condition channels (the agent-visible args_schema changed). The other four scheduling payloads and the five other factories are byte-identical.",
+      "factory": "create_scheduling_tools",
+      "changed_tools": [
+        "task_schedule_update"
+      ],
+      "changed_leaves": [
+        "factories.create_scheduling_tools[3][1].function.parameters.properties.condition",
+        "factories.create_scheduling_tools[3][1].function.parameters.properties.clear_condition"
+      ],
+      "unchanged_factories": [
+        "create_board_link_tools",
+        "create_board_tools",
+        "create_job_tools",
+        "create_mission_watch_tools",
+        "create_view_write_tools"
+      ],
+      "base_commit": "c55cf0ef0a839e23413cc431a32ebbbf2d677398"
     }
   },
   "factories": {
@@ -1470,7 +1490,7 @@
           "type": "function",
           "function": {
             "name": "task_schedule_update",
-            "description": "Update a scheduled task (reschedule / re-message / pause / resume). Use tool_help(\"task_schedule_update\") for details.",
+            "description": "Update a scheduled task (reschedule / re-message / pause / resume / condition). Use tool_help(\"task_schedule_update\") for details.",
             "parameters": {
               "properties": {
                 "source_id": {
@@ -1550,6 +1570,24 @@
                   ],
                   "default": null,
                   "description": "Job priority 1-10"
+                },
+                "condition": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Fire CONDITION block that gates the fire: {'type': 'metric', 'metric': <name>, 'op': 'lt|lte|gt|gte|eq', 'threshold': <number>, 'on_no_data': 'open|closed'}. Supplying a block REPLACES the stored condition. OMITTING it leaves the stored condition UNCHANGED (an unrelated edit never clears a live gate). To REMOVE the stored condition use clear_condition=true — a null condition is NOT a removal (null is the omitted value on this channel)."
+                },
+                "clear_condition": {
+                  "default": false,
+                  "description": "REMOVE the stored fire condition (the gate is deleted). Mutually exclusive with `condition`.",
+                  "type": "boolean"
                 }
               },
               "required": [

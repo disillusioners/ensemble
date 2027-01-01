@@ -33,6 +33,7 @@ from daemon.services.scheduling_service import (
     ScheduleCreatePayload,
     LabelNamespaceUnavailable,
     SystemOwnedScheduleError,
+    _validate_condition_shape,
     assert_system_owned_writable,
     condition_summary,
     is_armed,
@@ -534,17 +535,26 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
     # the service guard cannot be inherited implicitly. Read it explicitly
     # here (default-REFUSE; the single operator override is the daemon env).
     # The VERB family is derived from WHAT the request touches: an incoming
-    # ``condition`` key is the condition-edit family; anything else is the
-    # update family. ``reason_code`` carries the typed code.
+    # ``condition`` — in the FIRST-CLASS field or in the config blob — is
+    # the condition-edit family; anything else is the update family.
+    # ``reason_code`` carries the typed code.
     #
     # ORDER (FIX-6): the row-class gate runs BEFORE the cancelled gate, so a
     # SYSTEM row ALWAYS answers with the system code (never the generic
     # SCHEDULE_ALREADY_CANCELLED 409).  A cancelled AGENT row still gets the
     # terminal 409 from the gate below.
+    _condition_in_config = (
+        isinstance(schedule_update.config, dict)
+        and "condition" in schedule_update.config
+    )
+    # The first-class field's PRESENCE is read from ``model_fields_set``
+    # (pydantic v2): an OMITTED field and an EXPLICIT null are both ``None``
+    # as values, and only the fields-set tells them apart.  An explicit null
+    # is a REMOVE, an omitted field is "leave the stored condition alone".
+    _condition_first_class = "condition" in schedule_update.model_fields_set
     _put_verb = (
         VERB_CONDITION_EDIT
-        if isinstance(schedule_update.config, dict)
-        and "condition" in schedule_update.config
+        if (_condition_in_config or _condition_first_class)
         else VERB_UPDATE
     )
     try:
@@ -581,32 +591,37 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
             },
         )
 
-    # sched-metric-rest — condition write-boundary validation. When the
-    # INCOMING config carries a `condition` key, validate its SHAPE with
-    # the frozen schedule_condition contract BEFORE any merge/persist:
-    # failure → 400 with detail={"code": <condition_ code>, "message": ...}
-    # (mirrors the POST mapping). Metric existence is NOT checked here —
-    # a typo'd metric name surfaces at fire time as condition_error in the
-    # execution ledger. "condition": null is the REMOVE sentinel and skips
+    # sched-metric-rest — condition write-boundary validation. The EFFECTIVE
+    # condition is the one that will be WRITTEN: the FIRST-CLASS field when it
+    # is supplied (it WINS over the config blob), else the config blob's
+    # ``condition`` value.  The SHAPE is validated with the ONE validator
+    # (``scheduling_service._validate_condition_shape`` → the frozen
+    # schedule_condition contract) BEFORE any merge/persist: failure → 400 with
+    # detail={"code": <condition_ code>, "message": ...} (mirrors the POST
+    # mapping). Metric existence is NOT checked here — a typo'd metric name
+    # surfaces at fire time as condition_error in the execution ledger.
+    # "condition": null (either channel) is the REMOVE sentinel and skips
     # shape validation (null is not a shape).
-    if isinstance(schedule_update.config, dict) and "condition" in schedule_update.config:
-        incoming_condition = schedule_update.config["condition"]
-        if incoming_condition is not None:
-            from daemon.services.schedule_condition import (  # lazy: frozen dep (slot sched-metric-condition)
-                ConditionValidationError,
-                parse_condition,
+    _effective_condition: Any = None
+    _effective_condition_supplied = False
+    if _condition_first_class:
+        _effective_condition = schedule_update.condition
+        _effective_condition_supplied = True
+    elif _condition_in_config:
+        _effective_condition = schedule_update.config["condition"]
+        _effective_condition_supplied = True
+    if _effective_condition_supplied and _effective_condition is not None:
+        try:
+            _validate_condition_shape(_effective_condition)
+        except ValueError as exc:
+            _code = _condition_error_code(str(exc)) or "condition_shape_invalid"
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": _code,
+                    "message": str(exc),
+                },
             )
-
-            try:
-                parse_condition(incoming_condition)
-            except ConditionValidationError as exc:
-                raise HTTPException(
-                    status_code=400,
-                    detail={
-                        "code": exc.code,
-                        "message": f"{exc.code}: {exc}",
-                    },
-                )
 
     # Merge updates
     #
@@ -630,7 +645,17 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
             )
     else:
         updated_name = existing.name
-    updated_config = schedule_update.config if schedule_update.config is not None else existing.config
+    # NOTE: when the request carries NO config, ``updated_config`` is a COPY
+    # of the stored config — never the stored dict itself.  The condition
+    # normalisation below POPS a key, and popping on the stored dict would
+    # mutate the row snapshot this handler still reads from (the aliasing
+    # hazard the copy closes).
+    if schedule_update.config is not None:
+        updated_config = schedule_update.config
+    elif isinstance(existing.config, dict):
+        updated_config = dict(existing.config)
+    else:
+        updated_config = existing.config
 
     # B1 (BLOCKING): a free-form PUT must never PROMOTE an agent row into the
     # SYSTEM class.  The merge below replaces the JSON column with no key
@@ -671,6 +696,26 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
     if schedule_update.config is not None and existing.config:
         merged_config = {**existing.config, **schedule_update.config}
         updated_config = merged_config
+
+    # sched-metric-rest — the FIRST-CLASS condition channel.  PRECEDENCE:
+    # the first-class field WINS over ``config["condition"]`` when both are
+    # supplied — it is the typed, schema-visible channel (the front door
+    # reads the OpenAPI schema), while ``config`` is the legacy free-form
+    # blob.  Semantics match the config-blob path exactly:
+    #   * OMITTED  → the stored condition is PRESERVED (the merge above
+    #     already carried it through);
+    #   * EXPLICIT null → the stored condition is REMOVED (the key is
+    #     popped — a stored null is never meaningful, create omits the key);
+    #   * a mapping → the stored condition is REPLACED.
+    if _condition_first_class:
+        if not isinstance(updated_config, dict):
+            # A row with no stored config at all — the first-class channel
+            # still has to WRITE (the condition is the whole payload).
+            updated_config = {}
+        if schedule_update.condition is None:
+            updated_config.pop("condition", None)
+        else:
+            updated_config["condition"] = schedule_update.condition
 
     # sched-metric-rest — condition normalization on the MERGED config:
     # a PUT that OMITS the condition key preserves the stored one (the
