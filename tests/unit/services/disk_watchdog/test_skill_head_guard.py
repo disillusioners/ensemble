@@ -589,3 +589,55 @@ def test_dispatch_seam_pin_raising_lister():
     assert "SKILL_HEAD_UNKNOWN" in res.refused_reason
     assert burns["n"] == 0
     assert anchors["n"] == 0
+
+def test_default_import_branch_does_not_refuse_repo_build_failed():
+    """Exercise the DEFAULT import branch (no repo providers injected).
+
+    The production Actuator is built without repo providers, so this is the
+    production path. Before the fix the broken ``ProjectRepository`` import
+    raised ImportError, was swallowed, and the guard refused with
+    "skill-head repo build failed" on every dispatch.
+    """
+    from sqlmodel import SQLModel, create_engine
+    from sqlalchemy.pool import StaticPool
+
+    import daemon.repositories.skill.models  # noqa: F401
+    import daemon.repositories.project.models  # noqa: F401
+    from daemon.models.disk_watchdog import (  # noqa: F401
+        DiskWatchdogAlert,
+        DiskWatchdogLaneAnchor,
+        DiskWatchdogSample,
+        DiskWatchdogWatcher,
+    )
+    from daemon.repositories.job_queue.models import JobItem  # noqa: F401
+    from daemon.repositories.message_queue.models import MessageQueue  # noqa: F401
+    from daemon.repositories.source.models import SourceConfig  # noqa: F401
+
+    from daemon.repositories.project.repository import SQLModelProjectRepository
+    from daemon.services.disk_watchdog.actuation import Actuator
+    from daemon.services.disk_watchdog.evaluator import Evaluator
+    from daemon.services.disk_watchdog.fences import Fences
+    from daemon.services.disk_watchdog.skill_head_guard import SkillHeadVerdict
+    from tests.unit.services.disk_watchdog.test_run_now import _cfg
+
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    SQLModel.metadata.create_all(engine)
+    SQLModelProjectRepository(engine).ensure_system_default_project()
+
+    cfg = _cfg()
+    ev = Evaluator(cfg)
+    fences = Fences(engine, cfg)
+    act = Actuator(
+        engine,
+        cfg,
+        evaluator=ev,
+        fences=fences,
+        agent_exists=lambda _a: True,
+    )
+
+    v = act._run_skill_head_guard("disk-cleanup")
+    assert v is not None
+    assert isinstance(v, SkillHeadVerdict)
+    assert getattr(v, "reason", "") != "skill-head repo build failed"
