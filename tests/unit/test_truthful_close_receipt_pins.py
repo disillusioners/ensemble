@@ -841,14 +841,16 @@ def _start_mixed_state_helper(evidence_dir, census_path, extra_row_key,
     """A DETERMINISTIC (non-race) census modifier.
 
     The close reads the census TWICE: once at the decision pass (`Ctx()`,
-    before the removal) and once after it.  The census is a STATIC input on
-    this path (nothing on the path writes it), so the two reads normally see
-    the SAME rows.  To exercise the precedence fix we need a census that is
-    NOT static: the helper waits for the evidence dir to appear (which is
-    created AFTER the decision pass, during the S6 attestation capture) and
-    ONLY THEN appends the second row.  The decision pass therefore sees ONE
-    row; the post-close re-read sees TWO.  The ordering is guaranteed by
-    the executor's own pipeline (ctx read → attestation → removal → re-read),
+    before the removal) and once after it.  This path writes NO census (only
+    the evidence dir and the close receipt), but the census is a SHARED
+    export: another lane, or a re-armed claim, CAN change it between the two
+    reads — and THAT is the state where `reconciled` and `overdue` can both
+    be non-empty (P6).  To exercise the precedence fix the helper injects
+    exactly that: it waits for the evidence dir to appear (which is created
+    AFTER the decision pass, during the S6 attestation capture) and ONLY THEN
+    appends the second row.  The decision pass therefore sees ONE row; the
+    post-close re-read sees TWO.  The ordering is guaranteed by the
+    executor's own pipeline (ctx read → attestation → removal → re-read),
     never by a sleep race: the helper keys off the evidence dir, which cannot
     appear before the ctx read.
     """
@@ -880,12 +882,14 @@ def test_p6_the_mixed_state_line_reads_pending_executor(fixture_repo, tmp_path):
     """P6 — THE MIXED-STATE LINE PIN.
 
     THE DEFECT THIS KILLS: `reconciled` and `overdue` are built from the
-    SAME loop over the SAME read, but they are NOT mutually exclusive — two
-    `active` rows for the SAME path, one covered by an executor receipt and
-    one NOT, leaves BOTH lists non-empty.  With `reconciled` checked first
-    the line read `rc=0 kv-leg=executor-receipted` (success-sounding) while
-    a leg was genuinely PENDING — the exact lie this cut exists to kill,
-    now on the line the cut created.  `overdue` must DOMINATE.
+    SAME loop over the SAME read, but they are NOT mutually exclusive when
+    the census is SHARED and changes between the two reads — a row that is
+    `active` in the POST-CLOSE READ but ABSENT from the decision-pass read
+    lands in `overdue` while a row that was already there and is covered by
+    an executor receipt lands in `reconciled`.  With `reconciled` checked
+    first the line read `rc=0 kv-leg=executor-receipted` (success-sounding)
+    while a leg was genuinely PENDING — the exact lie this cut exists to
+    kill, now on the line the cut created.  `overdue` must DOMINATE.
 
     THE PIN IS ON THE PRODUCED LINE, never on the source text.
 
