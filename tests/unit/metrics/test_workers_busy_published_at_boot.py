@@ -3,7 +3,7 @@
 WHY THIS FILE EXISTS
 ====================
 The Empress_Lovely_Care system schedule row (member #2) gates its fire on the
-EXISTING ``ensemble_workers_busy`` gauge (``lt 3``). The wiring import
+EXISTING ``ensemble_workers_busy`` gauge (``lt 1``). The wiring import
 is LAZY and GUARDED (``daemon/services/metrics_query/sampler.py`` —
 ``_default_adapters()`` swallows an import failure and returns ``()``),
 so a degraded wiring package means the gauge NEVER publishes ⇒

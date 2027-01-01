@@ -63,7 +63,7 @@ ON_TEXT = (
     "- Change one allow-listed operational environment key (today only "
     "ENSEMBLE_STAGE_TREE_REPO) and restart the daemon once. The write is "
     "audited: who, which key, before, after.\n"
-    "- Read the hourly futurer sweep's advice — it runs only while the "
+    "- Read the every-two-hours futurer sweep's advice — it runs only while the "
     "system is not busy — and decide: act, defer, or decline, with the "
     "reason recorded.\n"
     "This never authorizes me. For these I stop and ask the Emperor:\n"

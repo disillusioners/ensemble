@@ -8,8 +8,8 @@ an AM-22 consumer-written delivery-state marker.
 
 Measured byte counts (recorded here, NOT the plan's stale 1204/1236
 figures which were measured on a different copy of the text):
-* ON body (``render_on_text()``) = 1163 bytes.
-* Wrapped ON block (``[SYSTEM CONTEXT: Empress_Lovely_Care]\\n\\n<body>``) = 1202 bytes.
+* ON body (``render_on_text()``) = 1172 bytes.
+* Wrapped ON block (``[SYSTEM CONTEXT: Empress_Lovely_Care]\\n\\n<body>``) = 1211 bytes.
 * OFF body (``render_off_text()``) = 90 bytes.
 
 The wrapped ON block is <= 2048 bytes (``EMPRESS_LOVELY_CARE_BLOCK_MAX_BYTES``).
@@ -78,7 +78,7 @@ async def test_byte_cap_on_block():
     msg = build_empress_lovely_care_context_message(_on_state(), "inst-1")
     assert isinstance(msg, HumanMessage)
     assert len(msg.content.encode()) <= EMPRESS_LOVELY_CARE_BLOCK_MAX_BYTES
-    assert len(msg.content.encode()) == 1202
+    assert len(msg.content.encode()) == 1211
 
 
 async def test_flag_off_no_block():
@@ -190,16 +190,16 @@ async def test_empress_lovely_care_block_state_in_detection():
 # are never touched, a line is never cut in half) until it fits.
 #
 # The NORMAL text is byte-identical to the pre-enforcement shape: the
-# measured values at this tip are the ON body = 1163 bytes and the
-# WRAPPED ON block = 1202 bytes (decisions.md D16) — the existing
-# ``test_byte_cap_on_block`` pins the 1202 and stays green.
+# measured values at this tip are the ON body = 1172 bytes and the
+# WRAPPED ON block = 1211 bytes (decisions.md D16) — the existing
+# ``test_byte_cap_on_block`` pins the 1211 and stays green.
 
 
 def test_the_normal_block_is_byte_identical():
-    """The measured values: ON body 1163 bytes, wrapped block 1202."""
-    assert len(empress_lovely_care.render_on_text().encode("utf-8")) == 1163
+    """The measured values: ON body 1172 bytes, wrapped block 1211."""
+    assert len(empress_lovely_care.render_on_text().encode("utf-8")) == 1172
     msg = build_empress_lovely_care_context_message(_on_state(), "inst-1")
-    assert len(msg.content.encode("utf-8")) == 1202
+    assert len(msg.content.encode("utf-8")) == 1211
     assert msg.content == (
         "[SYSTEM CONTEXT: " + EMPRESS_LOVELY_CARE_TITLE + "]\n\n"
         + empress_lovely_care.render_on_text()
@@ -214,7 +214,7 @@ def test_an_oversized_block_is_trimmed_to_the_cap(monkeypatch, caplog):
         "This authorizes me to:",
         "- Promote a STAGED release — " + ("x" * 1100),
         "- Change one allow-listed operational environment key — " + ("y" * 1100),
-        "- Read the hourly futurer sweep's advice — " + ("z" * 1100),
+        "- Read the every-two-hours futurer sweep's advice — " + ("z" * 1100),
         "This never authorizes me. For these I stop and ask the Emperor:",
         "- destructive data operations, or deleting data or releases;",
         "I never arm Empress_Lovely_Care myself; arming is the Emperor's act.",
@@ -351,7 +351,7 @@ _AUTHORIZED_BULLETS = [
         id="env",
     ),
     pytest.param(
-        "Read the hourly futurer sweep",
+        "Read the every-two-hours futurer sweep",
         ("futurer_sweep_tick",),
         id="sweep",
     ),

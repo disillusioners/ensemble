@@ -165,7 +165,7 @@ POLICY_BLOCKS: tuple[str, ...] = (
         "which key, before, after."
     ),
     (
-        "- Read the hourly futurer sweep's advice — it runs only while the "
+        "- Read the every-two-hours futurer sweep's advice — it runs only while the "
         "system is not busy — and decide: act, defer, or decline, with the "
         "reason recorded."
     ),
