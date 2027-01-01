@@ -169,6 +169,17 @@ TOTAL: 11 paths. No other file was touched by this cut.
   pypi 200, npm ping PONG) — the brief's claim rested on a 5-second probe that timed out.
   Consequently `scripts/bump_version.py`'s `uv sync` RAN and succeeded. Its `uv.lock` delta
   was verified to be EXACTLY one line against a pre-bump backup (`/tmp/uv.lock.v03313.bak`).
+- **THE SHIPPED CHANGELOG ENTRY'S TIP RECIPE IS IMPRECISE, AND IT IS NOT FIXED.** The
+  `## [v0.33.13]` entry tells the reader that "the commit that carries this entry is
+  `git log --oneline -1 -S'0.33.13' -- daemon/__init__.py`". That pickaxe resolves to
+  `dcae47128` (the MODULE commit that edited the version site), NOT to the tag target
+  `892cef08c` — because the bump landed through a `--no-ff` MERGE and git's history
+  simplification skips a merge that is TREESAME to a parent for that path. A reader
+  following the CHANGELOG's recipe lands one step BELOW the tag and will not find the tag
+  there. **It is NOT corrected here:** the tag is SPENT and the staged payload must equal
+  the tag target, so `CHANGELOG.md` cannot be edited after the tag. The CORRECT recipe is
+  the tag-anchored one published in `How to verify` (`git rev-parse v0.33.13^{commit}`),
+  and the imprecision is disclosed here rather than silently left in the shipped file.
 - The module worktree carries a gitignored `.venv/` (~202 MB) and `.pytest-scratch/` created
   by the module's own `uv sync` and pytest run — inert, not in any commit.
 
@@ -177,17 +188,22 @@ TOTAL: 11 paths. No other file was touched by this cut.
 Every command below is runnable on the MERGED tree.
 
 ```
-# 0. the shas - BY RECIPE, never positionally (the trunk moved after the stage, so
-#    HEAD/HEAD^ are no longer the release chain). A RECIPE CANNOT GO STALE; A VALUE CAN.
+# 0. the shas - derived FROM THE TAG (immutable, and already spent), never positionally:
+#    the trunk moved after the stage, so HEAD/HEAD^ are no longer the release chain.
+#    A RECIPE CANNOT GO STALE; A VALUE CAN.
 cd /home/nea/ensemble-src-wt-cut-v0.33.13
-BUMP=$(git log --oneline -1 -S'0.33.13' -- daemon/__init__.py | cut -d' ' -f1)
-      # 892cef08c = the bump commit = THE TAG TARGET
-CONTENT_MERGE=$(git rev-parse $BUMP^)
-      # 0d0adb8e3 = the content merge commit (merge --no-ff of the disk6 branch)
-CUT_BASE=$(git rev-parse $CONTENT_MERGE^1)
-      # b1d965075 = the cut base (= origin/latest at merge time)
-git rev-parse v0.33.13^{commit}          # 892cef08c - the tag target IS the bump commit
-git log --oneline -1 origin/latest       # the current trunk tip (a LATER lane's docs commit)
+git rev-parse v0.33.13^{commit}        # 892cef08c = the bump commit = THE TAG TARGET
+git rev-parse v0.33.13^{commit}^1     # 0d0adb8e3 = the content merge commit (the disk6 merge)
+git rev-parse v0.33.13^{commit}^1^1   # b1d965075 = the cut base (= origin/latest at merge time)
+git log --oneline -1 origin/latest     # the current trunk tip (a LATER lane's docs commit)
+#
+#    CAUTION, stated once so a reader is not misled: the pickaxe recipe
+#    `git log --oneline -1 -S'0.33.13' -- daemon/__init__.py` resolves to dcae47128 — the
+#    MODULE commit that edited the version site — NOT to the tag target 892cef08c, because
+#    the bump landed through a --no-ff MERGE and git's history simplification skips a merge
+#    that is TREESAME to one of its parents for that path. The tag-anchored recipe above is
+#    the correct one. (The shipped CHANGELOG entry carries the pickaxe form - see Known
+#    risks. It was NOT corrected: the tag is spent and the payload must equal the tag.)
 
 # 1. the tag: annotated object AND peeled ref, and the tag target IS the bump commit
 git ls-remote --tags origin refs/tags/v0.33.13 refs/tags/v0.33.13^{}
