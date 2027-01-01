@@ -221,6 +221,18 @@ _UPGRADE_LOG_REL = Path("data/upgrade.log")
 _UPGRADE_LOG_TAIL_CHARS = 256 * 1024  # bounded tail read: last 256KB max
 _UPGRADE_LOG_TAIL_LINES = 50
 _PROBE_TIMEOUT_S = 3.0
+# The OUTER bound of the same probe: ``_probe_self`` wraps the blocking
+# fetch in ``asyncio.wait_for(..., timeout=_PROBE_OUTER_TIMEOUT_S)`` — a 1.0s
+# grace for the thread hand-off, because ``asyncio.to_thread`` is NOT
+# cancellable (the thread outlives the wait). So the self-probe has TWO
+# timeout paths with DIFFERENT bounds: the SOCKET path inside
+# ``_http_probe_outcome`` (the fetch's own timeout, 3.0s) and the OUTER
+# wait_for path (4.0s). A rendered number must name the bound that ACTUALLY
+# expired on the path that produced the outcome (v0.33.9 item 3, MINOR fix
+# 1) — "did not answer in 3.0s" after waiting 4.0s is a lie in a
+# truthfulness cut. The shell sibling's budget (curl --max-time 5) is a
+# THIRD, distinct budget and stays out of this file.
+_PROBE_OUTER_TIMEOUT_S = _PROBE_TIMEOUT_S + 1.0
 
 
 # Opt-out vocabulary for ``ENSEMBLE_SELF_ENV`` (matches
@@ -1287,12 +1299,19 @@ class ProbeOutcome:
                 with a None payload = answered with an unusable body).
     http_code — the HTTP status when the daemon DID answer (2xx or 4xx/5xx).
     detail    — short human reason for the non-answered classes.
+    timeout_s — the bound (seconds) that ACTUALLY expired on the path that
+                produced this outcome — the SOCKET path's fetch timeout
+                (3.0s) or the OUTER wait_for grace (4.0s). The rendered
+                number names THIS, never a re-stated guess (v0.33.9 item 3,
+                MINOR fix 1). Defaults to the socket budget; every real
+                timeout path sets it explicitly.
     """
 
     kind: str
     payload: dict[str, Any] | None = None
     http_code: int | None = None
     detail: str = ""
+    timeout_s: float | None = _PROBE_TIMEOUT_S
 
 
 def _probe_reason_text(reason: Any) -> str:
@@ -1302,14 +1321,18 @@ def _probe_reason_text(reason: Any) -> str:
 
 
 def _classify_url_error(exc: urllib.error.URLError) -> ProbeOutcome:
-    """Classify a ``URLError`` by its wrapped reason (stdlib-only probe)."""
+    """Classify a ``URLError`` by its wrapped reason (stdlib-only probe).
+
+    A timeout here is the SOCKET path's: the fetch's own timeout
+    (``_PROBE_TIMEOUT_S`` = 3.0s) is what expired.
+    """
     reason = getattr(exc, "reason", None)
     if isinstance(reason, ConnectionRefusedError):
         return ProbeOutcome(_PROBE_OUTCOME_REFUSED)
     # socket.timeout IS TimeoutError on 3.10+; named explicitly so the
     # classification holds on either spelling.
     if isinstance(reason, (socket.timeout, TimeoutError)):
-        return ProbeOutcome(_PROBE_OUTCOME_TIMEOUT)
+        return ProbeOutcome(_PROBE_OUTCOME_TIMEOUT, timeout_s=_PROBE_TIMEOUT_S)
     return ProbeOutcome(
         _PROBE_OUTCOME_ERROR,
         detail=_probe_reason_text(reason if reason is not None else exc),
@@ -1335,8 +1358,8 @@ def _http_probe_outcome(port: int, path: str) -> ProbeOutcome:
         return ProbeOutcome(_PROBE_OUTCOME_HTTP_ERROR, http_code=code)
     except urllib.error.URLError as exc:
         return _classify_url_error(exc)
-    except TimeoutError:  # socket.timeout unwrapped (read phase)
-        return ProbeOutcome(_PROBE_OUTCOME_TIMEOUT)
+    except TimeoutError:  # socket.timeout unwrapped (read phase) — SOCKET path
+        return ProbeOutcome(_PROBE_OUTCOME_TIMEOUT, timeout_s=_PROBE_TIMEOUT_S)
     except ConnectionRefusedError:
         return ProbeOutcome(_PROBE_OUTCOME_REFUSED)
     except (OSError, ValueError) as exc:
@@ -1371,7 +1394,12 @@ def _probe_outcome_render(outcome: ProbeOutcome) -> str:
     helper only when the payload was unusable (degraded body).
     """
     if outcome.kind == _PROBE_OUTCOME_TIMEOUT:
-        return f"did not answer in {_PROBE_TIMEOUT_S:.1f}s"
+        # the bound that ACTUALLY expired on the path that produced this
+        # outcome — the SOCKET path's fetch timeout (3.0s) or the OUTER
+        # wait_for grace (4.0s) — carried by the outcome itself, never a
+        # re-stated guess (v0.33.9 item 3, MINOR fix 1).
+        bound = outcome.timeout_s if outcome.timeout_s is not None else _PROBE_TIMEOUT_S
+        return f"did not answer in {bound:.1f}s"
     if outcome.kind == _PROBE_OUTCOME_REFUSED:
         return "not reachable (connection refused)"
     if outcome.kind == _PROBE_OUTCOME_HTTP_ERROR:
@@ -1396,12 +1424,15 @@ async def _probe_self(manager: "InstanceManager", path: str) -> ProbeOutcome:
     try:
         return await asyncio.wait_for(
             asyncio.to_thread(_http_probe_outcome, port, path),
-            timeout=_PROBE_TIMEOUT_S + 1.0,
+            timeout=_PROBE_OUTER_TIMEOUT_S,
         )
     except asyncio.TimeoutError:
-        # The wait_for grace (budget + 1.0s thread-handoff slack) expired:
-        # the daemon did not answer within this surface's probe budget.
-        return ProbeOutcome(_PROBE_OUTCOME_TIMEOUT)
+        # The OUTER wait_for grace expired — this path really waited
+        # _PROBE_OUTER_TIMEOUT_S (4.0s), NOT the socket budget: the outcome
+        # carries the bound that expired so the render names the true one.
+        return ProbeOutcome(
+            _PROBE_OUTCOME_TIMEOUT, timeout_s=_PROBE_OUTER_TIMEOUT_S
+        )
     except Exception as exc:  # probe must never raise — degrade honestly
         return ProbeOutcome(
             _PROBE_OUTCOME_ERROR, detail=_probe_reason_text(exc)

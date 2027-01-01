@@ -560,6 +560,74 @@ class TestStructuredOutcomeUnits:
         assert ut._PROBE_TIMEOUT_S == 3.0
 
 
+# ═══════════════ timeout-bound truthfulness (the rendered N) ═══════════════
+class TestTimeoutBoundTruthfulness:
+    """The rendered N must be the bound that ACTUALLY expired on the path
+    that produced the outcome.
+
+    TWO timeout paths with DIFFERENT bounds:
+      * the SOCKET path — ``_http_probe_outcome`` opens the URL with
+        ``timeout=_PROBE_TIMEOUT_S`` (3.0s) and a socket timeout inside it
+        is classified as a timeout by ``_classify_url_error``. This path
+        really waited 3.0s.
+      * the OUTER path — ``_probe_self`` wraps the fetch in
+        ``asyncio.wait_for(..., timeout=_PROBE_TIMEOUT_S + 1.0)`` (4.0s) and
+        catches ``asyncio.TimeoutError``. This path really waited 4.0s —
+        and ``asyncio.to_thread`` is NOT cancellable, so the thread
+        outlives the wait.
+
+    Rendering "3.0s" after waiting 4.0s is a lie, and a truthfulness cut
+    must name the bound that expired. The shell sibling (curl --max-time 5,
+    rendered from ``_PROBE_MAX_TIME_S``) is OUT OF SCOPE here: it renders
+    its OWN real budget.
+    """
+
+    @staticmethod
+    def _slow_fetch(port, path):
+        """A fetch that outlives the outer wait_for bound — the shape that
+        expires the OUTER path (the thread is not cancellable)."""
+        time.sleep(ut._PROBE_TIMEOUT_S + 1.5)
+        return ut.ProbeOutcome(
+            ut._PROBE_OUTCOME_ANSWERED, payload={}, http_code=200
+        )
+
+    async def test_socket_path_names_the_socket_budget(self):
+        with _StubDaemon(stall=True) as stub:
+            outcome = await ut._probe_self(_probe_manager(stub.port), "/livez")
+        assert outcome.kind == CLASS_TIMEOUT
+        render = ut._probe_outcome_render(outcome)
+        assert f"did not answer in {ut._PROBE_TIMEOUT_S:.1f}s" in render, render
+        # the outcome CARRIES the bound that expired (not a re-stated guess)
+        assert getattr(outcome, "timeout_s", None) == ut._PROBE_TIMEOUT_S
+
+    async def test_outer_wait_for_path_names_the_outer_bound(self, monkeypatch):
+        monkeypatch.setattr(ut, "_http_probe_outcome", self._slow_fetch)
+        outcome = await ut._probe_self(_probe_manager(free_tcp_port()), "/livez")
+        assert outcome.kind == CLASS_TIMEOUT
+        render = ut._probe_outcome_render(outcome)
+        assert f"did not answer in {ut._PROBE_TIMEOUT_S + 1.0:.1f}s" in render, render
+        # cross-check: the outer path's number is NOT the socket budget —
+        # the two paths must be distinguishable
+        assert f"did not answer in {ut._PROBE_TIMEOUT_S:.1f}s" not in render, render
+        assert getattr(outcome, "timeout_s", None) == ut._PROBE_TIMEOUT_S + 1.0
+
+    async def test_the_two_paths_are_distinguishable(self, monkeypatch):
+        with _StubDaemon(stall=True) as stub:
+            sock = await ut._probe_self(_probe_manager(stub.port), "/livez")
+        monkeypatch.setattr(ut, "_http_probe_outcome", self._slow_fetch)
+        outer = await ut._probe_self(_probe_manager(free_tcp_port()), "/livez")
+        sock_render = ut._probe_outcome_render(sock)
+        outer_render = ut._probe_outcome_render(outer)
+        assert sock_render != outer_render, (sock_render, outer_render)
+        assert f"did not answer in {ut._PROBE_TIMEOUT_S:.1f}s" in sock_render
+        assert f"did not answer in {ut._PROBE_TIMEOUT_S + 1.0:.1f}s" in outer_render
+        assert f"did not answer in {ut._PROBE_TIMEOUT_S:.1f}s" not in outer_render
+
+    def test_the_outer_bound_is_the_wait_for_grace(self):
+        outer = getattr(ut, "_PROBE_OUTER_TIMEOUT_S", None)
+        assert outer == ut._PROBE_TIMEOUT_S + 1.0
+
+
 # ═══════════════════════════ class vocabulary ═══════════════════════════════
 class TestClassVocabulary:
     @pytest.mark.parametrize(
