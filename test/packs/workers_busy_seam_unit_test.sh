@@ -37,7 +37,7 @@
 #           tests/unit/metrics/test_metrics_family_w2.py
 #           tests/unit/metrics/test_workers_busy_published_at_boot.py
 #           (36 tests, all pass at this base)
-#   LEG 2 — COUNTER-MUTATION matrix (4 mutants in a DETACHED worktree in a
+#   LEG 2 — COUNTER-MUTATION matrix (5 mutants in a DETACHED worktree in a
 #           scratch dir OUTSIDE the tree under test; the tree under test is
 #           NEVER mutated). A leg that STAYS GREEN is a FAIL.
 #           M1 REPOINT THE READ: w2._busy_count answers from the old
@@ -54,6 +54,11 @@
 #           M4 REMOVE LOUD CONTAINMENT: tool call site reports busy: 0 when
 #              the binding is unreadable
 #              -> the TOOL loud-failure pin MUST go RED.
+#           M5 GAUGE-SITE FABRICATED ZERO: w2.adapt_f11's failure branch
+#              PUBLISHES a fabricated 0 instead of refusing (so
+#              workers_busy.set(0, pool=<lane>) runs on the failure path)
+#              -> the GAUGE loud-failure pin MUST go RED. Anchored by the
+#              SYMBOL NAME adapt_f11, never a line number.
 #   LEG 3 — BASE-vs-TIP FAIL-SET IDENTITY (net-new reds 0). Scoped suite:
 #           tests/unit/metrics/
 #           tests/message_queue_redesign/test_worker_pool.py
@@ -81,6 +86,14 @@
 #     test (and under the scratch mutant worktree for LEG 2).
 #   * pytest scratch root OUTSIDE the tree (`--basetemp` under a mktemp) with
 #     `-p no:cacheprovider`.
+#   * F4 — the scoped-suite legs (LEG 3a at BASE and LEG 3b at TIP) each run
+#     under a FRESH PER-RUN TMPDIR (a dedicated dir the pack creates for that
+#     leg and removes afterwards — NEVER the global /tmp, and a DIFFERENT dir
+#     per leg so a dir leaked by the base leg is invisible to the tip leg).
+#     `tempfile.gettempdir()` honours TMPDIR, so the
+#     test_instance_read_shakedown_defects leak-detector's
+#     `shakedown-fleet-*` glob becomes per-run and foreign global-/tmp state
+#     (a concurrent lane, a leftover dir) can no longer flake the gate.
 #   * HERMETIC: no daemon boot, no live DB, no network, no systemctl, no
 #     live-shaped paths.
 #
@@ -205,11 +218,18 @@ case "$IMPORT_OUT" in
 esac
 say "IMPORT GUARD: $IMPORT_OUT"
 
+# LEG_TMPDIR — when non-empty, the pytest leg runs under this per-run TMPDIR
+# (F4: tempfile.gettempdir() honours TMPDIR, so the shakedown leak-detector's
+# glob becomes per-run and foreign global-/tmp state is invisible). Empty for
+# the legs that do not need it (LEG 1 / LEG 2 run the metrics pins only).
+LEG_TMPDIR=""
 run_pytest() {  # run_pytest <worktree> <pythonpath> <timeout> <target...>
   local wt="$1"; shift
   local pp="$1"; shift
   local to="$1"; shift
-  ( cd "$wt" && scrub PYTHONPATH="$pp" ENSEMBLE_PYTEST_SCRATCH_ROOT="$SCRATCH" \
+  local -a tmp_args=()
+  if [ -n "$LEG_TMPDIR" ]; then tmp_args=(TMPDIR="$LEG_TMPDIR"); fi
+  ( cd "$wt" && scrub "${tmp_args[@]}" PYTHONPATH="$pp" ENSEMBLE_PYTEST_SCRATCH_ROOT="$SCRATCH" \
       timeout "$to" "$PYTHON_BIN" -m pytest -p no:cacheprovider \
         --basetemp="$BASETEMP" -q --timeout=90 -rfs "$@" 2>&1 )
 }
@@ -393,25 +413,66 @@ expects_red_multi "LEG 2 M3 — PARITY ANTI-PATTERN (_FakeWorker sets self._curr
   "tests/unit/metrics/test_worker_fake_attribute_parity.py::test_no_worker_stand_in_out_defines_the_production_worker"
 
 # M4 — REMOVE LOUD CONTAINMENT (tool call site reports busy: 0)
+# ANCHOR BY SYMBOL NAME (_build_capacity_summary), never a line number: the
+# function body is located by its `def _build_capacity_summary(` header and
+# sliced to the next top-level def, and the except-branch anchor is matched
+# ONLY inside that slice. (F3 restructured this call site — the
+# absent/empty-_workers-is-UNKNOWN read — so the anchor tracks the CURRENT
+# shape: the except arm inside the `if workers:` guard.)
 cat > "$MUTDIR/m4.py" <<'PYEOF'
 import sys
-p = sys.argv[1]; s = open(p).read()
-old = ("                logger.error(\n"
-       "                    \"instance_read: worker-pool busy derivation failed: %s\", exc\n"
-       "                )\n"
-       "                busy = None\n")
-new = ("                logger.error(\n"
-       "                    \"instance_read: worker-pool busy derivation failed: %s\", exc\n"
-       "                )\n"
-       "                busy = 0\n")
-assert s.count(old) == 1, "M4 anchor missing (%d)" % s.count(old)
-open(p, "w").write(s.replace(old, new))
+p = sys.argv[1]
+s = open(p).read()
+start = s.index("def _build_capacity_summary(")
+_nxt = s.find("\ndef ", start)
+end = _nxt if _nxt != -1 else len(s)
+body = s[start:end]
+old = ("                    logger.error(\n"
+       "                        \"instance_read: worker-pool busy derivation failed: %s\",\n"
+       "                        exc,\n"
+       "                    )\n"
+       "                    busy = None\n")
+new = ("                    logger.error(\n"
+       "                        \"instance_read: worker-pool busy derivation failed: %s\",\n"
+       "                        exc,\n"
+       "                    )\n"
+       "                    busy = 0\n")
+assert body.count(old) == 1, "M4 anchor missing (%d)" % body.count(old)
+open(p, "w").write(s[:start] + body.replace(old, new) + s[end:])
 PYEOF
 
 expects_red_multi "LEG 2 M4 — REMOVE LOUD CONTAINMENT (_build_capacity_summary busy: 0)" \
   "daemon/tools/instance_read.py" \
   "$MUTDIR/m4.py" \
   "tests/unit/metrics/test_workers_busy_production_binding.py::test_the_capacity_payload_does_not_fabricate_a_zero"
+
+# M5 — GAUGE-SITE FABRICATED ZERO (adapt_f11's failure branch publishes a 0)
+cat > "$MUTDIR/m5.py" <<'PYEOF'
+# ANCHOR BY SYMBOL NAME (adapt_f11), never a line number: the function body
+# is located by its `def adapt_f11(` header and sliced to the next top-level
+# def, and the except-branch anchor is matched ONLY inside that slice.
+import sys
+p = sys.argv[1]
+s = open(p).read()
+start = s.index("def adapt_f11(")
+_nxt = s.find("\ndef ", start)
+end = _nxt if _nxt != -1 else len(s)
+body = s[start:end]
+old = ("        except Exception:  # noqa: BLE001 — a broken binding degrades the family\n"
+       "            logger.error(\"metrics wiring: F11 busy derivation failed\", exc_info=True)\n"
+       "        if busy is not None:\n")
+new = ("        except Exception:  # noqa: BLE001 — a broken binding degrades the family\n"
+       "            logger.error(\"metrics wiring: F11 busy derivation failed\", exc_info=True)\n"
+       "            busy = 0\n"
+       "        if busy is not None:\n")
+assert body.count(old) == 1, "M5 anchor missing (%d)" % body.count(old)
+open(p, "w").write(s[:start] + body.replace(old, new) + s[end:])
+PYEOF
+
+expects_red_multi "LEG 2 M5 — GAUGE-SITE FABRICATED ZERO (adapt_f11 publishes a 0 on the failure path)" \
+  "daemon/services/metrics_query/wiring/w2.py" \
+  "$MUTDIR/m5.py" \
+  "tests/unit/metrics/test_workers_busy_production_binding.py::test_the_metric_read_is_loud_when_the_binding_is_unreadable"
 
 # restore confirmation: re-run LEG 1 pins in the (reverted) mutant worktree
 say ""
@@ -449,10 +510,16 @@ TIP_FAIL_FILE="$SCRATCH/tip_fail.txt"
 : > "$BASE_FAIL_FILE"
 : > "$TIP_FAIL_FILE"
 
+# F4 — FRESH PER-RUN TMPDIR per scoped-suite leg (a DIFFERENT dir per leg, so
+# a dir leaked by the base leg is invisible to the tip leg). The pack owns and
+# removes ONLY this directory — the global /tmp is never touched.
+LEG_TMPDIR="$SCRATCH/tmp-leg3a-base"
+rm -rf "$LEG_TMPDIR"; mkdir -p "$LEG_TMPDIR"
 say ""
-say "LEG 3a — scoped suite at BASE $BASE_SHA"
+say "LEG 3a — scoped suite at BASE $BASE_SHA (per-run TMPDIR: $LEG_TMPDIR)"
 BASE_OUT="$(run_pytest "$BASE_WT" "$BASE_WT" "$LEG3_TIMEOUT" "${SCOPED_SUITE[@]}")"
 BASE_RC=$?
+rm -rf "$LEG_TMPDIR"; LEG_TMPDIR=""
 printf '%s\n' "$BASE_OUT" | tail -3
 if ! printf '%s' "$BASE_OUT" | grep -qE '[0-9]+ (passed|failed)'; then
   say "RESULT: FAIL (VACUOUS — LEG 3 base run produced no pytest summary line)"
@@ -465,10 +532,13 @@ BASE_PASSED="${BASE_PASSED:-0}"; BASE_FAILED="${BASE_FAILED:-0}"
 printf '%s' "$BASE_OUT" | grep '^FAILED ' | sed 's/^FAILED //; s/ - .*$//' | sort > "$BASE_FAIL_FILE"
 say "BASE: $BASE_FAILED failed / $BASE_PASSED passed"
 
+LEG_TMPDIR="$SCRATCH/tmp-leg3b-tip"
+rm -rf "$LEG_TMPDIR"; mkdir -p "$LEG_TMPDIR"
 say ""
-say "LEG 3b — scoped suite at TIP (tree under test)"
+say "LEG 3b — scoped suite at TIP (tree under test) (per-run TMPDIR: $LEG_TMPDIR)"
 TIP_OUT="$(run_pytest "$WT" "$WT" "$LEG3_TIMEOUT" "${SCOPED_SUITE[@]}")"
 TIP_RC=$?
+rm -rf "$LEG_TMPDIR"; LEG_TMPDIR=""
 printf '%s\n' "$TIP_OUT" | tail -3
 if ! printf '%s' "$TIP_OUT" | grep -qE '[0-9]+ (passed|failed)'; then
   say "RESULT: FAIL (VACUOUS — LEG 3 tip run produced no pytest summary line)"
