@@ -5,8 +5,8 @@ carried as the **v0.33.14** release vehicle. It supersedes the branch-only hando
 `fix/stage-tree-compact-tag-version-parse` in isolation.
 
 **RELEASE TIP — NAMED BY RECIPE, NEVER BY A SPELLED-OUT SHA.** The version carrier is
-`git log --oneline -1 -S'0.33.14' -- daemon/__init__.py`, and the merge below it is
-`git rev-parse <that-commit>^`. **A RECIPE CANNOT GO STALE; A VALUE CAN.**
+`git log --reverse --oneline -S'0.33.14' -- daemon/__init__.py | head -1`, and the merge below it is
+`git rev-parse <that-commit>^`. **A RECIPE CANNOT GO STALE; A VALUE CAN — AND A RECIPE CAN GO STALE TOO, WHICH IS WHY THIS ONE IS WRITTEN THE WAY IT IS:** the plain newest-match form `git log --oneline -1 -S'0.33.14' -- daemon/__init__.py` now resolves to the **v0.33.15** vehicle commit, because a bump that REPLACES `0.33.14` with `0.33.15` changes that string's count just as much as the bump that INTRODUCED it. Taking the **OLDEST** match (`--reverse ... | head -1`) selects the bump that introduced `0.33.14` and is stable by construction.
 The version carrier is `45109e61a` (`chore(release): bump version 0.33.13 -> 0.33.14`); the merge below it
 is `94ca7c2eb` (`merge(fix/stage-tree-compact-tag-version-parse): ...`).
 
@@ -246,8 +246,8 @@ cmp /home/nea/agents-ensemble/.agents/tester/RESULTS/sonic-stage-tree-compact-ta
     .agents/tester/RESULTS/sonic-stage-tree-compact-tag-version-parse-results.md
 
 # the release tip, by RECIPE
-git log --oneline -1 -S'0.33.14' -- daemon/__init__.py
-git rev-parse $(git log --oneline -1 -S'0.33.14' -- daemon/__init__.py | cut -d' ' -f1)^
+git log --reverse --oneline -S'0.33.14' -- daemon/__init__.py | head -1
+git rev-parse $(git log --reverse --oneline -S'0.33.14' -- daemon/__init__.py | head -1 | cut -d' ' -f1)^
 
 # the corpus count (F1) and the identity claim (F2) - both MEASURED, not asserted
 grep -n 'corpus = (' -A 6 tests/unit/test_retire_stage_trees.py
