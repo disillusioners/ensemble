@@ -2948,15 +2948,21 @@ def _build_capacity_summary(manager: Any) -> dict[str, Any]:
         try:
             stats = pool.get_stats()
             size = int(stats.get("num_workers") or 0)
-            try:
-                from ..services.worker_busy import count_busy_workers
+            # Read ONCE; absent OR empty `_workers` is UNKNOWN, not 0 —
+            # agreeing with the metric site (_busy_count returns None).
+            workers = getattr(pool, "_workers", None)
+            busy = None
+            if workers:
+                try:
+                    from ..services.worker_busy import count_busy_workers
 
-                busy = count_busy_workers(getattr(pool, "_workers", []) or [])
-            except Exception as exc:  # noqa: BLE001 — unreadable binding
-                logger.error(
-                    "instance_read: worker-pool busy derivation failed: %s", exc
-                )
-                busy = None
+                    busy = count_busy_workers(workers)
+                except Exception as exc:  # noqa: BLE001 — unreadable binding
+                    logger.error(
+                        "instance_read: worker-pool busy derivation failed: %s",
+                        exc,
+                    )
+                    busy = None
             worker_pool = {
                 "size": size,
                 "busy": busy,
