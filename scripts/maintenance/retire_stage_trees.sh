@@ -3122,12 +3122,12 @@ def close_mode():
     # debt is the failure mode this leg exists to prevent: the removal
     # succeeded, the retire did not, and the receipt says so.
     #
-    # THE RE-READ STAYS AFTER THE REMOVAL: it re-reads the census FILE, and
-    # the census is a STATIC input — `read_census` only opens and parses it,
-    # and nothing on this path writes it (the evidence dir and the close
-    # receipt are the only writes).  The read therefore yields the SAME rows
-    # it yielded before the removal; moving the whole leg ABOVE the removal
-    # would only change WHEN it is taken, never WHAT it sees.
+    # THE RE-READ STAYS AFTER THE REMOVAL: it re-reads the census FILE.  This
+    # path writes NO census (only the evidence dir and the close receipt), but
+    # the census is a SHARED export: another lane, or a re-armed claim, CAN
+    # change it between the decision-pass read (Ctx) and this re-read — and THAT
+    # is the state where `reconciled` and `overdue` can both be non-empty (P6).
+    # So the verdict is NOT derived from the decision-pass rows alone.
     post_rows, post_err, _post_meta = read_census(census_arg)
     overdue = []
     reconciled = []
