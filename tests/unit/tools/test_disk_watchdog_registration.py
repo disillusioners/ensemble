@@ -102,8 +102,15 @@ class TestAgentGrant:
     def test_ari_nest_report_tail_pin_still_holds(self) -> None:
         """The disk-watchdog grant is an append at the END — the
         pok-before-nest-report adjacency and the documented trailing
-        tail are untouched."""
+        tail are untouched.
+
+        RE-POINT 2027-01-01 (the op-instruments cut's ari metrics-read
+        grant): the metrics-read category was APPENDED after
+        disk-watchdog, so disk-watchdog is now the SECOND-to-last entry
+        and metrics-read the last — the trailing-append discipline this
+        pin protects is unchanged."""
         meta = json.loads((REPO_ROOT / "agents/ari/meta.json").read_text())
         allow = (meta.get("tools") or {}).get("allow") or []
         assert allow[allow.index("pok") + 1] == "nest-report"
-        assert allow[-1] == CATEGORY
+        assert allow[-2] == CATEGORY
+        assert allow[-1] == "metrics-read"

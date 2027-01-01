@@ -924,9 +924,9 @@ def test_privileged_category_set_is_pinned() -> None:
         "notify-user",
         # metrics-read (2026-11-03, metrics-agent-tools lane): the
         # READ-ONLY metric-registry category — opt-in-only; the
-        # maintenancer / devops / wanderer allow entries are the only
-        # access path, and every tool body ALSO carries its own
-        # agent_id gate.
+        # maintenancer / devops / wanderer / ari allow entries are the
+        # only access path (ari joined 2027-01-01, the op-instruments
+        # cut), and every tool body ALSO carries its own agent_id gate.
         "metrics-read",
         # nest-report-read (2026-11-05, nest-anomaly-report lane):
         # the READ-ONLY anomaly-store category — opt-in-only; the

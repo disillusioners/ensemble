@@ -391,12 +391,17 @@ class TestTheAriOnlyAllowList:
         source = (REPO_ROOT / "tests/unit/test_board_registration.py").read_text(
             encoding="utf-8"
         )
-        assert '"prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill", "supersession-census", "disk-watchdog"]' in source, (
+        # "metrics-read" re-point 2027-01-01 (the op-instruments cut's
+        # ari metrics-read grant): the board trailing literal gained
+        # "metrics-read" AFTER "disk-watchdog" (the trailing-append
+        # discipline; the memoir tail preserved).
+        assert '"prompt-reload", "prompt-assent", "guidelines", "instance_read", "instance_ops", "room", "view-qa", "dynamic-skill", "supersession-census", "disk-watchdog", "metrics-read"]' in source, (
             "the board trailing pin must end with prompt-assent + "
             "guidelines + instance_read + instance_ops + room (the ari "
             "nest-ops fleet grant, 2026-11-14, appended after "
             "guidelines; the group-chat P5 room grant, 2026-11-16, "
-            "appended after that)"
+            "appended after that; the metrics-read grant, 2027-01-01, "
+            "appended last)"
         )
         # "pok" re-point 2026-11-08 (POK B4 sweep 16b4e70b2): the board
         # pin's ari literal gained "pok" between "notify-user" and

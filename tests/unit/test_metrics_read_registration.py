@@ -3,7 +3,9 @@
 The metrics-agent-tools commission (2026-11-03) adds THREE read-only tools
 (``metrics_families`` + ``metrics_snapshot`` + ``metrics_history``) in
 their own PRIVILEGED category, allow-listed to maintenancer + devops +
-wanderer.
+wanderer + ari (the ari grant: op-instruments cut, 2027-01-01 — the
+front door reads the house's own operating metrics; the set stays EXACTLY
+those four).
 
 This pack pins:
 
@@ -31,7 +33,8 @@ This pack pins:
 * (j) **A13's default-deny BEHAVIORAL leg** — an empty-allow synthetic
   agent resolves ZERO metrics tools;
 * (k) **A13's holders offenders-scan** — pinned to exactly
-  ``{maintenancer, devops, wanderer}``;
+  ``{maintenancer, devops, wanderer, ari}`` (the ari grant joined
+  2027-01-01);
 * (l) the two-layer authorization posture — the shared module-level
   helper is fail-closed on a blank / non-``str`` agent id;
 * (m) the GATE-ORDERING pin — the body gate precedes the substrate
@@ -83,8 +86,9 @@ TOOL_NAMES: frozenset[str] = frozenset({
 })
 
 #: The agents allowed to read the metrics registry (the allow-list is the
-#: SAME set as the tool bodies' runtime gate).
-EXPECTED_HOLDERS: list[str] = ["maintenancer", "devops", "wanderer"]
+#: SAME set as the tool bodies' runtime gate).  3 -> 4 (2027-01-01, the
+#: op-instruments cut's ari metrics-read grant).
+EXPECTED_HOLDERS: list[str] = ["maintenancer", "devops", "wanderer", "ari"]
 
 #: The privileged universe — exactly twenty-one members (the count pin
 #: below is the authority; the census prose is re-derived BY GREP at
@@ -304,19 +308,44 @@ class TestAuthorizationHelper:
         assert _is_metrics_authorized(None) is False
         assert _is_metrics_authorized(123) is False
 
-    def test_the_helper_admits_exactly_the_three_holders(self) -> None:
+    def test_the_helper_admits_exactly_the_four_holders(self) -> None:
         from daemon.tools.metrics_read import (
             METRICS_AUTHORIZED_AGENTS,
             _is_metrics_authorized,
         )
 
+        # 3 -> 4 (2027-01-01, op-instruments cut): ari joined the read
+        # surface — the set stays EXACTLY these four (no wildcard agent).
         assert METRICS_AUTHORIZED_AGENTS == frozenset(
-            {"maintenancer", "devops", "wanderer"}
+            {"maintenancer", "devops", "wanderer", "ari"}
         )
-        for agent_id in ("maintenancer", "devops", "wanderer"):
+        for agent_id in ("maintenancer", "devops", "wanderer", "ari"):
             assert _is_metrics_authorized(agent_id) is True
-        for agent_id in ("ari", "coder", "tester", "designer", "leader", ""):
+        for agent_id in ("coder", "tester", "designer", "leader", ""):
             assert _is_metrics_authorized(agent_id) is False
+
+    def test_the_refusal_strings_name_the_actual_audience(self) -> None:
+        """The SIX refusal strings must name the ACTUAL audience.
+
+        A shipped refusal that names a stale audience is a lie the
+        REFUSED agent reads.  All six sites (three tools × the
+        unknown-agent + not-authorized pair) must name all four holders
+        and the stale trio spelling (``devops and wanderer only``) must
+        be GONE.
+        """
+        source = _module_source()
+        assert source.count("readable by maintenancer,") == 6, (
+            "all six refusal sites must name the audience (3 tools × the "
+            "unknown-agent + not-authorized pair)"
+        )
+        assert source.count("wanderer and ari only") == 6, (
+            "all six refusal sites must end with the FULL audience — "
+            "wanderer AND ari (the 2027-01-01 grant)"
+        )
+        assert "devops and wanderer only" not in source, (
+            "the stale trio spelling must be gone — the audience is FOUR "
+            "agents since 2027-01-01"
+        )
 
 
 class TestGateOrdering:
@@ -359,8 +388,14 @@ class TestLiteralNameProbe:
     async def test_the_body_gate_still_refuses_a_non_holder(self) -> None:
         from daemon.tools.metrics_read import create_metrics_read_tools
 
+        # RE-POINT 2027-01-01 (the ari metrics-read grant): the probe
+        # agent was "ari", but ari JOINS the authorized set in this same
+        # commit — a probe on ari would now assert the refusal against a
+        # HOLDER and lie RED.  The leg keeps its MEANING (the in-body
+        # layer refuses a non-holder even when the tool is handed to
+        # them) on a genuinely outside agent: "coder".
         tools = create_metrics_read_tools(
-            None, current_instance_id="", agent_id="ari", agent_tag=None
+            None, current_instance_id="", agent_id="coder", agent_tag=None
         )
         by_name = {getattr(t, "name", ""): t for t in tools}
         result = await by_name["metrics_families"].ainvoke({})
@@ -463,14 +498,14 @@ class TestAllowLists:
         )
         return meta.get("tools", {}).get("allow", [])
 
-    def test_the_three_holders_hold_the_category(self) -> None:
+    def test_the_four_holders_hold_the_category(self) -> None:
         for agent_id in EXPECTED_HOLDERS:
             allow = self._allow(agent_id)
             assert CATEGORY in allow, f"{agent_id} must hold {CATEGORY}"
 
-    def test_the_holders_scan_is_exactly_the_three(self) -> None:
+    def test_the_holders_scan_is_exactly_the_four(self) -> None:
         """A13's holders offenders-scan — the category appears in NO other
-        agent's allow list."""
+        agent's allow list.  3 -> 4 (2027-01-01, the ari grant)."""
         holders = []
         for meta_path in sorted((REPO_ROOT / "agents").glob("*/meta.json")):
             meta = json.loads(meta_path.read_text(encoding="utf-8"))

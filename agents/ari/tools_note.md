@@ -542,3 +542,43 @@ teammates by what they are working on.
   window; use `@` when the work needs the recipient now, and treat an
   unresolved address as a DELIVERY FAILURE TO REPORT. The `system` roster row
   is machinery, not a participant — never address it.
+
+## `metrics-read` — the house's own operating metrics (read-only)
+
+Three read-only tools over the SAME substrate the HTTP query door serves
+from (one provider, one ring, one truth). Granted 2027-01-01 (the
+op-instruments cut): I am the front door, and the house's own metric
+registry is now part of my situational awareness — the ops trio
+(maintenancer / devops / wanderer) keeps its grant, and the audience is
+EXACTLY those four.
+
+- `metrics_families` — the family catalog (what metrics exist, their shape)
+- `metrics_snapshot` — the CURRENT published values of the matching series
+- `metrics_history` — the windowed trend, with a comparable-window delta
+
+**These tools READ.** They never write, never delete, and never trigger a
+metric collection. There is no act half in this category.
+
+**`metrics_snapshot` returns CURRENT published metric values.** It is NOT
+the Agent Snapshot artifact — that is `snapshot_create` / `snapshot_search`
+in the `snapshot` category.
+
+**Dark is not empty.** `availability.state='dark'` is a hint about the
+SOURCE, not an absence of data — a family can report dark AND publish
+live series. When that happens the result carries a caveat saying so. A
+FAILED registry read is likewise not "no data": the `read_status` block
+reports `registry_read_ok=false` and an empty payload must be read as
+UNKNOWN, not empty.
+
+**Cost.** A default `metrics_history` call returns ~1 320 points (~33 KB,
+~9k tokens) of context; the compare leg doubles the PROVIDER work (it
+returns only scalars). A 7-call patrol is materially budget-relevant:
+prefer `metrics_families` (one call) plus ONE targeted `metrics_snapshot`
+— a multi-family snapshot drops a patrol from 7 round trips to 3. Read
+metrics to DIAGNOSE, not to narrate: a family catalog plus one targeted
+snapshot answers most "is the house healthy" questions.
+
+**Read-broad / alert-may-be-narrow.** The READ surface is broad — since
+2027-01-01 it includes me; the future ALERT surface may end up ari-only.
+A later lane that narrows the ALERT side must not read this breadth as
+an accident.

@@ -534,8 +534,12 @@ class TestLadder:
         assert provider.reads == [], "a refusal never touches the provider"
 
     async def test_a_non_holder_is_refused(self) -> None:
+        # RE-POINT 2027-01-01 (the ari metrics-read grant): the probe
+        # agent was "ari"; ari JOINS the authorized set in this same
+        # commit, so the non-holder probe moved to a genuinely outside
+        # agent ("coder") — the leg's MEANING is unchanged.
         provider = FakeProvider(families=[_family("F1")])
-        raw = await _tools(agent_id="ari", provider=provider)["metrics_families"].ainvoke({})
+        raw = await _tools(agent_id="coder", provider=provider)["metrics_families"].ainvoke({})
         assert TOKEN_NOT_AUTHORIZED in raw
         assert provider.reads == []
 
@@ -546,7 +550,7 @@ class TestLadder:
     async def test_authorization_fires_before_the_substrate_check(self) -> None:
         """An unauthorized caller must NOT learn whether the substrate is
         mounted (the D-SCOPE-4 ordering)."""
-        raw = await _tools(agent_id="ari", provider=None)["metrics_families"].ainvoke({})
+        raw = await _tools(agent_id="coder", provider=None)["metrics_families"].ainvoke({})
         assert TOKEN_NOT_AUTHORIZED in raw
         assert TOKEN_UNAVAILABLE not in raw, (
             "the substrate refusal must not leak to an unauthorized caller"
@@ -564,9 +568,11 @@ class TestLadder:
             "deterministic and fires before ANY provider read"
         )
 
-    async def test_the_holders_are_the_three(self) -> None:
+    async def test_the_holders_are_the_four(self) -> None:
+        # 3 -> 4 (2027-01-01, op-instruments cut): ari joined the read
+        # surface; the set stays EXACTLY these four.
         assert METRICS_AUTHORIZED_AGENTS == frozenset(
-            {"maintenancer", "devops", "wanderer"}
+            {"maintenancer", "devops", "wanderer", "ari"}
         )
 
 

@@ -18,8 +18,9 @@ registry generically):
 
 Plus the AmC-11 landing: the D-WATCH-4 read-broad / alert-may-be-narrow
 asymmetry sentence must be present in ``CATEGORY_DOC`` **AND** in each
-of the three ``tools_note.md`` sections (the Phase-6 outline doc alone is
-NOT a sufficient landing site).
+holder's ``tools_note.md`` section — FOUR since 2027-01-01 (the
+op-instruments cut granted ari the read surface; 3 -> 4).  The Phase-6
+outline doc alone is NOT a sufficient landing site.
 """
 
 from __future__ import annotations
@@ -36,11 +37,14 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 CATEGORY = "metrics-read"
 
-#: The three holders (the allow-set is ONE set — R4).
-HOLDERS = ("maintenancer", "devops", "wanderer")
+#: The holders (the allow-set is ONE set — R4).
+#: 3 -> 4 (2027-01-01, op-instruments cut): ari joined the READ surface;
+#: the asymmetry SENTENCE stays and is now SHARPER — ari is read-broad
+#: and alert-narrow (the marker below is unchanged and stays TRUE).
+HOLDERS = ("maintenancer", "devops", "wanderer", "ari")
 
-#: The AmC-11 asymmetry sentence — the READ surface is granted to three
-#: non-ari agents while the future ALERT surface may end up ari-only.
+#: The AmC-11 asymmetry sentence — the READ surface is broad (it now
+#: INCLUDES ari) while the future ALERT surface may end up ari-only.
 #: (The markers are matched against a WHITESPACE-FLATTENED copy: the
 #: shipped texts are line-wrapped, so a raw substring match would be a
 #: formatting accident, not a contract check.)
@@ -164,7 +168,13 @@ class TestLoaderRendering:
     def test_an_agent_that_does_not_hold_the_category_gets_nothing(self) -> None:
         from daemon.loader import load_tools_doc_for_agent
 
-        for agent_id in ("ari", "coder", "tester", "leader"):
+        # RE-POINT 2027-01-01 (the ari metrics-read grant): "ari" was in
+        # this loop as a NON-holder; ari JOINS the read surface in this
+        # same commit, so it moved OUT of the blind-agents loop and INTO
+        # the HOLDERS tuple above (which now asserts the POSITIVE
+        # counterpart: ari's rendered doc DOES carry "## Metrics").  The
+        # remaining agents are genuinely outside the set.
+        for agent_id in ("coder", "tester", "leader"):
             doc = load_tools_doc_for_agent(agent_id)
             assert "## Metrics" not in doc, (
                 f"{agent_id} does NOT hold the metrics-read category — the "
@@ -228,17 +238,17 @@ class TestPromptArtifactImplication:
     the three ``tools_note.md`` files (council W7: ``meta.json`` is NOT a
     versioned prompt artifact)."""
 
-    def test_the_baseline_tracks_the_three_tools_notes_only(self) -> None:
+    def test_the_baseline_tracks_the_holder_tools_notes_only(self) -> None:
         from daemon.tools.prompt_artifacts import VERSIONED_PROMPT_ARTIFACTS
 
         names = set(VERSIONED_PROMPT_ARTIFACTS)
         assert "tools_note.md" in names
         assert "meta.json" not in names, (
             "if meta.json ever became a versioned artifact the baseline "
-            "delta would be 6 files, not 3"
+            "delta would be 8 files, not 4"
         )
 
-    def test_the_three_holder_metas_carry_the_category(self) -> None:
+    def test_the_holder_metas_carry_the_category(self) -> None:
         for agent_dir in HOLDERS:
             allow = _meta(agent_dir).get("tools", {}).get("allow", [])
             assert CATEGORY in allow, f"{agent_dir} must hold {CATEGORY}"

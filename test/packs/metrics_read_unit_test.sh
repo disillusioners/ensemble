@@ -43,6 +43,7 @@ LEG_PACKS=(
   "metrics_read_personas:tests/unit/metrics/test_metrics_read_personas.py"
   "metrics_read_docs_surface:tests/unit/metrics/test_metrics_read_docs_surface.py"
   "metrics_query_protocol_consumer:tests/unit/metrics/test_metrics_query_protocol_consumer.py"
+  "metrics_read_ari_resolved_surface:tests/unit/agents/test_ari_metrics_read_resolved_surface.py"
 )
 
 if [ ! -x "$PY" ]; then

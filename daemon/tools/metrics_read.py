@@ -16,7 +16,7 @@ ACCESS POSTURE — TWO LAYERS, BOTH REQUIRED
    :func:`_is_metrics_authorized`.
 
 Both gates are required; neither substitutes for the other.  The
-allow-list is ``{maintenancer, devops, wanderer}``.
+allow-list is ``{maintenancer, devops, wanderer, ari}``.
 
 THE TOOLS STAY PRESENT ON A DEGRADED BOOT (RULING-1)
 -----------------------------------------------------
@@ -96,9 +96,11 @@ anomaly signal is ``metrics_history``'s ``delta_change``.
 
 READ-BROAD / ALERT-MAY-BE-NARROW
 --------------------------------
-The READ surface is granted to three non-ari agents; the future ALERT
-surface may end up ari-only.  A later lane that narrows the ALERT side
-must not read this breadth as an accident.
+The READ surface is broad — and since 2027-01-01 (the op-instruments
+cut) it includes ``ari``: the front door reads the house's own operating
+metrics, alongside the ops trio.  The future ALERT surface may end up
+ari-only.  A later lane that narrows the ALERT side must not read this
+breadth as an accident.
 """
 
 from __future__ import annotations
@@ -196,16 +198,18 @@ anomaly signal is ``metrics_history``'s ``delta_change``.
 
 READ-BROAD / ALERT-MAY-BE-NARROW
 -------------------------------
-The READ surface is granted to three non-ari agents; the future ALERT
-surface may end up ari-only.  A later lane that narrows the ALERT side
-must not read this breadth as an accident.
+The READ surface is broad — and since 2027-01-01 (the op-instruments
+cut) it includes ``ari``: the front door reads the house's own operating
+metrics, alongside the ops trio.  The future ALERT surface may end up
+ari-only.  A later lane that narrows the ALERT side must not read this
+breadth as an accident.
 """
 
 #: The agents allowed to read the metrics registry.  The privileged
 #: category gates VISIBILITY; this set gates AUTHORITY.  Both are
 #: required.
 METRICS_AUTHORIZED_AGENTS: frozenset[str] = frozenset(
-    {"maintenancer", "devops", "wanderer"}
+    {"maintenancer", "devops", "wanderer", "ari"}
 )
 
 #: The three tool names this module constructs — the canonical list the
@@ -1557,13 +1561,13 @@ def create_metrics_read_tools(
                     "metrics_families",
                     TOKEN_UNKNOWN_AGENT,
                     "the metrics registry is readable by maintenancer, "
-                    "devops and wanderer only",
+                    "devops, wanderer and ari only",
                 )
             return _refusal(
                 "metrics_families",
                 TOKEN_NOT_AUTHORIZED,
-                "the metrics registry is readable by maintenancer, devops "
-                "and wanderer only",
+                "the metrics registry is readable by maintenancer, devops, "
+                "wanderer and ari only",
             )
         provider, refusal = _provider_or_refuse(manager, "metrics_families")
         if refusal is not None:
@@ -1600,13 +1604,13 @@ def create_metrics_read_tools(
                     "metrics_snapshot",
                     TOKEN_UNKNOWN_AGENT,
                     "the metrics registry is readable by maintenancer, "
-                    "devops and wanderer only",
+                    "devops, wanderer and ari only",
                 )
             return _refusal(
                 "metrics_snapshot",
                 TOKEN_NOT_AUTHORIZED,
-                "the metrics registry is readable by maintenancer, devops "
-                "and wanderer only",
+                "the metrics registry is readable by maintenancer, devops, "
+                "wanderer and ari only",
             )
         provider, refusal = _provider_or_refuse(manager, "metrics_snapshot")
         if refusal is not None:
@@ -1648,13 +1652,13 @@ def create_metrics_read_tools(
                     "metrics_history",
                     TOKEN_UNKNOWN_AGENT,
                     "the metrics registry is readable by maintenancer, "
-                    "devops and wanderer only",
+                    "devops, wanderer and ari only",
                 )
             return _refusal(
                 "metrics_history",
                 TOKEN_NOT_AUTHORIZED,
-                "the metrics registry is readable by maintenancer, devops "
-                "and wanderer only",
+                "the metrics registry is readable by maintenancer, devops, "
+                "wanderer and ari only",
             )
         provider, refusal = _provider_or_refuse(manager, "metrics_history")
         if refusal is not None:
