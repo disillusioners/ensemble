@@ -1239,12 +1239,14 @@ wt-stage-kv-overdue: path=<path> key=<meta_key> state=active reason=kv-retire-ov
 That line goes to **STDERR**, and the close receipt records `kv_retire_overdue: true`
 (the removal succeeded, the retire did not). **THE DEBT IS VISIBLE, NEVER SILENT.**
 
-**THE RECEIPT RECONCILES THE STATIC CENSUS (2026-12-28).** The verification re-reads
-the SAME STATIC census file the actions were derived from, so one row can read
-`active` in it AND carry an executor receipt at the same time — the census file cannot
-see the `jsonb_set` the applying lane committed. An **executor-receipted action is NOT
-overdue**: overdue means STILL `pending-executor`. A receipted still-active row is
-recorded as
+**THE RECEIPT RECONCILES THE SHARED CENSUS (2026-12-28).** The verification re-reads
+the census after the removal — the census is a SHARED export, and another lane (or a
+re-armed claim) CAN change it between the decision-pass read and this re-read, so a
+row can be `active` in the re-read and absent from the decision-pass read (the mixed
+state). One row can also read `active` in it AND carry an executor receipt at the same
+time — the census file cannot see the `jsonb_set` the applying lane committed. An
+**executor-receipted action is NOT overdue**: overdue means STILL `pending-executor`.
+A receipted still-active row is recorded as
 
 ```text
 wt-stage-kv-reconciled: path=<path> key=<meta_key> state=active reason=executor-receipted(<receipt>)
