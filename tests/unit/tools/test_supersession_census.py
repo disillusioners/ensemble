@@ -27,10 +27,12 @@ lacks the whole surface, so a collection error is the RED):
   act's dry-run preview reports the SAME class it would act on.
 * P6 — the census is ari-only (the body gate refuses a non-ari agent).
 * P7 — the registration seam + the append-only PACKS.md row (+ AC6:
-  the vocab/artifact pair is 14/71 — ``VOCABULARY_VERSION == 14`` and
-  the artifact ``count == 71``; the historical 13/69 pair green at the
+  the vocab/artifact pair is 15/72 — ``VOCABULARY_VERSION == 15`` and
+  the artifact ``count == 72``; the historical 13/69 pair green at the
   Empress_Love lane base moved WITH the 2026-12-26 Part 4 bump, the
-  NON-privileged ``futurer-history`` + ``futurer-sweep`` categories).
+  NON-privileged ``futurer-history`` + ``futurer-sweep`` categories;
+  14 → 15 / 71 → 72 is the v0.33.8 futurer consult-bundle cut,
+  2027-01-01 — the NON-privileged ``futurer-bundle`` category).
 
 NO DB, NO NETWORK, NO DAEMON BOOT: every behavioural leg patches the
 service seams and drives the tool through ``ainvoke``.
@@ -468,7 +470,11 @@ def test_vocabulary_version_is_thirteen() -> None:
     # /home/nea/ensemble-scratch/pytest-empress-love/base-red-set.txt
     # "GREEN at base" line) and moves WITH the F-1 pair contract: the
     # constant and the artifact move in the SAME change.
-    assert VOCABULARY_VERSION == 14
+    #
+    # 14 → 15 (v0.33.8 futurer consult-bundle cut, 2027-01-01): the
+    # NON-privileged ``futurer-bundle`` category joined the tool-category
+    # label set (artifact 71 → 72; the privileged count stays 25).
+    assert VOCABULARY_VERSION == 15
 
 
 def test_the_artifact_count_is_sixty_nine() -> None:
@@ -479,7 +485,11 @@ def test_the_artifact_count_is_sixty_nine() -> None:
     # 13/69 (base-red-set "GREEN at base" line) — this pin rode the
     # SAME change as the constant bump and the regeneration, never a
     # hand-edit.
+    #
+    # 14 → 15 (v0.33.8 futurer consult-bundle cut, 2027-01-01): the
+    # NON-privileged ``futurer-bundle`` category joined the tool-category
+    # label set (artifact 71 → 72; the privileged count stays 25).
     payload = json.loads(tool_category_artifact_path().read_text(encoding="utf-8"))
-    assert payload["count"] == 71
-    assert payload["vocabulary_version"] == 14
+    assert payload["count"] == 72
+    assert payload["vocabulary_version"] == 15
     assert CATEGORY in payload["categories"]
