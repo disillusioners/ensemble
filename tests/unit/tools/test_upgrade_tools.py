@@ -5472,11 +5472,33 @@ class TestVersionSortKeyVPrefix:
 
     def test_call_site_max_picks_newest_house_tag(self) -> None:
         # The call-site contract (upgrade_tools max(staged_versions,
-        # key=_version_sort_key), :2687 and :4227): over the real house
+        # key=_version_sort_key), :2699 and :4239): over the real house
         # sequence the NEWEST tag wins — the mutant (v-tags back on the
         # lexical rank, exactly as base) picks v0.33.9 here.
         tags = ["v0.33.8", "v0.33.9", "v0.33.11", "v0.33.13", "v0.33.14"]
         assert max(tags, key=ut._version_sort_key) == "v0.33.14"
+
+
+
+    def test_key_v_prefix_fail_closed_on_non_decimal_segment(self) -> None:
+        # Pins F1 (comparator-guard): the v-branch must FAIL CLOSED on a
+        # segment int() cannot parse. str.isdigit() is true for 128 code
+        # points int() rejects (superscripts, Ethiopic digits, ...; probe
+        # "²" = U+00B2: isdigit() True, isdecimal() False, int() raises).
+        # The guard uses isdecimal() so "v0.33.²" does NOT raise and falls
+        # to the rank-0 lexical key. Reverting isdecimal() -> isdigit()
+        # makes this raise ValueError: invalid literal for int() with base 10.
+        key = ut._version_sort_key("v0.33.²")
+        assert key == (0, (), "v0.33.²")
+        # Shape stays uniform with every other return path: a 3-tuple
+        # (rank:int, segments:tuple[int,...], tag:str), even on fallback.
+        assert isinstance(key, tuple) and len(key) == 3
+        rank, segments, tiebreak = key
+        assert isinstance(rank, int) and rank == 0
+        assert isinstance(segments, tuple) and all(
+            isinstance(s, int) for s in segments
+        )
+        assert isinstance(tiebreak, str) and tiebreak == "v0.33.²"
 
 
 class TestRefusalTaxonomy:

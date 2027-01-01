@@ -2362,7 +2362,7 @@ def _rollback_count_24h(journal: dict[str, Any] | None) -> int | None:
 # L4 (tidier, P2.3 final batch): the rank tuple is parameterized — ONE
 # shape on every return path: (rank, int-segments, tag); rank 2 the plain
 # fully-numeric dot tags, rank 1 the "v"-prefixed numeric dot tags (keyed
-# on the segments AFTER the "v"), rank 0 the lexical (tag,) fallback.
+# on the segments AFTER the "v"), rank 0 the lexical () fallback.
 def _version_sort_key(tag: str) -> tuple[int, tuple[int, ...], str]:
     """Sort key for release tags — semantic (numeric dot-segments) where
     parseable, lexical fallback otherwise (N6, P2.3 B3.5: the old
@@ -2375,7 +2375,7 @@ def _version_sort_key(tag: str) -> tuple[int, tuple[int, ...], str]:
     won: ``v0.33.9`` beat ``v0.33.13``, naming a release OLDER than live
     and authorising the very downgrade the rule refuses). Rank 2: plain
     fully-numeric dot tags (``1.2.10``) compared as a tuple of ints;
-    rank 1: "v"-prefixed fully-numeric dot tags (``v0.33.13``) compared
+    rank 1: "v"-prefixed decimal-digit (int()-parseable) dot tags (``v0.33.13``) compared
     numerically on the segments AFTER the "v"; rank 0: everything else
     in plain lexical order. A plain numeric tag outranks its v-prefixed
     sibling (``1.2.3`` > ``v1.2.3``), so a stray ``v1.2.3``/``1.2.3-rc1``
@@ -2385,7 +2385,7 @@ def _version_sort_key(tag: str) -> tuple[int, tuple[int, ...], str]:
     parts = tag.split(".")
     if tag.startswith("v"):
         body = tag[1:].split(".")
-        if all(p.isdigit() for p in body):
+        if all(p.isdecimal() for p in body):
             return (1, tuple(int(p) for p in body), tag)
     elif all(p.isdigit() for p in parts):
         return (2, tuple(int(p) for p in parts), tag)
