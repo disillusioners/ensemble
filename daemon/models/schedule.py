@@ -139,6 +139,37 @@ class ScheduleInfo(BaseModel):
     condition_summary: str | None = Field(
         default=None, description="Condition summary string (null when none)"
     )
+    #: THE CONDITION TIER (a write receipt's statement): which home the
+    #: condition lives in for THIS row — "row — DB-authoritative,
+    #: agent-owned" (an agent-owned row: the condition is stored truth and
+    #: survives a boot) or the spec-tier statement (a system-owned row: the
+    #: condition is derived from the registry spec and the boot seeder
+    #: repairs it).  Null on the READ surfaces (a read is not a write
+    #: receipt).
+    condition_tier: str | None = Field(
+        default=None,
+        description=(
+            "Condition tier statement (null on read surfaces — this is a "
+            "write-receipt field)"
+        ),
+    )
+    #: THE RE-ARM OUTCOME (a write receipt's statement): did the RUNNING
+    #: adapter pick the new condition up?  One of "rebuilt_and_started" /
+    #: "not_rearmed_paused" / "rearm_failed" / "not_applicable".  NEVER a
+    #: bare boolean — "the row was written" and "the running gate enforces
+    #: the new condition" are different facts.
+    rearm_status: str | None = Field(
+        default=None,
+        description=(
+            "Re-arm outcome of the write (null on read surfaces — this is a "
+            "write-receipt field)"
+        ),
+    )
+    #: A one-line human note for ``rearm_status``.
+    rearm_detail: str | None = Field(
+        default=None,
+        description="Human note for the re-arm outcome (write receipt only)",
+    )
 
     model_config = ConfigDict(
         json_schema_extra={
@@ -178,7 +209,14 @@ class ScheduleUpdate(BaseModel):
             "detail.code = the condition_ code. When BOTH this field and "
             "config['condition'] are supplied THIS FIELD WINS: it is the "
             "typed, schema-visible channel, while config is the legacy "
-            "free-form blob."
+            "free-form blob. A condition write RE-ARMS the running "
+            "adapter (the adapter parses the condition once, at "
+            "construction): the response carries condition_tier (which "
+            "home the condition lives in) and rearm_status / rearm_detail "
+            "(whether the RUNNING gate now holds the new condition — "
+            "'rebuilt_and_started' / 'not_rearmed_paused' / 'rearm_failed'). "
+            "A SYSTEM-OWNED row refuses the edit with "
+            "SYSTEM_SCHEDULE_CONDITION_EDIT and names the owning spec tier."
         ),
     )
     instance_mode: str | None = Field(
