@@ -5406,6 +5406,79 @@ class TestDefaultVersionPick:
         assert "target=1.2.10" in out, out
         assert "1.2.10" in out and "releases/1.2.10" in out
 
+
+class TestVersionSortKeyVPrefix:
+    """v0.33.15: the "v" prefix DEFEATED the semantic key — every house
+    release tag starts with "v" (v0.33.8, v0.33.9, v0.33.11, v0.33.13),
+    so all of them fell to the lexical rank and the lexically-greatest
+    won: ``v0.33.9`` beat ``v0.33.13`` and the newest-staged pick named a
+    release OLDER than live (authorising a downgrade the rule refuses).
+    A v-prefixed numeric tag now keys on the segments AFTER the "v"
+    (rank 1), below plain numeric (rank 2), above the lexical fallback
+    (rank 0) — ONE tuple shape ``(rank, int-segments, tag)`` on every
+    return path."""
+
+    def test_key_v_prefix_chain_the_broken_case(self) -> None:
+        # The EXACT ledger bug this module fixes: lexically "v0.33.9" is
+        # the GREATEST of the house sequence; semantically it is the
+        # OLDEST of these four.
+        assert ut._version_sort_key("v0.33.9") < ut._version_sort_key("v0.33.11")
+        assert ut._version_sort_key("v0.33.11") < ut._version_sort_key("v0.33.13")
+        assert ut._version_sort_key("v0.33.13") < ut._version_sort_key("v0.33.14")
+
+    def test_key_v_prefix_step(self) -> None:
+        assert ut._version_sort_key("v0.33.9") > ut._version_sort_key("v0.33.8")
+
+    def test_key_v_prefix_strips_only_the_v_not_the_major(self) -> None:
+        # The "v" is stripped from the TAG, not the first segment DROPPED:
+        # "v0.33.8" keys on (0, 33, 8) and keeps its 0-major, so a newer
+        # major ("v1.0.0") outranks every v0.x tag.
+        assert ut._version_sort_key("v1.0.0") > ut._version_sort_key("v0.33.14")
+        assert ut._version_sort_key("v0.33.14") > ut._version_sort_key("v0.9.99")
+
+    def test_key_plain_numeric_outranks_v_prefixed(self) -> None:
+        assert ut._version_sort_key("1.2.10") > ut._version_sort_key("v1.2.9")
+        assert ut._version_sort_key("1.2.3") > ut._version_sort_key("v1.2.3")
+
+    def test_key_numeric_ordering_and_non_numeric_fallback(self) -> None:
+        assert ut._version_sort_key("1.2.10") > ut._version_sort_key("1.2.9")
+        assert ut._version_sort_key("1.2.3") > ut._version_sort_key("1.2.3-rc1")
+
+    def test_key_non_numeric_fallback_lexical_within_rank(self) -> None:
+        # Rank 0 stays plain-lexical among itself; a mixed v-tag ("rc1")
+        # can never outrank a numeric release.
+        assert ut._version_sort_key("alpha") > ut._version_sort_key("aardvark")
+        assert ut._version_sort_key("1.2.3-rc2") > ut._version_sort_key("1.2.3-rc1")
+        assert ut._version_sort_key("v0.33.13") > ut._version_sort_key("v0.33.9-rc1")
+
+    def test_key_different_lengths_prefix_first(self) -> None:
+        assert ut._version_sort_key("1.2") < ut._version_sort_key("1.2.0")
+        assert ut._version_sort_key("1.2.0") < ut._version_sort_key("1.2.10")
+        assert ut._version_sort_key("v1.2") < ut._version_sort_key("v1.2.0")
+        assert ut._version_sort_key("v1.2.0") < ut._version_sort_key("v1.2.10")
+
+    def test_key_single_shape_on_every_return_path(self) -> None:
+        # The union-of-two-shapes signature was itself the hazard: every
+        # branch returns ONE (rank, int-segments, tag) tuple now.
+        for tag in ("1.2.10", "v0.33.13", "dev-snapshot", "1.2.3-rc1", "v", ""):
+            key = ut._version_sort_key(tag)
+            assert isinstance(key, tuple) and len(key) == 3, (tag, key)
+            rank, segments, tiebreak = key
+            assert isinstance(rank, int) and rank in (0, 1, 2), (tag, key)
+            assert isinstance(segments, tuple) and all(
+                isinstance(s, int) for s in segments
+            ), (tag, key)
+            assert isinstance(tiebreak, str), (tag, key)
+
+    def test_call_site_max_picks_newest_house_tag(self) -> None:
+        # The call-site contract (upgrade_tools max(staged_versions,
+        # key=_version_sort_key), :2687 and :4227): over the real house
+        # sequence the NEWEST tag wins — the mutant (v-tags back on the
+        # lexical rank, exactly as base) picks v0.33.9 here.
+        tags = ["v0.33.8", "v0.33.9", "v0.33.11", "v0.33.13", "v0.33.14"]
+        assert max(tags, key=ut._version_sort_key) == "v0.33.14"
+
+
 class TestRefusalTaxonomy:
     """The documented refusal vocabulary (system_upgrade._full_doc_ +
     system_restart._full_doc_) matches the tokens the tests exercise — no

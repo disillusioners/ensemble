@@ -2359,25 +2359,37 @@ def _rollback_count_24h(journal: dict[str, Any] | None) -> int | None:
     return count
 
 
-# L4 (tidier, P2.3 final batch): the rank tuple is parameterized — rank 1
-# carries int segments, rank 0 the lexical (tag,) fallback.
-def _version_sort_key(
-    tag: str,
-) -> tuple[int, tuple[int, ...]] | tuple[int, tuple[str, ...]]:
+# L4 (tidier, P2.3 final batch): the rank tuple is parameterized — ONE
+# shape on every return path: (rank, int-segments, tag); rank 2 the plain
+# fully-numeric dot tags, rank 1 the "v"-prefixed numeric dot tags (keyed
+# on the segments AFTER the "v"), rank 0 the lexical (tag,) fallback.
+def _version_sort_key(tag: str) -> tuple[int, tuple[int, ...], str]:
     """Sort key for release tags — semantic (numeric dot-segments) where
     parseable, lexical fallback otherwise (N6, P2.3 B3.5: the old
     ``sorted()[-1]`` lexical pick made 1.2.9 beat 1.2.10).
 
-    Fully-numeric dot tags (``1.2.10``) sort as a tuple of ints AFTER all
-    non-numeric tags (rank 1 vs 0), so a stray ``v1.2.3``/``1.2.3-rc1``
+    ONE tuple shape ``(rank, int-segments, tag)`` on every return path,
+    three ranks (v0.33.15: the old union-of-two-shapes key let the "v"
+    prefix defeat the parser — every house release tag starts with "v",
+    so ALL of them fell to the lexical rank and the lexically-greatest
+    won: ``v0.33.9`` beat ``v0.33.13``, naming a release OLDER than live
+    and authorising the very downgrade the rule refuses). Rank 2: plain
+    fully-numeric dot tags (``1.2.10``) compared as a tuple of ints;
+    rank 1: "v"-prefixed fully-numeric dot tags (``v0.33.13``) compared
+    numerically on the segments AFTER the "v"; rank 0: everything else
+    in plain lexical order. A plain numeric tag outranks its v-prefixed
+    sibling (``1.2.3`` > ``v1.2.3``), so a stray ``v1.2.3``/``1.2.3-rc1``
     directory can never outrank a plain numeric release; different
     lengths compare prefix-first (``1.2`` < ``1.2.0`` < ``1.2.10``).
-    Mixed/non-numeric tags fall back to plain lexical order within rank 0.
     """
     parts = tag.split(".")
-    if parts and all(p.isdigit() for p in parts):
-        return (1, tuple(int(p) for p in parts))
-    return (0, (tag,))
+    if tag.startswith("v"):
+        body = tag[1:].split(".")
+        if all(p.isdigit() for p in body):
+            return (1, tuple(int(p) for p in body), tag)
+    elif all(p.isdigit() for p in parts):
+        return (2, tuple(int(p) for p in parts), tag)
+    return (0, (), tag)
 
 
 def _cooldown_state(journal: dict[str, Any] | None) -> str:
@@ -5585,7 +5597,7 @@ go/rollback).
 # (a21c6e2b00e2e72d661a4bf1648ef6fba26ad338); the RELEASE BUMP re-pins FLOOR
 # + REV to the merge commit per D6-8 (the two travel together — the scripts
 # stamp in scripts/upgrade/lib.sh carries the SAME sha).
-PIPELINE_SCRIPTS_FLOOR_COMMIT = "94ca7c2ebc779d0f5f2e8c0490cfa3741586dee0"
+PIPELINE_SCRIPTS_FLOOR_COMMIT = "109ccb934cdbd0a806ae529fa5e5c38129d84ae9"
 """The Q1 floor (D6-10, leader ruling FINAL): the commit that introduced
 the preflight-hang fix, compared against a pinned scripts dir's HEAD by
 git ancestry at arm time.
