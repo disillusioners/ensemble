@@ -130,14 +130,17 @@ owns the rows it reads:
   be performed leaves `kv_retire_overdue: null` — that value means UNVERIFIED (the
   verification could not be performed), NEVER "clean": a reader must not read `null`
   as a clean bill.  The removal succeeded, the retire did not, and the debt is VISIBLE,
-  never silent.  **THE RECEIPT RECONCILES THE STATIC CENSUS (2026-12-28):** the
-  verification re-reads the SAME STATIC census the actions were derived from, so one
-  row can read `active` there AND carry an executor receipt — the census file cannot
-  see the committed `jsonb_set`.  An EXECUTOR-RECEIPTED action is NOT overdue (overdue
-  means STILL `pending-executor`): a receipted still-active row is recorded as
-  `wt-stage-kv-reconciled: … reason=executor-receipted(<receipt>)`, and the close
-  receipt's `kv_retire_verification` field names WHICH it was (`executor-receipted` /
-  `pending-executor` / `settled` / `unverified`).
+  never silent.  **THE RECEIPT RECONCILES THE SHARED CENSUS (2026-12-28):** the
+  verification re-reads the census after the removal — the census is a SHARED export,
+  and another lane (or a re-armed claim) CAN change it between the decision-pass read
+  and this re-read, so a row can be `active` in the re-read and absent from the
+  decision-pass read (the mixed state).  One row can also read `active` there AND carry
+  an executor receipt — the census file cannot see the committed `jsonb_set`.  An
+  EXECUTOR-RECEIPTED action is NOT overdue (overdue means STILL `pending-executor`): a
+  receipted still-active row is recorded as `wt-stage-kv-reconciled: …
+  reason=executor-receipted(<receipt>)`, and the close receipt's `kv_retire_verification`
+  field names WHICH it was (`executor-receipted` / `pending-executor` / `settled` /
+  `unverified`).
 
 **NEVER BULK-DELETE CLAIM ROWS** and never `clear_all` a partition to tidy up a claim:
 **a stale row is closed per-row, with a receipt.**  A stale `active` row is the gate
