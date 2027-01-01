@@ -113,9 +113,23 @@ else
 fi
 
 # ── running version smoke (informational in plain mode) ────────────────────
+# Probe-outcome truthfulness (v0.33.9 item 3): the OLD
+# `LIVEZ="$(_probe_once "/livez" "$PORT")"` ran the house classifier inside
+# a $( ) SUBSHELL — _PROBE_STATUS/_PROBE_CODE/_PROBE_CURL_RC never reached
+# this shell, so a TIMEOUT, a CONNECTION-REFUSED and an HTTP 503 all
+# flattened into one ambiguous flat verdict below. Call the classifier
+# DIRECTLY and read its published globals instead. The "answered" gate is
+# `_probe_once`'s VERBATIM class list (green|busy-amnesty|boot-grace-
+# suppressed) — a 503 never becomes "answered".
 cur_name=""
 [ -L "$INSTALL_DIR/current" ] && cur_name="$(readlink "$INSTALL_DIR/current")" && cur_name="${cur_name##*/}"
-LIVEZ="$(_probe_once "/livez" "$PORT")"
+LIVEZ=""
+_probe_once_classified "/livez" "$PORT" || true  # rc redundant with the globals
+case "${_PROBE_STATUS:-}" in
+    green|busy-amnesty|boot-grace-suppressed)
+        [ -n "${_PROBE_BODY:-}" ] && LIVEZ="$_PROBE_BODY"
+        ;;
+esac
 # Fix #2 (ENSEMBLE-32 repair lane; incident 2026-11-14 §5.1): the smoke's
 # answer is only meaningful if the port-holder is THIS install's daemon
 # (ensemble-vm: :9797 held by kubectl port-forward + monitor + code-server
@@ -155,7 +169,33 @@ if [ -n "$LIVEZ" ]; then
         fi
     fi
 else
-    _log "daemon :$PORT /livez: not answering (informational — daemon may be stopped)"
+    # STRUCTURED probe outcome (v0.33.9 item 3) — the failure state is
+    # rendered DISTINCTLY; the flat ambiguous verdict is BANNED here (same
+    # frozen contract as the python sibling: upgrade_tools.py). Outcome
+    # CLASS must agree with the python surface; the seconds may differ
+    # (this surface's budget is curl --max-time _PROBE_MAX_TIME_S).
+    _livez_outcome=""
+    case "${_PROBE_STATUS:-}" in
+        green)
+            # 2xx that answered with an unusable/empty body — still
+            # "answered" (the daemon IS alive); the body is the defect.
+            _livez_outcome="answered but the body was not valid JSON"
+            ;;
+        *)
+            if [ -n "${_PROBE_CODE:-}" ] && [ "${_PROBE_CODE:-}" != "000" ]; then
+                # an HTTP error LANDED (4xx/5xx, incl. the classifier's
+                # transient 503) — the daemon IS answering, with that code
+                _livez_outcome="answered with HTTP $_PROBE_CODE"
+            else
+                case "${_PROBE_CURL_RC:-}" in
+                    7)  _livez_outcome="not reachable (connection refused)" ;;
+                    28) _livez_outcome="did not answer in ${_PROBE_MAX_TIME_S:-5}s" ;;
+                    *)  _livez_outcome="probe failed (curl rc ${_PROBE_CURL_RC:-unknown})" ;;
+                esac
+            fi
+            ;;
+    esac
+    _log "daemon :$PORT /livez: $_livez_outcome"
 fi
 
 # ── --verify: hard integrity mode ───────────────────────────────────────────

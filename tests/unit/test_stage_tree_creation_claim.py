@@ -1004,7 +1004,7 @@ def test_runbook_states_the_receipt_reconciliation(lifecycle: str) -> None:
     then fails.
     """
     flat = _flat(lifecycle)
-    assert "**THE RECEIPT RECONCILES THE STATIC CENSUS (2026-12-28).**" in flat
+    assert "**THE RECEIPT RECONCILES THE SHARED CENSUS (2026-12-28).**" in flat
     assert "An **executor-receipted action is NOT overdue**" in flat
     assert "overdue means STILL `pending-executor`" in flat
     assert ("wt-stage-kv-reconciled: path=<path> key=<meta_key> "
@@ -1012,10 +1012,19 @@ def test_runbook_states_the_receipt_reconciliation(lifecycle: str) -> None:
     assert "`kv_retire_verification` field says" in flat
     assert "`executor-receipted` (a `--kv-receipt` covered the still-active rows)" \
         in flat
+    # the census is a SHARED export — the corrected mechanism (not "static"):
+    # another lane (or a re-armed claim) CAN change it between the two reads
+    assert "SHARED export" in flat
+    assert "mixed state" in flat
     # the sibling runbook carries the same reconciliation
     retire_flat = _flat(RETIRE_RUNBOOK.read_text(encoding="utf-8"))
-    assert "THE RECEIPT RECONCILES THE STATIC CENSUS (2026-12-28)" in retire_flat
+    assert "THE RECEIPT RECONCILES THE SHARED CENSUS (2026-12-28)" in retire_flat
     assert "wt-stage-kv-reconciled" in retire_flat
+    # NEGATIVE: the false "static census" over-claim must be GONE from both
+    assert "SAME STATIC census" not in flat
+    assert "THE RECEIPT RECONCILES THE STATIC CENSUS" not in flat
+    assert "SAME STATIC census" not in retire_flat
+    assert "THE RECEIPT RECONCILES THE STATIC CENSUS" not in retire_flat
 
 
 def test_runbook_states_the_truthful_s2_o2_receipt_condition(
