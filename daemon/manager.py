@@ -18734,6 +18734,31 @@ class InstanceManager:
         return self._board_service
 
     @property
+    def job_queue_repository(self) -> Any:
+        """The job-queue REPOSITORY the futurer's bundle read is mounted through.
+
+        v0.33.8 ("the futurer consult dispatch is dead by design"): the
+        consult's evidence bundle rides the consult JOB ROW's metadata,
+        and ``create_futurer_bundle_tools_if_available`` reads the row
+        through THIS seam — the same mount shape ``board_service`` uses
+        for ``create_futurer_history_tools_if_available``.  The
+        JobQueueService is LATE-BOUND (``set_job_queue_service``), so
+        this resolves through it at read time and is ``None`` before the
+        boot wiring runs (the same posture as the sibling ``*_if_available``
+        factories: no seam, no tool).
+
+        NOT a staged root: there is no host path anywhere behind this
+        property — it is a repository handle for one id-keyed SELECT.
+        """
+        service = getattr(self, "_job_queue_service", None)
+        if service is None:
+            return None
+        repo = getattr(service, "repository", None)
+        if repo is None:
+            repo = getattr(service, "_repository", None)
+        return repo
+
+    @property
     def anomaly_service(self) -> AnomalyService:
         """The nest-anomaly ACCEPT service (nest-anomaly-report, phase 2).
 

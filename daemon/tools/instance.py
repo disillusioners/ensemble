@@ -323,6 +323,7 @@ from .context_tools import create_context_tools
 from .shared_meta_kv_tools import create_shared_meta_kv_tools
 from .board_tools import create_board_tools
 from .futurer_history import create_futurer_history_tools
+from .futurer_bundle import create_futurer_bundle_tools
 from .futurer_sweep_tools import create_futurer_sweep_tools
 from .self_alarm import create_self_alarm_tools
 from .instance_read import create_instance_read_tools
@@ -3040,6 +3041,79 @@ def create_futurer_history_tools_if_available(
         current_instance_id=current_instance_id,
         agent_id=agent_id,
         agent_tag=agent_tag,
+    )
+
+def _resolve_bundle_job_queue_repository(manager) -> Any:
+    """Resolve the job-queue REPOSITORY the futurer bundle read reads through.
+
+    The v0.33.8 mount is ``manager.job_queue_repository`` (the manager
+    property — the same seam shape ``board_service`` uses).  Test
+    doubles and older wiring shapes are tolerated: the job-queue
+    service's public ``repository`` / private ``_repository``, or a
+    service that answers ``find_by_idempotency_key`` itself.  ``None``
+    (a bare manager, a stub without the seam) means NO tool — the same
+    posture as the sibling ``*_if_available`` factories.
+    """
+    repo = getattr(manager, "job_queue_repository", None)
+    if repo is not None and hasattr(repo, "find_by_idempotency_key"):
+        return repo
+    for attr in ("job_queue_service", "_job_queue_service"):
+        service = getattr(manager, attr, None)
+        if service is None:
+            continue
+        repo = getattr(service, "repository", None) or getattr(
+            service, "_repository", None
+        )
+        if repo is not None and hasattr(repo, "find_by_idempotency_key"):
+            return repo
+        if hasattr(service, "find_by_idempotency_key"):
+            return service
+    return None
+
+
+def create_futurer_bundle_tools_if_available(
+    manager, current_instance_id: str, agent_id: str, agent_tag: str | None = None
+) -> list:
+    """Create the futurer consult's BUNDLE read tool when it applies.
+
+    futurer-bundle (v0.33.8, "the consult dispatch is dead by design") —
+    one read-only tool over the consult's OWN evidence bundle: the
+    canonical facts ride the consult JOB ROW's metadata and are read
+    back by the batch's idempotency key.  No path, no filesystem grant.
+
+    The FACTORY GATE is the whole authorization story: the factory
+    builds the tool ONLY for the futurer's ``consult`` profile
+    (``agent_id == "futurer"`` and ``agent_tag == "consult"``), so the
+    tool is not present in ANY other agent's tool list.  No agent's
+    resolved surface grows, and the empty-allow (default universe)
+    cannot inherit it — a tool that is not in the list cannot be
+    filtered into it.  The grant reaches it by naming the literal tool
+    name in the profile's ``tools.allow``.
+
+    Same wiring-check posture as the sibling ``*_if_available``
+    factories: when the manager carries no job-queue repository seam,
+    this returns an EMPTY tool list instead of raising.  The project
+    scope for the idempotency key defaults to THIS instance's project
+    (the consult instance runs under the project its job was enqueued
+    with), so the consult can read its own batch without naming the
+    project.
+    """
+    repo = _resolve_bundle_job_queue_repository(manager)
+    if repo is None:
+        return []
+    default_project_id = ""
+    try:
+        default_project_id = (
+            _get_instance_project_id(manager, current_instance_id) or ""
+        )
+    except Exception:  # noqa: BLE001 — a stub manager degrades to ""
+        default_project_id = ""
+    return create_futurer_bundle_tools(
+        repo,
+        current_instance_id=current_instance_id,
+        agent_id=agent_id,
+        agent_tag=agent_tag,
+        project_id=default_project_id,
     )
 
 def create_futurer_sweep_tools_if_available(
@@ -7276,6 +7350,27 @@ Returns:
         manager, current_instance_id, agent_id, agent_tag=version_tag
     )
     tools.extend(futurer_history_tool_list)
+
+    # ── Futurer consult bundle read (v0.33.8 — the consult-dispatch cut) ─
+    # Same critical list-append pattern as futurer_history_tool_list above:
+    # decorator-only registration is SILENTLY INVISIBLE — this extend is
+    # the third step of the three-step registration seam (decorator +
+    # CATEGORY_MODULES entry + construction).
+    #
+    # PLACEMENT: this extend MUST precede ``create_help_tool`` (which
+    # snapshots the tool list into its index), ``scan_tools_for_full_docs``
+    # and ``_apply_tool_filter`` — a later extend is either invisible to
+    # the help tool or BYPASSES the per-agent allow list.
+    #
+    # The category is NON-privileged; the FACTORY GATE is what keeps it
+    # narrow — the tool is built ONLY for the futurer's ``consult``
+    # profile, so no other agent's tool list (and therefore no other
+    # agent's resolved surface) grows.  The evidence bundle rides the
+    # consult JOB ROW's metadata: no path, no filesystem grant.
+    futurer_bundle_tool_list = create_futurer_bundle_tools_if_available(
+        manager, current_instance_id, agent_id, agent_tag=version_tag
+    )
+    tools.extend(futurer_bundle_tool_list)
 
     # ── Futurer sweep tick (Empress_Love wave 3 Part 4) ─────────────
     futurer_sweep_tool_list = create_futurer_sweep_tools_if_available(

@@ -27,8 +27,11 @@ class _FakeJobs:
 
 
 @pytest.mark.asyncio
-async def test_dispatcher_enqueue_missing_queue_returns_typed_outcome(tmp_path):
+async def test_dispatcher_enqueue_missing_queue_returns_typed_outcome():
     jobs = _FakeJobs()
-    dispatcher = ConsultDispatcher(jobs, project_id="p1", staged_root=str(tmp_path))
+    # v0.33.8 (G2): the dispatcher no longer takes ``staged_root`` — the
+    # evidence bundle rides the consult JOB ROW's metadata; there is no
+    # staged root and no file.
+    dispatcher = ConsultDispatcher(jobs, project_id="p1")
     outcome = await dispatcher.enqueue([_subject()], batch_id="b1", timestamp="2026-01-01T00:00:00+00:00")
     assert getattr(outcome, "status", None) == CONSULT_QUEUE_MISSING

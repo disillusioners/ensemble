@@ -1098,7 +1098,13 @@ class TestTheBudget:
         # GROUP A:
         # tests/unit/metrics/test_metrics_family_adjudication.py::TestTheBudget::test_the_vocabulary_version_moved_only_for_the_tool_category_axis
         # (assert 13 == 11). Re-pinned 11 -> 14.
-        assert cm.VOCABULARY_VERSION == 14
+        #
+        # 14 -> 15 (the v0.33.8 futurer consult-bundle cut, 2027-01-01):
+        # the NON-privileged ``futurer-bundle`` category joined the
+        # tool-category label set (artifact 71 -> 72; the privileged count
+        # stays 25). The constant and the artifact move in the SAME
+        # change — the F-1 pair contract.
+        assert cm.VOCABULARY_VERSION == 15
 
     def test_each_family_stays_inside_its_declared_band(self) -> None:
         specs = registry.registered_families()
