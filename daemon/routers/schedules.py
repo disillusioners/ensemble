@@ -29,7 +29,6 @@ from daemon.models import (
     SourceStatus,
 )
 from daemon.services.scheduling_service import (
-    CONDITION_TIER_SYSTEM_SPEC,
     REARM_FAILED,
     REARM_NOT_APPLICABLE,
     REARM_NOT_REARMED_PAUSED,
@@ -38,8 +37,10 @@ from daemon.services.scheduling_service import (
     ScheduleCreatePayload,
     LabelNamespaceUnavailable,
     SystemOwnedScheduleError,
+    _rearm_timestamp,
     _validate_condition_shape,
     assert_system_owned_writable,
+    condition_code_owner,
     condition_summary,
     condition_tier_note,
     is_armed,
@@ -48,6 +49,7 @@ from daemon.services.scheduling_service import (
     row_next_run,
 )
 from daemon.services.schedule_row_class import (
+    OWNER_SYSTEM,
     VERB_CONDITION_EDIT,
     VERB_START,
     VERB_STOP,
@@ -146,28 +148,34 @@ async def _rearm_schedule_adapter(
     row: Any,
     *,
     evict_error: str | None,
-) -> tuple[str, str | None]:
+) -> tuple[str, str | None, str | None]:
     """Rebuild + register + start a schedule's adapter after a condition write.
 
-    Returns ``(status, detail)`` where status is one of:
+    Returns ``(status, detail, last_rearmed_at)`` where status is one of:
 
     * ``rebuilt_and_started`` — the adapter was rebuilt from the NEW config
-      and started: the running gate now holds the new condition;
+      and started: the running gate now holds the new condition (and
+      ``last_rearmed_at`` is the ISO-8601 UTC time OF THAT RE-ARM);
     * ``not_rearmed_paused`` — the row is PAUSED (not enabled): a paused
       row has no running gate to update, so there is nothing to re-arm;
     * ``rearm_failed`` — the re-arm did NOT happen.  The row persists and
       the schedule starts on the next boot.
+
+    ``last_rearmed_at`` is ``None`` in every state but
+    ``rebuilt_and_started``: a "last re-armed" that implies a re-arm that
+    did not occur is the phantom this field must not be.
     """
     module = getattr(manager, "scheduling_service", None)
     if module is None:
-        return REARM_FAILED, "the scheduling service is not wired"
+        return REARM_FAILED, "the scheduling service is not wired", None
     if evict_error:
-        return REARM_FAILED, evict_error
+        return REARM_FAILED, evict_error, None
     if not getattr(row, "enabled", None):
         return (
             REARM_NOT_REARMED_PAUSED,
             "the row is paused (enabled=false) — there is no running adapter "
             "to re-arm",
+            None,
         )
     try:
         started = await module._rebuild_register_start(source_id, row)
@@ -181,16 +189,19 @@ async def _rearm_schedule_adapter(
         return (
             REARM_FAILED,
             f"the adapter could not be rebuilt ({type(exc).__name__})",
+            None,
         )
     if started:
         return (
             REARM_REBUILT_AND_STARTED,
             "the adapter was rebuilt and started with the new condition",
+            _rearm_timestamp(),
         )
     return (
         REARM_FAILED,
         "the adapter could not be rebuilt/started — the row persists and the "
         "schedule starts on the next boot",
+        None,
     )
 
 
@@ -340,6 +351,22 @@ async def list_schedules(request: Request, include_cancelled: bool = False):
                 # summary (closed vocabulary: "system" | "agent").
                 owner=owner_class(src),
                 system_key=system_key_of(src),
+                # LEG (i) — the projection must stop lying: a system-owned
+                # row's condition is CODE-OWNED (the stored value is the
+                # registry spec's, repaired at every boot) and the owner is
+                # NAMED.  An agent-owned row renders normally.
+                condition_code_owned=(
+                    bool(system_key_of(src))
+                    and (src.config or {}).get("condition") is not None
+                ),
+                condition_code_owner=(
+                    condition_code_owner(system_key_of(src))
+                    if (
+                        system_key_of(src)
+                        and (src.config or {}).get("condition") is not None
+                    )
+                    else None
+                ),
                 condition_summary=condition_summary(
                     (src.config or {}).get("condition"),
                     metric=(src.config or {}).get("metric"),
@@ -668,14 +695,20 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
         assert_system_owned_writable(existing, operation=_put_verb, verb=_put_verb)
     except SystemOwnedScheduleError as exc:
         # R1 — a CONDITION-EDIT refusal on a SYSTEM row NAMES THE OWNING
-        # SPEC TIER: the condition on a system row is not stored truth, it is
-        # DERIVED from the registry spec, and the boot seeder REPAIRS any
-        # divergent stored value back to the constant at every boot.  The
-        # tier statement is added HERE (the router owns the condition
-        # channel) — NOT in ``schedule_row_class.build_refusal_message``,
-        # whose text is shared by every verb family.
+        # SPEC TIER **AND THE CODE OWNER** (the registry member whose spec
+        # tier owns the condition): the condition on a system row is not
+        # stored truth, it is DERIVED from the registry spec, and the boot
+        # seeder REPAIRS any divergent stored value back to the constant at
+        # every boot.  The tier statement is added HERE (the router owns
+        # the condition channel) — NOT in
+        # ``schedule_row_class.build_refusal_message``, whose text is
+        # shared by every verb family.
         _tier = (
-            CONDITION_TIER_SYSTEM_SPEC
+            condition_tier_note(
+                OWNER_SYSTEM,
+                system_key=getattr(exc, "system_key", None)
+                or system_key_of(existing),
+            )
             if getattr(exc, "verb", None) == VERB_CONDITION_EDIT
             else None
         )
@@ -951,8 +984,13 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
     rearm_detail: str | None = (
         "the request carried no condition — no re-arm was needed"
     )
+    last_rearmed_at: str | None = None
     if _carries_condition:
-        rearm_status, rearm_detail = await _rearm_schedule_adapter(
+        (
+            rearm_status,
+            rearm_detail,
+            last_rearmed_at,
+        ) = await _rearm_schedule_adapter(
             manager, schedule_id, updated, evict_error=_evict_error
         )
         # MA-2: the echo must reflect the POST-RE-ARM row — the re-arm
@@ -1036,6 +1074,25 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
         # plus "not_applicable"), never a boolean that silently lies.
         rearm_status=rearm_status,
         rearm_detail=rearm_detail,
+        # "last re-armed at <ts>" — the TIME OF THE RE-ARM (None when no
+        # re-arm happened).  NOT persisted into the row's config (on a
+        # system row such a key is outside the registry's drift contract
+        # and the boot seeder would REPAIR IT AWAY).
+        last_rearmed_at=last_rearmed_at,
+        # LEG (i) — the projection must stop lying: a system-owned row's
+        # condition is CODE-OWNED, and the owner is NAMED.
+        condition_code_owned=(
+            bool(system_key_of(updated))
+            and (updated.config or {}).get("condition") is not None
+        ),
+        condition_code_owner=(
+            condition_code_owner(system_key_of(updated))
+            if (
+                system_key_of(updated)
+                and (updated.config or {}).get("condition") is not None
+            )
+            else None
+        ),
     )
 
 

@@ -209,24 +209,79 @@ _OPERATION_VERB_MAP: dict[str, str] = {
 CONDITION_TIER_AGENT_ROW = "row — DB-authoritative, agent-owned"
 
 #: The tier statement for a condition on a SYSTEM-OWNED row (the refusal
-#: side): the condition is not stored truth there, it is derived.
+#: side): the condition is not stored truth there, it is derived.  The
+#: statement the surfaces EMIT is :func:`condition_tier_note` (which also
+#: NAMES THE CODE OWNER); this constant is the owner-less base text.
 CONDITION_TIER_SYSTEM_SPEC = (
     "condition is derived — the registry spec owns it; the boot seeder "
     "repairs this value"
 )
 
 
-def condition_tier_note(owner: str) -> str:
+def _rearm_timestamp() -> str:
+    """The ISO-8601 UTC timestamp OF A RE-ARM.
+
+    The moment the adapter was rebuilt and started with the new config —
+    NOT the moment the request arrived.  It is the receipt's "last re-armed
+    at <ts>" and it is stamped ONLY when a re-arm actually happened (a
+    paused row, a failed rebuild and a request that carried no condition
+    leave it ``None``).
+    """
+    return datetime.now(_stdlib_timezone.utc).isoformat()
+
+
+def condition_code_owner(system_key: str | None) -> str:
+    """The CODE OWNER of a row's condition — the registry MEMBER whose spec
+    tier owns the stored value.
+
+    READ-ONLY against ``daemon/services/system_schedules/registry.py`` (that
+    module belongs to ANOTHER lane — this cut only IMPORTS it).  The
+    resolution FAILS SOFT: if the registry cannot be imported/read, or the
+    key is not a member, the ``system_key`` ITSELF is named — never a bare
+    "cannot".  A refusal that says "somebody else owns this" without naming
+    whom is not an answer an operator can act on.
+    """
+    if not system_key:
+        return "the owning code owner is unknown (the row carries no system_key)"
+    try:
+        from daemon.services.system_schedules import registry as _registry
+
+        definition = _registry.get_definition(system_key)
+    except Exception as exc:  # noqa: BLE001 — fail SOFT, name the key
+        logger.warning(
+            "scheduling_service: the system-schedule registry could not be "
+            "read (%s) — naming the system_key instead",
+            type(exc).__name__,
+        )
+        return (
+            f"the registry spec member {system_key!r} (the registry could "
+            f"not be read: {type(exc).__name__})"
+        )
+    if definition is None:
+        return f"the registry spec member {system_key!r}"
+    return (
+        f"the registry spec member {definition.key!r} "
+        f"(owner: {definition.owner})"
+    )
+
+
+def condition_tier_note(owner: str, *, system_key: str | None = None) -> str:
     """The ONE tier statement for a condition write on a row of ``owner``.
 
     ``owner`` is the row-class vocabulary value (``"agent"`` / ``"system"``)
-    — ``schedule_row_class.owner_class(row)``.  One derivation point, so the
-    agent tool and the REST route can never disagree about the tier.
+    — ``schedule_row_class.owner_class(row)``.  ``system_key`` names the
+    CODE OWNER on a system row (the registry member whose spec tier owns the
+    value) — see :func:`condition_code_owner`.
+
+    One derivation point, so the agent tool and the REST route can never
+    disagree about the tier.
     """
+    if owner != OWNER_SYSTEM:
+        return CONDITION_TIER_AGENT_ROW
     return (
-        CONDITION_TIER_SYSTEM_SPEC
-        if owner == OWNER_SYSTEM
-        else CONDITION_TIER_AGENT_ROW
+        "condition is derived — the registry spec owns it "
+        f"({condition_code_owner(system_key)}); the boot seeder repairs "
+        "this value"
     )
 
 
@@ -496,6 +551,23 @@ class ScheduleDetail(BaseModel):
     #: Before this field existed the write path could set a priority the
     #: projection could NEVER show — a write nobody could verify.
     priority: int | None = None
+    #: IS THIS ROW'S CONDITION OWNED BY CODE?  ``True`` when the row is
+    #: SYSTEM-OWNED (``config["system_key"]`` present) AND carries a
+    #: condition: the stored condition is a PROJECTION OF A PYTHON LITERAL
+    #: (the registry spec), and the boot seeder REPAIRS it back to that
+    #: literal at every boot — so the row's condition is NOT the gate's
+    #: condition and the operator must not read it as theirs.  The WRITE
+    #: path for such a row is refused (``SYSTEM_SCHEDULE_CONDITION_EDIT``);
+    #: this field closes the READ side.  An agent-owned row renders
+    #: normally (``False``).
+    condition_code_owned: bool = False
+    #: THE CODE OWNER of this row's condition — the registry MEMBER whose
+    #: spec tier owns it (e.g. ``the registry spec member
+    #: 'disk_watchdog_backstop_v1' (owner: daemon.services.disk_watchdog)``).
+    #: ``None`` for an agent-owned row (or a system row with no condition).
+    #: The resolution FAILS SOFT: an unreadable registry names the
+    #: ``system_key`` itself, never a bare "cannot".
+    condition_code_owner: str | None = None
 
 
 class ScheduleListItem(ScheduleDetail):
@@ -553,6 +625,10 @@ class ScheduleUpdateResponse(BaseModel):
     #: The OWNER CLASS of the written row (``"agent"`` / ``"system"``) —
     #: the fact the tier statement is DERIVED from.
     owner: str = OWNER_AGENT
+    #: The row's SYSTEM IDENTITY (``config["system_key"]``) — ``None`` for
+    #: an agent-owned row.  It is the INPUT to the code-owner resolution
+    #: (the registry member whose spec tier owns the condition).
+    system_key: str | None = None
     #: THE RE-ARM OUTCOME (R2): did the RUNNING adapter pick the new
     #: condition up?  One of ``rebuilt_and_started`` / ``not_rearmed_paused``
     #: / ``rearm_failed``.  NEVER a bare boolean: "the row was written" and
@@ -560,6 +636,16 @@ class ScheduleUpdateResponse(BaseModel):
     rearm_status: str = REARM_REBUILT_AND_STARTED
     #: A one-line human note for ``rearm_status``.
     rearm_detail: str | None = None
+    #: "last re-armed at <ts>" — the ISO-8601 UTC timestamp OF THE RE-ARM
+    #: (the moment the adapter was rebuilt and started with the new
+    #: condition) — NOT the time of the request.  It is ``None`` when NO
+    #: re-arm happened (a paused row, a failed rebuild, a request that
+    #: carried no condition): a "last re-armed" that implies a re-arm that
+    #: did not occur is exactly the phantom this field must not be.
+    #: It is deliberately NOT persisted into ``source_configs.config``: on a
+    #: system row that key is not in the registry's drift contract, so the
+    #: boot seeder would treat it as DRIFT and REPAIR IT AWAY.
+    last_rearmed_at: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1303,6 +1389,17 @@ def _row_to_detail(
         # or a bool) from raising inside the projection: an unreadable value
         # renders as "no priority", never as a 500 on the whole list.
         priority=config.get("priority") if type(config.get("priority")) is int else None,
+        # THE PROJECTION MUST STOP LYING (leg (i)): a system-owned row's
+        # condition is a PROJECTION OF THE REGISTRY SPEC (the boot seeder
+        # repairs it back to that literal at every boot), so it is marked
+        # CODE-OWNED and the owner is NAMED — the operator can see that the
+        # gate is not theirs to set.  An agent-owned row renders normally.
+        condition_code_owned=bool(system_key_of(row)) and config.get("condition") is not None,
+        condition_code_owner=(
+            condition_code_owner(system_key_of(row))
+            if (system_key_of(row) and config.get("condition") is not None)
+            else None
+        ),
     )
 
 
@@ -2069,6 +2166,9 @@ async def update_schedule(
         # new condition); the row is PAUSED (there is no running gate to
         # update — a paused row is deliberately not re-armed); or the re-arm
         # FAILED (the row persists; the schedule starts on the next boot).
+        # ``last_rearmed_at`` is the TIME OF THE RE-ARM (not of the
+        # request) and it stays ``None`` when no re-arm happened.
+        last_rearmed_at: str | None = None
         if not config_enabled:
             rearm_status = REARM_NOT_REARMED_PAUSED
             rearm_detail = (
@@ -2080,6 +2180,7 @@ async def update_schedule(
             rearm_detail = (
                 "the adapter was rebuilt and started with the new config"
             )
+            last_rearmed_at = _rearm_timestamp()
         else:
             rearm_status = REARM_FAILED
             rearm_detail = (
@@ -2127,9 +2228,13 @@ async def update_schedule(
         # R1 — the tier the write landed in is DERIVED from the row's owner
         # class (the row was read under the lock, so this is the truth).
         owner=owner_class(row),
+        system_key=system_key_of(row),
         # R2 — the re-arm outcome (three states, never a lying boolean).
         rearm_status=rearm_status,
         rearm_detail=rearm_detail,
+        # "last re-armed at <ts>" — the time of the RE-ARM (None when no
+        # re-arm happened).
+        last_rearmed_at=last_rearmed_at,
     )
 
 

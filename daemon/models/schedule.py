@@ -170,6 +170,43 @@ class ScheduleInfo(BaseModel):
         default=None,
         description="Human note for the re-arm outcome (write receipt only)",
     )
+    #: "last re-armed at <ts>" — the ISO-8601 UTC time OF THE RE-ARM (not of
+    #: the request).  ``None`` when no re-arm happened (a paused row, a
+    #: failed rebuild, a request that carried no condition).  It is NOT
+    #: persisted into the row's config (on a system row such a key is
+    #: outside the registry's drift contract and the boot seeder would
+    #: repair it away), so it lives on the RECEIPT only.
+    last_rearmed_at: str | None = Field(
+        default=None,
+        description=(
+            "ISO-8601 UTC time of the re-arm (null when no re-arm happened; "
+            "never persisted onto the row)"
+        ),
+    )
+    #: IS THIS ROW'S CONDITION OWNED BY CODE?  ``True`` when the row is
+    #: SYSTEM-OWNED (``config["system_key"]`` present) AND carries a
+    #: condition: the stored condition is a PROJECTION OF THE REGISTRY
+    #: SPEC, and the boot seeder repairs it back to that literal at every
+    #: boot — so it is not the gate's condition and the operator must not
+    #: read it as theirs.
+    condition_code_owned: bool = Field(
+        default=False,
+        description=(
+            "True when this row's condition is owned by CODE (a system row: "
+            "the stored value is the registry spec's, repaired at every "
+            "boot)"
+        ),
+    )
+    #: THE CODE OWNER of this row's condition — the registry MEMBER whose
+    #: spec tier owns it (``None`` for an agent-owned row).  The resolution
+    #: fails soft: an unreadable registry names the ``system_key`` itself.
+    condition_code_owner: str | None = Field(
+        default=None,
+        description=(
+            "The named code owner of this row's condition (the registry "
+            "member); null for an agent-owned row"
+        ),
+    )
 
     model_config = ConfigDict(
         json_schema_extra={
