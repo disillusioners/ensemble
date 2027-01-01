@@ -2963,7 +2963,7 @@ def _build_capacity_summary(manager: Any) -> dict[str, Any]:
                 "idle": (max(0, size - busy) if busy is not None else None),
                 "saturated": (bool(size) and busy >= size)
                 if busy is not None
-                else False,
+                else None,
             }
         except Exception as exc:  # noqa: BLE001 — read-only probe
             logger.debug("instance_read: worker-pool read failed: %s", exc)

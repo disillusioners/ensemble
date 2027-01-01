@@ -167,21 +167,6 @@ class TaskHeartbeat:
             )
 
 
-def count_busy_workers(workers) -> int:
-    """Canonical derivation of workers CURRENTLY HOLDING a task.
-
-    Single source of truth shared by every reader (metrics gauge F11 and
-    the fleet capacity summary). Reads the production attribute directly
-    (``worker._current_task_id``) — a missing attribute is LOUD (AttributeError),
-    never a fabricated 0. Callers that need degradation must catch.
-    """
-    busy = 0
-    for worker in workers:
-        if worker._current_task_id is not None:
-            busy += 1
-    return busy
-
-
 class Worker(threading.Thread):
     """Worker thread that processes tasks using notification-based coordination.
 
@@ -300,11 +285,6 @@ class Worker(threading.Thread):
         self._work_resolver = work_resolver
         self._watcher_repo = watcher_repo
 
-        # Production task-binding: mirrors the heartbeat's own lifecycle
-        # so readers (metrics gauge, fleet capacity) observe the same
-        # quantity through one canonical derivation (count_busy_workers).
-        self._current_task_id: int | None = None
-
         # Per-worker heartbeat. Lazily started in run() so the task
         # repository is fully wired before the thread begins.
         self._heartbeat = TaskHeartbeat(
@@ -371,15 +351,18 @@ class Worker(threading.Thread):
                         # the recovery service sees a fresh heartbeat
                         # immediately, not after the first interval tick.
                         self._heartbeat.set_task(task.id)
-                        self._current_task_id = task.id
 
                         try:
                             # Run the task asynchronously via the main event loop
                             # This is the FIX: C1 pattern - thread to async bridge
                             self._process_with_timeout(task)
                         finally:
+                            # Clear the heartbeat so it stops writing to
+                            # this task's row once the worker is done (or
+                            # mid-retry). Critical: a stale ``current_task_id``
+                            # would race the next claim and write to the
+                            # wrong row.
                             self._heartbeat.set_task(None)
-                            self._current_task_id = None
 
                         continue  # Check for more work immediately
 
@@ -401,7 +384,6 @@ class Worker(threading.Thread):
                     logger.error(f"Worker {self.worker_id} unexpected error: {e}", exc_info=True)
                     # Make sure heartbeat doesn't keep writing to a half-claimed task
                     self._heartbeat.set_task(None)
-                    self._current_task_id = None
                     # Wait for work notification during error recovery
                     self._worker_pool.wait_for_work(timeout=1.0, stop_event=self._stop_event)
         finally:
