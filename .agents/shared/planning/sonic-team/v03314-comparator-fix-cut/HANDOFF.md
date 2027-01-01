@@ -173,9 +173,21 @@ TOTAL: 8 release-content paths + this handoff = 9. No other file was touched by 
   will be one. Its content rides in v0.33.15 (this release) and later.
 - **THE DOCSTRING NAMES THIS RELEASE** (`v0.33.15:` inside `_version_sort_key`'s docstring). It is factual today and
   will age; it is not a behaviour, and it is called out here rather than left to be rediscovered.
-- **THE COMPARATOR STILL CRASHES ON EXOTIC DIGIT SEGMENTS.** `str.isdigit()` is true for characters `int()` rejects
-  (e.g. superscripts), so such a tag still raises. **PRE-EXISTING in the base, unchanged by this cut**, and out of the
-  commissioned scope.
+- **THE COMPARATOR CRASHES ON EXOTIC DIGIT SEGMENTS — CORRECTED IN v0.33.16, AND THE CLAIM THIS ENTRY USED TO MAKE
+  WAS OVER-BROAD.** `str.isdigit()` is true for characters `int()` rejects (e.g. superscripts), so such a tag raises.
+  **CORRECTION (reviewer finding F2, 2027-01-01, fixed in the v0.33.16 corrective cut): this entry previously claimed
+  the crash was "PRE-EXISTING in the base, unchanged by this cut". That was TRUE ONLY FOR PLAIN numeric tags** —
+  `0.33.²` raised in the base too, and still does. **It WAS FALSE FOR v-PREFIXED TAGS:** the BASE never converted them
+  (its first segment `"v0"` fails `isdigit`, so `v0.33.²` fell to the lexical rank 0 unconverted and returned
+  `(0, ('v0.33.²',))`), while **v0.33.15's v-branch CONVERTED every `isdigit()`-true segment** — so under v0.33.15
+  `v0.33.²` raises `ValueError: invalid literal for int() with base 10: '²'`, a NEW crash surface this cut introduced.
+  The reviewer found the path REACHABLE: the two call sites (`daemon/tools/upgrade_tools.py:2699` and `:4239`) take
+  `max(staged_versions, key=_version_sort_key)` over release-DIRECTORY names, and no name-validation gate sits between
+  the listing and that `max()`. **v0.33.16 CLOSES IT:** the v-branch now parses with `isdecimal()` (true only for code
+  points `int()` accepts), so a v-prefixed tag whose segments are not all int()-parseable returns the rank-0 lexical key
+  `(0, (), tag)` instead of raising, and a regression test pins it. **THE PLAIN BRANCH'S CRASH ON `0.33.²` REMAINS
+  PRE-EXISTING AND DELIBERATELY UNCHANGED** — a NAMED RESIDUAL for a future commission, out of the v0.33.16 scope
+  (changing it would alter public behaviour for plain exotic tags, which the base also raised on).
 - **LEADING ZEROS WITHIN A RANK NOW RESOLVE BY THE TAG TIE-BREAKER** (e.g. `v01.2`). Deterministic, but new vs the base.
 - **`v1` IS NOW RANK 1 NUMERIC** (the base ranked it lexically). No existing assertion covers it.
 - **DISK WAS AT 91% USED** (22.4 GB free measured at stage entry). The stage's 12 GiB headroom gate PASSED.
