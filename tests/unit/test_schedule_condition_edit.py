@@ -238,12 +238,27 @@ class _FakeRepo:
         return None
 
 
+class _FakeAdapter:
+    """A registered-adapter double (the evict path drains it)."""
+
+    def __init__(self, source_id: str) -> None:
+        self.source_id = source_id
+        self.stopped = False
+
+    async def stop(self) -> None:
+        self.stopped = True
+
+
 class _FakeRegistry:
     """The source registry double.
 
     ``_create_adapter_from_config`` RECORDS the condition each rebuild would
     arm — the observable proof that the agent-tool path re-arms the adapter
-    (and that the REST path does not).
+    (and that the REST path does too, since R3).
+
+    ``fail_rebuild`` makes the builder raise (the re-arm FAILED state);
+    ``broken`` makes the registry itself unreadable (``get`` raises — the
+    evict FAILED state).
     """
 
     def __init__(self) -> None:
@@ -251,17 +266,26 @@ class _FakeRegistry:
         self.rebuilt_source_ids: list[str] = []
         self.registered: list[Any] = []
         self.started: list[str] = []
+        self.fail_rebuild = False
+        self.broken = False
+        self.evicted: list[str] = []
 
-    def get(self, source_id: str) -> None:
-        return None
+    def get(self, source_id: str) -> Any:
+        if self.broken:
+            raise RuntimeError("test harness: the registry is unreadable")
+        # A live adapter IS registered (the evict path must be exercised).
+        return _FakeAdapter(source_id)
 
     def unregister(self, source_id: str) -> None:
+        self.evicted.append(source_id)
         return None
 
     async def _create_adapter_from_config(self, row: Any) -> Any:
         config = getattr(row, "config", None) or {}
         self.rebuilt_source_ids.append(getattr(row, "source_id", "?"))
         self.rebuilt_conditions.append(config.get("condition"))
+        if self.fail_rebuild:
+            raise RuntimeError("test harness: the adapter builder failed")
         return SimpleNamespace(source_id=getattr(row, "source_id", "?"), stop=None)
 
     def register(self, adapter: Any) -> None:
@@ -556,6 +580,170 @@ class TestAgentToolSetsAndReadsBack:
         assert result.startswith("ERROR:")
         assert "mutually exclusive" in result
         assert repo.rows[AGENT_SOURCE_ID].config["condition"] == _VALID_CONDITION
+
+
+# ---------------------------------------------------------------------------
+# R1 — THE RECEIPT MUST NAME THE TIER
+# ---------------------------------------------------------------------------
+class TestTheReceiptNamesTheTier:
+    @pytest.mark.asyncio
+    async def test_the_tool_receipt_names_the_agent_row_tier(
+        self, tools, repo, agent_row
+    ):
+        """R1: on an AGENT-OWNED row the receipt names the DB tier."""
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=AGENT_SOURCE_ID,
+            condition={**_VALID_CONDITION, "threshold": 1},
+        )
+        assert not isinstance(result, str), f"unexpected error string: {result}"
+        assert result["condition_tier"] == "row — DB-authoritative, agent-owned"
+
+    @pytest.mark.asyncio
+    async def test_the_tool_refusal_names_the_spec_tier(
+        self, tools, repo, system_row
+    ):
+        """R1: on a SYSTEM-OWNED row the refusal names the OWNING SPEC TIER."""
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=SYSTEM_SOURCE_ID,
+            condition={**_VALID_CONDITION, "threshold": 1},
+        )
+        assert isinstance(result, str)
+        assert "SYSTEM_SCHEDULE_CONDITION_EDIT" in result
+        assert "CONDITION TIER" in result, (
+            f"the refusal does not name the tier: {result!r}"
+        )
+        assert "the registry spec owns it" in result
+        assert "the boot seeder repairs this value" in result
+
+
+# ---------------------------------------------------------------------------
+# R2 — THE RECEIPT CARRIES THE RE-ARM OUTCOME (three states, never a
+# boolean that silently lies)
+# ---------------------------------------------------------------------------
+class TestTheReceiptCarriesTheRearmOutcome:
+    @pytest.mark.asyncio
+    async def test_the_receipt_reports_rebuilt_and_started(
+        self, tools, repo, agent_row
+    ):
+        """R2: an enabled row — the adapter was rebuilt AND started."""
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=AGENT_SOURCE_ID,
+            condition={**_VALID_CONDITION, "threshold": 1},
+        )
+        assert not isinstance(result, str), f"unexpected error string: {result}"
+        assert result["rearm_status"] == "rebuilt_and_started"
+        assert result["rearm_detail"]
+
+    @pytest.mark.asyncio
+    async def test_the_receipt_reports_not_rearmed_paused(
+        self, tools, repo, agent_row
+    ):
+        """R2: a PAUSED row — there is no running gate to update."""
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=AGENT_SOURCE_ID, paused=True
+        )
+        assert not isinstance(result, str), f"unexpected error string: {result}"
+        assert result["rearm_status"] == "not_rearmed_paused"
+        assert "paused" in result["rearm_detail"]
+
+    @pytest.mark.asyncio
+    async def test_the_receipt_reports_rearm_failed(
+        self, tools, repo, agent_row, registry
+    ):
+        """R2: a FAILED re-arm is REPORTED, never reported as a success."""
+        registry.fail_rebuild = True
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=AGENT_SOURCE_ID,
+            condition={**_VALID_CONDITION, "threshold": 1},
+        )
+        assert not isinstance(result, str), f"unexpected error string: {result}"
+        assert result["rearm_status"] == "rearm_failed"
+        # The ROW still persisted — the write is durable even when the
+        # re-arm failed (the schedule starts on the next boot).
+        assert repo.rows[AGENT_SOURCE_ID].config["condition"]["threshold"] == 1
+
+    @pytest.mark.asyncio
+    async def test_the_three_rearm_states_are_distinguishable(
+        self, tools, repo, agent_row, registry
+    ):
+        """R2: the three states are DISTINCT values — a single boolean that
+        cannot tell them apart does NOT satisfy the leg."""
+        states = set()
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=AGENT_SOURCE_ID,
+            condition={**_VALID_CONDITION, "threshold": 1},
+        )
+        states.add(result["rearm_status"])
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=AGENT_SOURCE_ID, paused=True
+        )
+        states.add(result["rearm_status"])
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=AGENT_SOURCE_ID, paused=False
+        )
+        states.add(result["rearm_status"])
+        registry.fail_rebuild = True
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=AGENT_SOURCE_ID,
+            condition={**_VALID_CONDITION, "threshold": 2},
+        )
+        states.add(result["rearm_status"])
+        assert states == {
+            "rebuilt_and_started",
+            "not_rearmed_paused",
+            "rearm_failed",
+        }
+
+
+# ---------------------------------------------------------------------------
+# R4 — THE PRIORITY THE WRITE PATH COULD SET IS NOW VISIBLE
+# ---------------------------------------------------------------------------
+class TestTheProjectionCarriesThePriority:
+    @pytest.mark.asyncio
+    async def test_the_priority_the_tool_wrote_is_visible_in_the_list(
+        self, tools, repo, agent_row
+    ):
+        """R4: the write path could always set ``config["priority"]``; the
+        projection could NEVER show it.  Now it can."""
+        result = await tools["task_schedule_update"].coroutine(
+            source_id=AGENT_SOURCE_ID, priority=7
+        )
+        assert not isinstance(result, str), f"unexpected error string: {result}"
+        assert repo.rows[AGENT_SOURCE_ID].config["priority"] == 7
+
+        listed = await tools["task_schedule_list"].coroutine()
+        item = next(
+            s for s in listed["schedules"] if s["source_id"] == AGENT_SOURCE_ID
+        )
+        assert item["priority"] == 7, (
+            "the projection does not carry the priority the write path set — "
+            "a write nobody can verify"
+        )
+
+    @pytest.mark.asyncio
+    async def test_the_projection_reads_the_stored_priority(
+        self, tools, repo, agent_row
+    ):
+        """R4: the projection reads the STORED value (the DB tier)."""
+        repo.rows[AGENT_SOURCE_ID].config["priority"] = 3
+        listed = await tools["task_schedule_list"].coroutine()
+        item = next(
+            s for s in listed["schedules"] if s["source_id"] == AGENT_SOURCE_ID
+        )
+        assert item["priority"] == 3
+
+    @pytest.mark.asyncio
+    async def test_a_malformed_stored_priority_renders_as_none(
+        self, tools, repo, agent_row
+    ):
+        """R4: a malformed stored value (the free-form REST config write can
+        plant a string) must not raise inside the projection."""
+        repo.rows[AGENT_SOURCE_ID].config["priority"] = "not-a-number"
+        listed = await tools["task_schedule_list"].coroutine()
+        item = next(
+            s for s in listed["schedules"] if s["source_id"] == AGENT_SOURCE_ID
+        )
+        assert item["priority"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -922,21 +1110,112 @@ class TestRestFirstClassConditionChannel:
         assert resp.status_code == 400, resp.text
         assert resp.json()["detail"]["code"] == "condition_op_unknown"
 
-    def test_the_rest_path_does_not_rebuild_the_adapter(self, client, repo, agent_row, registry):
-        """KNOWN RISK, pinned: the REST PUT is DB-ONLY — it does NOT rebuild
-        the scheduler adapter, so a condition written through REST is INERT
-        for the RUNNING adapter until a rebuild (a daemon restart, or a
-        service-level update).  The agent-tool path DOES rebuild."""
+    def test_the_rest_path_rearms_the_adapter_when_a_condition_is_carried(
+        self, client, repo, agent_row, registry
+    ):
+        """R3: the REST condition write RE-ARMS the adapter — the running
+        gate picks the new condition up (the adapter parses the condition
+        ONCE, at construction)."""
         resp = client.put(
             f"/api/schedules/{AGENT_SOURCE_ID}",
             json={"condition": {**_VALID_CONDITION, "threshold": 1}},
         )
         assert resp.status_code == 200, resp.text
         assert repo.rows[AGENT_SOURCE_ID].config["condition"]["threshold"] == 1
-        assert registry.rebuilt_conditions == [], (
-            "the REST PUT rebuilt the adapter — the KNOWN RISK (a DB-only "
-            "REST write is inert for the running adapter) no longer holds"
+        assert registry.evicted == [AGENT_SOURCE_ID], (
+            "the REST condition write did not EVICT the running adapter"
         )
+        assert registry.rebuilt_conditions, (
+            "the REST condition write did not REBUILD the adapter — the row "
+            "would read new while the running gate enforces the old "
+            "condition"
+        )
+        assert registry.rebuilt_conditions[-1]["threshold"] == 1
+        assert resp.json()["rearm_status"] == "rebuilt_and_started"
+
+    def test_the_rest_config_blob_path_rearms_too(
+        self, client, repo, agent_row, registry
+    ):
+        """R3: the LEGACY config-blob channel re-arms as well — dropping the
+        re-arm would leave the SAME hazard on the older channel."""
+        resp = client.put(
+            f"/api/schedules/{AGENT_SOURCE_ID}",
+            json={"config": {"condition": {**_VALID_CONDITION, "threshold": 2}}},
+        )
+        assert resp.status_code == 200, resp.text
+        assert registry.rebuilt_conditions[-1]["threshold"] == 2
+        assert resp.json()["rearm_status"] == "rebuilt_and_started"
+
+    def test_the_rest_path_does_not_rearm_without_a_condition(
+        self, client, repo, agent_row, registry
+    ):
+        """R3 BOUNDARY: a PUT that carries NO condition keeps its CURRENT
+        behaviour exactly — no evict, no rebuild."""
+        resp = client.put(
+            f"/api/schedules/{AGENT_SOURCE_ID}", json={"message": "reworded"}
+        )
+        assert resp.status_code == 200, resp.text
+        assert registry.evicted == []
+        assert registry.rebuilt_conditions == []
+        assert resp.json()["rearm_status"] == "not_applicable"
+        assert resp.json()["condition_tier"] is None
+
+    def test_the_rest_receipt_reports_not_rearmed_paused(
+        self, client, repo, agent_row, registry
+    ):
+        """R2/R3: a PAUSED row has no running gate to update — the receipt
+        says so explicitly instead of claiming a re-arm."""
+        repo.rows[AGENT_SOURCE_ID].enabled = False
+        resp = client.put(
+            f"/api/schedules/{AGENT_SOURCE_ID}",
+            json={"condition": {**_VALID_CONDITION, "threshold": 1}},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["rearm_status"] == "not_rearmed_paused"
+        assert "paused" in (resp.json()["rearm_detail"] or "")
+        assert registry.rebuilt_conditions == []
+
+    def test_the_rest_receipt_reports_rearm_failed(
+        self, client, repo, agent_row, registry
+    ):
+        """R2/R3: a FAILED re-arm is REPORTED (the row still persists) — the
+        receipt never claims the running gate was updated."""
+        registry.broken = True
+        resp = client.put(
+            f"/api/schedules/{AGENT_SOURCE_ID}",
+            json={"condition": {**_VALID_CONDITION, "threshold": 1}},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["rearm_status"] == "rearm_failed"
+        assert repo.rows[AGENT_SOURCE_ID].config["condition"]["threshold"] == 1
+
+    def test_the_rest_receipt_names_the_tier(self, client, repo, agent_row):
+        """R1: the write receipt NAMES THE TIER the condition landed in."""
+        resp = client.put(
+            f"/api/schedules/{AGENT_SOURCE_ID}",
+            json={"condition": {**_VALID_CONDITION, "threshold": 1}},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["condition_tier"] == (
+            "row — DB-authoritative, agent-owned"
+        )
+
+    def test_the_rest_refusal_names_the_spec_tier(
+        self, client, repo, system_row
+    ):
+        """R1: the SYSTEM-row refusal NAMES THE OWNING SPEC TIER."""
+        resp = client.put(
+            f"/api/schedules/{SYSTEM_SOURCE_ID}",
+            json={"condition": {**_VALID_CONDITION, "threshold": 1}},
+        )
+        assert resp.status_code == 403, resp.text
+        detail = resp.json()["detail"]
+        assert detail["code"] == "SYSTEM_SCHEDULE_CONDITION_EDIT"
+        assert detail["condition_tier"] == (
+            "condition is derived — the registry spec owns it; the boot "
+            "seeder repairs this value"
+        )
+        assert "CONDITION TIER" in detail["message"]
 
 
 # ---------------------------------------------------------------------------

@@ -34,7 +34,9 @@ from ._tool_registry import register_tool_category
 from ._truncate import truncate_dict_result
 
 from daemon.services.schedule_row_class import (
+    OWNER_AGENT,
     VERB_CANCEL,
+    VERB_CONDITION_EDIT,
     VERB_RUN_NOW,
     SystemScheduleRefused,
     assert_row_mutable,
@@ -369,7 +371,11 @@ def create_scheduling_tools(
     ) -> dict:
         """Update a scheduled task (reschedule / re-message / pause / resume / condition). Use tool_help("task_schedule_update") for details."""
         try:
-            from daemon.services.scheduling_service import ScheduleUpdatePayload
+            from daemon.services.scheduling_service import (
+                CONDITION_TIER_SYSTEM_SPEC,
+                ScheduleUpdatePayload,
+                condition_tier_note,
+            )
 
             if clear_condition and condition is not None:
                 return _error(
@@ -406,7 +412,40 @@ def create_scheduling_tools(
                 payload_fields["condition"] = condition
             payload = ScheduleUpdatePayload(**payload_fields)
             result = await scheduling_service.update_schedule(source_id, payload)
-            return result.model_dump()
+            echo = result.model_dump()
+            # R1 — the receipt NAMES THE TIER the condition landed in: on an
+            # agent-owned row the condition is STORED truth (the DB tier) and
+            # survives a boot; on a system-owned row the write is REFUSED
+            # (below) because the condition there is DERIVED from the
+            # registry spec.  One derivation point (the service's
+            # ``condition_tier_note``) so the tool and the REST route can
+            # never disagree about the tier.
+            echo["condition_tier"] = condition_tier_note(
+                echo.get("owner") or OWNER_AGENT
+            )
+            # R2 — the receipt carries the RE-ARM OUTCOME (``rearm_status`` /
+            # ``rearm_detail``, straight from the service): did the RUNNING
+            # adapter pick the new condition up?  Three states, never a
+            # boolean that silently lies.
+            return echo
+        except SystemScheduleRefused as refusal:
+            # R1 — a CONDITION-EDIT refusal NAMES THE OWNING SPEC TIER:
+            # the condition on a system row is not stored truth, it is
+            # derived from the registry spec and the boot seeder REPAIRS
+            # any divergent stored value back to the constant at every
+            # boot.  The tier statement is added HERE (the tool owns the
+            # condition channel) — NOT in
+            # ``schedule_row_class.build_refusal_message``, whose text is
+            # shared by every verb family.
+            if getattr(refusal, "verb", None) == VERB_CONDITION_EDIT:
+                from daemon.services.scheduling_service import (
+                    CONDITION_TIER_SYSTEM_SPEC,
+                )
+
+                return _error(
+                    f"{refusal} — CONDITION TIER: {CONDITION_TIER_SYSTEM_SPEC}"
+                )
+            return _error(str(refusal))
         except Exception as exc:  # noqa: BLE001 — house pattern: error string, never raise
             return _error(str(exc))
 
@@ -589,12 +628,40 @@ unknown op, a missing metric name, a non-numeric threshold) is REFUSED
 with its typed `condition_*` code and the stored row is left UNCHANGED.
 A SYSTEM-OWNED schedule (one the daemon owns, e.g. the hourly disk
 watchdog) refuses a condition edit with the typed code
-SYSTEM_SCHEDULE_CONDITION_EDIT — its condition is owned by the daemon,
-not by you.
+SYSTEM_SCHEDULE_CONDITION_EDIT — and the refusal NAMES THE OWNING SPEC
+TIER ("condition is derived — the registry spec owns it; the boot seeder
+repairs this value"): on such a row the condition is not stored truth, it
+is derived from the daemon's registry spec, so a write there would be
+silently erased at the next boot. There is NO way to make a system row
+operator-owned (no release/de-seed verb exists), so a condition on a
+system row is not something you can write.
+
+THE RECEIPT (read it — it is the truth)
+---------------------------------------
+The response carries:
+  * `condition` / `condition_summary` — the condition as it is now STORED.
+  * `condition_tier` — which home the condition lives in: on an
+    agent-owned row "row — DB-authoritative, agent-owned" (it is stored
+    truth and SURVIVES a boot); on a system row the spec-tier statement
+    above.
+  * `rearm_status` — whether the RUNNING adapter picked the new condition
+    up. THREE states, never a yes/no:
+      "rebuilt_and_started" — the adapter was rebuilt and started with the
+        new condition, so the running gate now enforces it;
+      "not_rearmed_paused" — the schedule is PAUSED: there is no running
+        gate to update, so nothing was re-armed (the stored condition is
+        still correct; it takes effect when the schedule is resumed);
+      "rearm_failed" — the adapter could not be re-armed. The row IS
+        updated, but the running gate still holds the OLD condition until
+        the next daemon boot.
+  * `rearm_detail` — a one-line note for the status above.
+
+"the row was written" and "the running gate enforces the new condition"
+are DIFFERENT facts: trust `rearm_status`, not the absence of an error.
 
 Read the stored condition back with `task_schedule_list` (each item
-carries `condition` and a one-line `condition_summary`), or from this
-tool's own echo (`condition` / `condition_summary` in the response).
+carries `condition`, `condition_summary` and the stored `priority`), or
+from this tool's own echo.
 
 Args:
     source_id: The schedule ID to update.
@@ -610,7 +677,8 @@ Args:
 
 Returns:
     dict with source_id, label, status, paused, next_run_at_local,
-    next_run_at_utc, tz_warning, condition and condition_summary.
+    next_run_at_utc, tz_warning, condition, condition_summary,
+    condition_tier, rearm_status and rearm_detail.
 
 Examples:
     task_schedule_update(source_id="3f2a...", when="07:30")
@@ -626,8 +694,8 @@ Error cases (returned as "ERROR: ..." strings): unknown schedule,
 updating a CANCELLED schedule (terminal — create a new one instead),
 duplicate new label, invalid when/timezone, an invalid condition block
 (the typed `condition_*` code names the offending field), a condition
-edit on a SYSTEM-OWNED schedule (SYSTEM_SCHEDULE_CONDITION_EDIT), and
-`condition` together with `clear_condition`.
+edit on a SYSTEM-OWNED schedule (SYSTEM_SCHEDULE_CONDITION_EDIT, naming
+the owning spec tier), and `condition` together with `clear_condition`.
 """
 
     task_schedule_run_now._full_doc_ = """Run a scheduled task NOW.

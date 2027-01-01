@@ -183,6 +183,81 @@ _OPERATION_VERB_MAP: dict[str, str] = {
 }
 
 
+# ---------------------------------------------------------------------------
+# THE CONDITION TIER (R1) — the receipt must NAME the tier the write landed
+# in, because a condition has TWO homes and they behave differently:
+#
+#   * an AGENT-OWNED row (NO ``system_key``) — the condition lives in the
+#     ROW (the DB tier: ``source_configs.config`` jsonb at
+#     ``config->'condition'``).  The boot seeder never adopts the row (no
+#     system key => ``find_system_row`` does not match it), so a
+#     tool-written condition is DURABLE across a boot cycle.
+#   * a SYSTEM-OWNED row (a ``system_key`` is present) — the condition is
+#     DERIVED from the CODE-CONSTANT spec tier
+#     (``daemon/services/system_schedules/registry.py`` -> the member's
+#     ``expected_config()``).  The boot seeder detects a divergent stored
+#     value and REPAIRS it back to the constant at EVERY boot, so a write
+#     there is silently erased — which is why the write is REFUSED.
+#
+# The statement is emitted by the SURFACES that own the condition channel
+# (the agent tool and the REST route).  It is deliberately NOT added to
+# ``daemon/services/schedule_row_class.py``: that module's refusal message
+# is shared by EVERY verb family and existing pins assert its text.
+# ---------------------------------------------------------------------------
+
+#: The tier statement for a condition written on an AGENT-OWNED row.
+CONDITION_TIER_AGENT_ROW = "row — DB-authoritative, agent-owned"
+
+#: The tier statement for a condition on a SYSTEM-OWNED row (the refusal
+#: side): the condition is not stored truth there, it is derived.
+CONDITION_TIER_SYSTEM_SPEC = (
+    "condition is derived — the registry spec owns it; the boot seeder "
+    "repairs this value"
+)
+
+
+def condition_tier_note(owner: str) -> str:
+    """The ONE tier statement for a condition write on a row of ``owner``.
+
+    ``owner`` is the row-class vocabulary value (``"agent"`` / ``"system"``)
+    — ``schedule_row_class.owner_class(row)``.  One derivation point, so the
+    agent tool and the REST route can never disagree about the tier.
+    """
+    return (
+        CONDITION_TIER_SYSTEM_SPEC
+        if owner == OWNER_SYSTEM
+        else CONDITION_TIER_AGENT_ROW
+    )
+
+
+# ---------------------------------------------------------------------------
+# THE RE-ARM OUTCOME (R2) — the receipt must tell the operator whether the
+# RUNNING GATE now holds the new condition.
+#
+# ``SchedulerAdapter`` parses the ``condition`` block ONCE at CONSTRUCTION
+# (``daemon/sources/adapters/scheduler.py``) and never re-reads it at fire
+# time — so "the row was written" and "the running adapter enforces the new
+# condition" are DIFFERENT facts.  The receipt reports the SECOND one, and
+# it reports it HONESTLY: three states, never one boolean that silently
+# lies.
+# ---------------------------------------------------------------------------
+
+#: The adapter was rebuilt from the new config AND started — the running
+#: gate now holds the new condition.
+REARM_REBUILT_AND_STARTED = "rebuilt_and_started"
+
+#: The row is PAUSED (not enabled): the service deliberately does NOT
+#: re-arm a paused row — there is no running gate to update.
+REARM_NOT_REARMED_PAUSED = "not_rearmed_paused"
+
+#: The re-arm did NOT happen (the adapter could not be evicted / rebuilt /
+#: started).  The row persists and the schedule starts on the next boot.
+REARM_FAILED = "rearm_failed"
+
+#: No re-arm was attempted (the request carried no condition).
+REARM_NOT_APPLICABLE = "not_applicable"
+
+
 def _is_system_owned(row: object) -> bool:
     """Legacy strict-flag helper (kept for the pinned write-guard tests).
 
@@ -415,6 +490,12 @@ class ScheduleDetail(BaseModel):
     #: ``"metric ensemble_disk_watchdog_sustained_breach gte 1
     #: (on_no_data=closed)"``.  ``None`` when the row carries no condition.
     condition_summary: str | None = None
+    #: The stored JOB PRIORITY (the ``config["priority"]`` key the write
+    #: path stores) — ``None`` when the row carries none (the create side
+    #: omits the default, so "absent" and "5" are different stored truths).
+    #: Before this field existed the write path could set a priority the
+    #: projection could NEVER show — a write nobody could verify.
+    priority: int | None = None
 
 
 class ScheduleListItem(ScheduleDetail):
@@ -469,6 +550,16 @@ class ScheduleUpdateResponse(BaseModel):
     #: The POST-WRITE one-line condition summary (the same projection the
     #: list/detail surfaces carry).
     condition_summary: str | None = None
+    #: The OWNER CLASS of the written row (``"agent"`` / ``"system"``) —
+    #: the fact the tier statement is DERIVED from.
+    owner: str = OWNER_AGENT
+    #: THE RE-ARM OUTCOME (R2): did the RUNNING adapter pick the new
+    #: condition up?  One of ``rebuilt_and_started`` / ``not_rearmed_paused``
+    #: / ``rearm_failed``.  NEVER a bare boolean: "the row was written" and
+    #: "the running gate enforces the new condition" are different facts.
+    rearm_status: str = REARM_REBUILT_AND_STARTED
+    #: A one-line human note for ``rearm_status``.
+    rearm_detail: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1206,6 +1297,12 @@ def _row_to_detail(
         condition_summary=condition_summary(
             config.get("condition"), metric=config.get("metric")
         ),
+        # The stored priority — the SAME one the write path stores.  The
+        # ``type(...) is int`` guard (NOT isinstance) keeps a MALFORMED
+        # stored value (the free-form REST config write can plant a string
+        # or a bool) from raising inside the projection: an unreadable value
+        # renders as "no priority", never as a 500 on the whole list.
+        priority=config.get("priority") if type(config.get("priority")) is int else None,
     )
 
 
@@ -1967,6 +2064,29 @@ async def update_schedule(
         if config_enabled:
             started = await _rebuild_register_start(row.source_id, updated)
 
+        # R2 — the RE-ARM OUTCOME, not a boolean.  Three distinct truths:
+        # the adapter was rebuilt AND started (the running gate holds the
+        # new condition); the row is PAUSED (there is no running gate to
+        # update — a paused row is deliberately not re-armed); or the re-arm
+        # FAILED (the row persists; the schedule starts on the next boot).
+        if not config_enabled:
+            rearm_status = REARM_NOT_REARMED_PAUSED
+            rearm_detail = (
+                "the row is paused (enabled=false) — there is no running "
+                "adapter to re-arm"
+            )
+        elif started:
+            rearm_status = REARM_REBUILT_AND_STARTED
+            rearm_detail = (
+                "the adapter was rebuilt and started with the new config"
+            )
+        else:
+            rearm_status = REARM_FAILED
+            rearm_detail = (
+                "the adapter could not be rebuilt/started — the row persists "
+                "and the schedule starts on the next boot"
+            )
+
         # MA-2 — the echo must reflect the POST-WRITE row.  ``updated`` is
         # the PRE-WRITE snapshot handed back by ``update_source_config``
         # (the status write above ran in its OWN session), so its
@@ -2004,6 +2124,12 @@ async def update_schedule(
         condition_summary=condition_summary(
             config.get("condition"), metric=config.get("metric")
         ),
+        # R1 — the tier the write landed in is DERIVED from the row's owner
+        # class (the row was read under the lock, so this is the truth).
+        owner=owner_class(row),
+        # R2 — the re-arm outcome (three states, never a lying boolean).
+        rearm_status=rearm_status,
+        rearm_detail=rearm_detail,
     )
 
 

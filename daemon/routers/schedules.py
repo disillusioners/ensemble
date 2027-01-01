@@ -29,6 +29,11 @@ from daemon.models import (
     SourceStatus,
 )
 from daemon.services.scheduling_service import (
+    CONDITION_TIER_SYSTEM_SPEC,
+    REARM_FAILED,
+    REARM_NOT_APPLICABLE,
+    REARM_NOT_REARMED_PAUSED,
+    REARM_REBUILT_AND_STARTED,
     REST_CALLER_ID,
     ScheduleCreatePayload,
     LabelNamespaceUnavailable,
@@ -36,6 +41,7 @@ from daemon.services.scheduling_service import (
     _validate_condition_shape,
     assert_system_owned_writable,
     condition_summary,
+    condition_tier_note,
     is_armed,
     live_label_conflict,
     listing_view,
@@ -85,6 +91,107 @@ def _condition_error_code(message: str) -> str | None:
     ):
         return head
     return None
+
+
+# ---------------------------------------------------------------------------
+# THE RE-ARM (R3) — the REST twin of the service's evict -> rebuild ->
+# register -> start.
+#
+# WHY: ``SchedulerAdapter`` parses the ``condition`` block ONCE at
+# CONSTRUCTION (``daemon/sources/adapters/scheduler.py``) and never re-reads
+# it at fire time — so "the row was written" and "the RUNNING adapter
+# enforces the new condition" are DIFFERENT facts.  A REST PUT that writes
+# the row directly would leave the running gate enforcing the OLD
+# condition: a row that READS new while the gate is old — an instrument that
+# looks current and is not.
+#
+# The helpers are the SAME ones the service uses
+# (``scheduling_service._evict_and_stop_adapter`` /
+# ``_rebuild_register_start``), following the house precedent that a
+# non-service caller already invokes them (``daemon/tools/self_alarm.py``,
+# ``daemon/manager.py``).  Every failure is REPORTED, never fatal: the row
+# persists and the schedule starts on the next boot — the same contract the
+# service's rebuild path has.
+#
+# BOUNDARY: the re-arm runs ONLY when the request carried a condition.
+# A PUT that carries none keeps its CURRENT behaviour exactly.
+# ---------------------------------------------------------------------------
+
+
+async def _evict_schedule_adapter(manager: Any, source_id: str) -> str | None:
+    """Evict + stop a schedule's adapter (the REST pre-write evict).
+
+    Returns ``None`` on success, or a one-line error note (the re-arm then
+    reports ``rearm_failed`` — the row still persists).
+    """
+    module = getattr(manager, "scheduling_service", None)
+    if module is None:
+        return "the scheduling service is not wired"
+    try:
+        await module._evict_and_stop_adapter(source_id)
+    except Exception as exc:  # noqa: BLE001 — reported, never fatal
+        logger.warning(
+            "schedules: PUT re-arm EVICT failed for %s (%s) — the write "
+            "lands, the running gate keeps the old condition",
+            source_id,
+            type(exc).__name__,
+        )
+        return f"the adapter could not be evicted ({type(exc).__name__})"
+    return None
+
+
+async def _rearm_schedule_adapter(
+    manager: Any,
+    source_id: str,
+    row: Any,
+    *,
+    evict_error: str | None,
+) -> tuple[str, str | None]:
+    """Rebuild + register + start a schedule's adapter after a condition write.
+
+    Returns ``(status, detail)`` where status is one of:
+
+    * ``rebuilt_and_started`` — the adapter was rebuilt from the NEW config
+      and started: the running gate now holds the new condition;
+    * ``not_rearmed_paused`` — the row is PAUSED (not enabled): a paused
+      row has no running gate to update, so there is nothing to re-arm;
+    * ``rearm_failed`` — the re-arm did NOT happen.  The row persists and
+      the schedule starts on the next boot.
+    """
+    module = getattr(manager, "scheduling_service", None)
+    if module is None:
+        return REARM_FAILED, "the scheduling service is not wired"
+    if evict_error:
+        return REARM_FAILED, evict_error
+    if not getattr(row, "enabled", None):
+        return (
+            REARM_NOT_REARMED_PAUSED,
+            "the row is paused (enabled=false) — there is no running adapter "
+            "to re-arm",
+        )
+    try:
+        started = await module._rebuild_register_start(source_id, row)
+    except Exception as exc:  # noqa: BLE001 — reported, never fatal
+        logger.warning(
+            "schedules: PUT re-arm REBUILD failed for %s (%s) — the row "
+            "persists and starts on the next boot",
+            source_id,
+            type(exc).__name__,
+        )
+        return (
+            REARM_FAILED,
+            f"the adapter could not be rebuilt ({type(exc).__name__})",
+        )
+    if started:
+        return (
+            REARM_REBUILT_AND_STARTED,
+            "the adapter was rebuilt and started with the new condition",
+        )
+    return (
+        REARM_FAILED,
+        "the adapter could not be rebuilt/started — the row persists and the "
+        "schedule starts on the next boot",
+    )
 
 
 def _schedule_create_to_payload(req: ScheduleCreate) -> ScheduleCreatePayload:
@@ -560,13 +667,30 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
     try:
         assert_system_owned_writable(existing, operation=_put_verb, verb=_put_verb)
     except SystemOwnedScheduleError as exc:
+        # R1 — a CONDITION-EDIT refusal on a SYSTEM row NAMES THE OWNING
+        # SPEC TIER: the condition on a system row is not stored truth, it is
+        # DERIVED from the registry spec, and the boot seeder REPAIRS any
+        # divergent stored value back to the constant at every boot.  The
+        # tier statement is added HERE (the router owns the condition
+        # channel) — NOT in ``schedule_row_class.build_refusal_message``,
+        # whose text is shared by every verb family.
+        _tier = (
+            CONDITION_TIER_SYSTEM_SPEC
+            if getattr(exc, "verb", None) == VERB_CONDITION_EDIT
+            else None
+        )
         raise HTTPException(
             status_code=403,
             detail={
                 "code": getattr(exc, "code", None) or "SCHEDULE_SYSTEM_OWNED",
                 "legacy_code": "SCHEDULE_SYSTEM_OWNED",
                 "verb": getattr(exc, "verb", None),
-                "message": str(exc),
+                "condition_tier": _tier,
+                "message": (
+                    f"{exc} — CONDITION TIER: {_tier}"
+                    if _tier
+                    else str(exc)
+                ),
             },
         )
 
@@ -792,6 +916,24 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
                 },
             )
 
+    # ── R3: the RE-ARM (ONLY when the request carried a condition) ───────
+    # ``SchedulerAdapter`` parses the ``condition`` block ONCE at
+    # CONSTRUCTION and never re-reads it at fire time — so a REST PUT that
+    # wrote the row without re-arming would leave the RUNNING gate enforcing
+    # the OLD condition (a row that reads new while the gate is old).  The
+    # route therefore evicts BEFORE the write and rebuilds+starts AFTER it,
+    # exactly like the service does.
+    #
+    # BOUNDARY: a PUT that carries NO condition keeps its CURRENT behaviour
+    # exactly — the re-arm block does not run at all.
+    _carries_condition = bool(_condition_in_config or _condition_first_class)
+    _evict_error: str | None = None
+    if _carries_condition:
+        # Evict BEFORE the write: no trigger lookup may reach a draining
+        # adapter while the config mutates underneath it (the service's
+        # §5.2 discipline).
+        _evict_error = await _evict_schedule_adapter(manager, schedule_id)
+
     # Update source config using repository
     updated = await asyncio.to_thread(
         manager._source_repository.update_source_config,
@@ -802,7 +944,30 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
         credentials=existing.credentials,
         enabled=existing.enabled,
     )
-    
+
+    # ── R3: rebuild + register + start (the new condition must reach the
+    # RUNNING adapter) — and REPORT the outcome ──────────────────────────
+    rearm_status = REARM_NOT_APPLICABLE
+    rearm_detail: str | None = (
+        "the request carried no condition — no re-arm was needed"
+    )
+    if _carries_condition:
+        rearm_status, rearm_detail = await _rearm_schedule_adapter(
+            manager, schedule_id, updated, evict_error=_evict_error
+        )
+        # MA-2: the echo must reflect the POST-RE-ARM row — the re-arm
+        # writes the adapter status (starting/running) in its own session,
+        # so ``updated`` is a STALE snapshot.
+        try:
+            refreshed = await asyncio.to_thread(
+                manager._source_repository.get_source_config, schedule_id
+            )
+        except Exception as exc:  # noqa: BLE001 — a stale echo beats a 500
+            refreshed = None
+            logger.debug("schedules: post-re-arm re-read failed (%s)", exc)
+        if refreshed is not None:
+            updated = refreshed
+
     # Calculate next_run_at from the STORED config (the one authoritative
     # source on EVERY surface — no adapter fallback).
     row_enabled = (
@@ -863,6 +1028,14 @@ async def update_schedule(schedule_id: str, schedule_update: ScheduleUpdate, req
             (updated.config or {}).get("condition"),
             metric=(updated.config or {}).get("metric"),
         ),
+        # R1 — the write receipt NAMES THE TIER the condition landed in.
+        condition_tier=(
+            condition_tier_note(owner_class(updated)) if _carries_condition else None
+        ),
+        # R2 — the write receipt carries the RE-ARM OUTCOME (three states
+        # plus "not_applicable"), never a boolean that silently lies.
+        rearm_status=rearm_status,
+        rearm_detail=rearm_detail,
     )
 
 
