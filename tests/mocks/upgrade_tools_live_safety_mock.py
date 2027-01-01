@@ -114,6 +114,11 @@ from daemon.manager import InstanceManager  # noqa: E402
 from daemon.tools import upgrade_journal as uj  # noqa: E402
 from daemon.tools import upgrade_tools as ut  # noqa: E402
 from daemon.tools.upgrade_tools import create_upgrade_tools  # noqa: E402
+from tests.unit.tools.test_probe_outcome_truthfulness import (  # noqa: E402
+    CLASS_REFUSED,
+    PROBE_LIVEZ_LINE_RE,
+    probe_outcome_class,
+)
 
 RESULTS: list[tuple[str, str, str]] = []  # (id, status, evidence)
 S5_TABLE: list[tuple[str, str, str, str]] = []  # (var, parent, child, verdict)
@@ -513,11 +518,25 @@ async def s1_parity(tools: dict) -> None:
         "upgrade_status TERMINAL", "TERMINAL" in us and "outcome=committed" in us,
         "upgrade_status derives TERMINAL outcome=committed from same history",
     ))
+    # probe-outcome truthfulness (v0.33.9 item 3): the dead :10797 port must
+    # yield the SAME outcome CLASS on both surfaces ("refused" — nothing
+    # listens there), and the old flat "not answering" verdict is banned.
+    # (Re-pointed pin: the guard's MEANING is unchanged — the surfaces AGREE.)
+    shell_livez = st.get("livez_line", "")
+    py_livez = next(
+        (ln.strip() for ln in ri.splitlines() if PROBE_LIVEZ_LINE_RE.match(ln.strip())),
+        "",
+    )
+    shell_class = probe_outcome_class(shell_livez)
+    py_class = probe_outcome_class(py_livez)
     checks.append((
-        "livez not-answering parity (dead :10797)",
-        "daemon :10797 /livez: not answering" in st.get("livez_line", "")
-        and "/livez: not answering" in ri,
-        f"status: {st.get('livez_line', '')[:70]}",
+        "livez probe-outcome parity (dead :10797)",
+        bool(py_livez)
+        and shell_class == py_class == CLASS_REFUSED
+        and "not answering" not in shell_livez
+        and "not answering" not in py_livez,
+        f"status: {shell_livez[:70]} | tool: {py_livez[:70]} "
+        f"(classes shell={shell_class} tool={py_class})",
     ))
     failed = [c for c in checks if not c[1]]
     if failed:
@@ -527,7 +546,7 @@ async def s1_parity(tools: dict) -> None:
                f"release_info/upgrade_status vs status.sh on the SAME lib.sh-written "
                f"fixture: {len(checks)}/{len(checks)} field checks green "
                f"(current/previous/in-flight/rollback-window/quarantine/5 releases/"
-               "artifacts/current symlink/pointer-alias/lock/history/livez-degrade)")
+               "artifacts/current symlink/pointer-alias/lock/history/livez-outcome)")
 
 
 async def s2_live_restart_provenance_gate(tools: dict, mgr: _ManagerFacade) -> None:

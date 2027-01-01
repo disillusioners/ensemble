@@ -88,6 +88,7 @@ import logging
 import os
 import re
 import shutil
+import socket
 import sys
 import time
 import urllib.error
@@ -1245,44 +1246,166 @@ def _self_port(manager: "InstanceManager") -> int | None:
         return None
 
 
-def _http_get_local(port: int, path: str) -> str | None:
-    """Blocking single GET on localhost (stdlib only). Never widens reach.
-    Deliberately proxy-bypassed (``ProxyHandler({})``): this is a SELF-probe
-    and must hit the daemon directly — an ambient ``http_proxy`` would
-    otherwise route it through a foreign proxy (and a bogus/unreachable
-    proxy would fail a perfectly healthy daemon)."""
+# ── Structured self-probe outcome (v0.33.9 truthfulness-trio item 3) ────────
+# The probe used to flatten EVERY failure — a socket timeout, a
+# connection-refused, an HTTP 503, a thread-level surprise — into a single
+# ``None``, and the renders printed one ambiguous flat verdict for all of
+# them. The outcome is now STRUCTURED (``ProbeOutcome``) and the renders name
+# the failure state DISTINCTLY, in lockstep with the sibling shell surface
+# (scripts/upgrade/status.sh over lib.sh's classified curl probe):
+#
+#   timeout    -> "did not answer in <N>s"   (N = the surface's probe budget:
+#                                            python _PROBE_TIMEOUT_S = 3.0)
+#   refused    -> "not reachable (connection refused)"
+#   http-error -> "answered with HTTP <code>"  (urllib raises HTTPError — a
+#                                            URLError subclass — for 4xx/5xx;
+#                                            the daemon IS answering)
+#   answered   -> unchanged renders (livez version=..., readyz status=...)
+#   unavailable-> "self-probe unavailable (no daemon port resolved)"
+#   error      -> "probe failed (<reason>)"  (never raises outward)
+#
+# The outcome CLASS must agree across the two surfaces (the seconds need not —
+# different budgets); the legacy flat verdict phrase must never appear in any
+# probe render; an outcome is never null and never "-". The class vocabulary
+# and the cross-surface agreement pin live in
+# tests/unit/tools/test_probe_outcome_truthfulness.py.
+_PROBE_OUTCOME_ANSWERED = "answered"
+_PROBE_OUTCOME_TIMEOUT = "timeout"
+_PROBE_OUTCOME_REFUSED = "refused"
+_PROBE_OUTCOME_HTTP_ERROR = "http-error"
+_PROBE_OUTCOME_UNAVAILABLE = "unavailable"
+_PROBE_OUTCOME_ERROR = "error"
+
+
+@dataclass(frozen=True)
+class ProbeOutcome:
+    """One self-probe, structured (v0.33.9 truthfulness-trio item 3).
+
+    kind      — one of the ``_PROBE_OUTCOME_*`` tokens above.
+    payload   — the parsed JSON dict, ONLY when the daemon answered with a
+                usable JSON-object body; None otherwise (an "answered" kind
+                with a None payload = answered with an unusable body).
+    http_code — the HTTP status when the daemon DID answer (2xx or 4xx/5xx).
+    detail    — short human reason for the non-answered classes.
+    """
+
+    kind: str
+    payload: dict[str, Any] | None = None
+    http_code: int | None = None
+    detail: str = ""
+
+
+def _probe_reason_text(reason: Any) -> str:
+    """One-line bounded human text for a probe failure reason (never empty)."""
+    text = str(reason).strip() or reason.__class__.__name__
+    return " ".join(text.split())[:120]
+
+
+def _classify_url_error(exc: urllib.error.URLError) -> ProbeOutcome:
+    """Classify a ``URLError`` by its wrapped reason (stdlib-only probe)."""
+    reason = getattr(exc, "reason", None)
+    if isinstance(reason, ConnectionRefusedError):
+        return ProbeOutcome(_PROBE_OUTCOME_REFUSED)
+    # socket.timeout IS TimeoutError on 3.10+; named explicitly so the
+    # classification holds on either spelling.
+    if isinstance(reason, (socket.timeout, TimeoutError)):
+        return ProbeOutcome(_PROBE_OUTCOME_TIMEOUT)
+    return ProbeOutcome(
+        _PROBE_OUTCOME_ERROR,
+        detail=_probe_reason_text(reason if reason is not None else exc),
+    )
+
+
+def _http_probe_outcome(port: int, path: str) -> ProbeOutcome:
+    """Blocking single GET on localhost (stdlib only) with a STRUCTURED
+    outcome. Never widens reach. Deliberately proxy-bypassed
+    (``ProxyHandler({})``): this is a SELF-probe and must hit the daemon
+    directly — an ambient ``http_proxy`` would otherwise route it through a
+    foreign proxy (and a bogus/unreachable proxy would fail a perfectly
+    healthy daemon)."""
     url = f"http://localhost:{port}{path}"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(url, timeout=_PROBE_TIMEOUT_S) as resp:
-            return resp.read().decode("utf-8", errors="replace")
-    except (urllib.error.URLError, OSError, ValueError):
-        return None
+            raw = resp.read().decode("utf-8", errors="replace")
+            code = getattr(resp, "status", None)
+    except urllib.error.HTTPError as exc:  # URLError subclass — 4xx/5xx: the
+        # daemon IS answering, just not with a 2xx. Distinct outcome.
+        code = int(exc.code) if exc.code is not None else None
+        return ProbeOutcome(_PROBE_OUTCOME_HTTP_ERROR, http_code=code)
+    except urllib.error.URLError as exc:
+        return _classify_url_error(exc)
+    except TimeoutError:  # socket.timeout unwrapped (read phase)
+        return ProbeOutcome(_PROBE_OUTCOME_TIMEOUT)
+    except ConnectionRefusedError:
+        return ProbeOutcome(_PROBE_OUTCOME_REFUSED)
+    except (OSError, ValueError) as exc:
+        return ProbeOutcome(
+            _PROBE_OUTCOME_ERROR, detail=_probe_reason_text(exc)
+        )
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        data = None
+    if isinstance(data, dict):
+        return ProbeOutcome(
+            _PROBE_OUTCOME_ANSWERED,
+            payload=data,
+            http_code=int(code) if code is not None else None,
+        )
+    # The daemon answered (2xx) but the body is not a usable JSON object —
+    # still "answered", rendered truthfully as a degraded body.
+    return ProbeOutcome(
+        _PROBE_OUTCOME_ANSWERED,
+        http_code=int(code) if code is not None else None,
+    )
 
 
-async def _probe_self(manager: "InstanceManager", path: str) -> dict[str, Any] | None:
-    """Probe the SELF daemon's own endpoint (D8) — JSON dict or None.
+def _probe_outcome_render(outcome: ProbeOutcome) -> str:
+    """The FAILURE-side probe render (v0.33.9 truthfulness-trio item 3).
 
-    Offloaded to a thread + wait_for-bounded (LoopRepairer pattern); any
-    failure degrades to None (probe lines render "not answering").
+    Frozen contract (both surfaces — python here, scripts/upgrade/status.sh
+    over lib.sh there): timeout names the surface budget, refused names the
+    refusal, a non-2xx answer names the code, and no branch ever renders the
+    legacy flat verdict, null or "-". ``kind == answered`` reaches this
+    helper only when the payload was unusable (degraded body).
+    """
+    if outcome.kind == _PROBE_OUTCOME_TIMEOUT:
+        return f"did not answer in {_PROBE_TIMEOUT_S:.1f}s"
+    if outcome.kind == _PROBE_OUTCOME_REFUSED:
+        return "not reachable (connection refused)"
+    if outcome.kind == _PROBE_OUTCOME_HTTP_ERROR:
+        return f"answered with HTTP {outcome.http_code if outcome.http_code is not None else '?'}"
+    if outcome.kind == _PROBE_OUTCOME_UNAVAILABLE:
+        return "self-probe unavailable (no daemon port resolved)"
+    if outcome.kind == _PROBE_OUTCOME_ERROR:
+        return f"probe failed ({outcome.detail or 'unknown probe error'})"
+    return "answered but the body was not valid JSON"
+
+
+async def _probe_self(manager: "InstanceManager", path: str) -> ProbeOutcome:
+    """Probe the SELF daemon's own endpoint (D8) — a STRUCTURED ProbeOutcome.
+
+    Offloaded to a thread + wait_for-bounded (LoopRepairer pattern); the
+    probe never raises — every failure degrades to an honest outcome the
+    renders can name distinctly (see the ``_PROBE_OUTCOME_*`` block above).
     """
     port = _self_port(manager)
     if port is None:
-        return None
+        return ProbeOutcome(_PROBE_OUTCOME_UNAVAILABLE)
     try:
-        raw = await asyncio.wait_for(
-            asyncio.to_thread(_http_get_local, port, path),
+        return await asyncio.wait_for(
+            asyncio.to_thread(_http_probe_outcome, port, path),
             timeout=_PROBE_TIMEOUT_S + 1.0,
         )
-    except Exception:  # probe must never raise — degrade to None
-        return None
-    if raw is None:
-        return None
-    try:
-        data = json.loads(raw)
-        return data if isinstance(data, dict) else None
-    except json.JSONDecodeError:
-        return None
+    except asyncio.TimeoutError:
+        # The wait_for grace (budget + 1.0s thread-handoff slack) expired:
+        # the daemon did not answer within this surface's probe budget.
+        return ProbeOutcome(_PROBE_OUTCOME_TIMEOUT)
+    except Exception as exc:  # probe must never raise — degrade honestly
+        return ProbeOutcome(
+            _PROBE_OUTCOME_ERROR, detail=_probe_reason_text(exc)
+        )
 
 
 def _readyz_reasons(payload: dict[str, Any]) -> list[Any]:
@@ -2671,8 +2794,8 @@ def create_upgrade_tools(
                         f"in-flight={_in_flight_summary(journal)}"
                     )
                 livez = await _probe_self(manager, "/livez")
-                if livez is not None:
-                    running_ver = livez.get("version", "(no version field)")
+                if livez.kind == _PROBE_OUTCOME_ANSWERED and livez.payload is not None:
+                    running_ver = livez.payload.get("version", "(no version field)")
                     block.append(f"daemon :{port} /livez version={running_ver}")
                     # version smoke (status.sh parity) — only when a current
                     # release + its manifest binary_version are readable.
@@ -2690,18 +2813,17 @@ def create_upgrade_tools(
                                 f"manifest={want} (D2/ADR-027)"
                             )
                     readyz = await _probe_self(manager, "/readyz")
-                    if readyz is not None:
+                    if readyz.kind == _PROBE_OUTCOME_ANSWERED and readyz.payload is not None:
                         block.append(
-                            f"daemon :{port} /readyz status={readyz.get('status', '?')} "
-                            f"reasons={_readyz_reasons(readyz)}"
+                            f"daemon :{port} /readyz status={readyz.payload.get('status', '?')} "
+                            f"reasons={_readyz_reasons(readyz.payload)}"
                         )
                     else:
-                        block.append(f"daemon :{port} /readyz: not answering")
+                        block.append(f"daemon :{port} /readyz: {_probe_outcome_render(readyz)}")
                 else:
                     block.append(
                         f"daemon :{port if port is not None else '?'} /livez: "
-                        "not answering (informational — daemon may be stopped, "
-                        "or the self-probe is unavailable)"
+                        f"{_probe_outcome_render(livez)}"
                     )
                 block.append(_launcher_state(install_dir))
                 return block
@@ -3157,15 +3279,23 @@ Returns:
                     )
                 lines.append(_lock_state(install_dir))
                 livez = await _probe_self(manager, "/livez")
-                if livez is not None:
-                    lines.append(f"daemon :{port} /livez version={livez.get('version', '?')}")
-                    readyz = await _probe_self(manager, "/readyz")
+                if livez.kind == _PROBE_OUTCOME_ANSWERED and livez.payload is not None:
                     lines.append(
-                        f"daemon :{port} /readyz status={readyz.get('status', 'not answering') if readyz else 'not answering'}"
+                        f"daemon :{port} /livez version={livez.payload.get('version', '?')}"
                     )
+                    readyz = await _probe_self(manager, "/readyz")
+                    if readyz.kind == _PROBE_OUTCOME_ANSWERED and readyz.payload is not None:
+                        lines.append(
+                            f"daemon :{port} /readyz status={readyz.payload.get('status', '?')}"
+                        )
+                    else:
+                        lines.append(
+                            f"daemon :{port} /readyz: {_probe_outcome_render(readyz)}"
+                        )
                 else:
                     lines.append(
-                        f"daemon :{port if port is not None else '?'} /livez: not answering"
+                        f"daemon :{port if port is not None else '?'} /livez: "
+                        f"{_probe_outcome_render(livez)}"
                     )
 
             if run_note is not None:

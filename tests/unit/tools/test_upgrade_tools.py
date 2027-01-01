@@ -61,6 +61,10 @@ import daemon.tools.upgrade_tools as ut
 from daemon.tools import upgrade_journal as uj
 from daemon.tools.job_queue import create_job_tools
 from daemon.tools.upgrade_tools import create_upgrade_tools
+from tests.unit.tools.test_probe_outcome_truthfulness import (
+    CLASS_REFUSED,
+    probe_outcome_class,
+)
 from tests.unit.tools.test_upgrade_db_preflight import (
     _ARTIFACT_NEWEST,
     build_registry_engine,
@@ -823,10 +827,25 @@ class TestReadPairParity:
         assert i["lock"][1] == s["lock"][1]  # run_id
         assert i["lock"][2] == s["lock"][2]  # heartbeat epoch
 
-        # 6. /livez probe line: same port, same not-answering verdict.
+        # 6. /livez probe line: same port, same STRUCTURED probe-outcome
+        #    class (v0.33.9 truthfulness-trio item 3). The sandbox port has
+        #    NO listener, so BOTH surfaces must classify "refused" — and the
+        #    old flat "not answering" verdict is banned on both. (Re-pointed
+        #    pin: the guard's MEANING is unchanged — the two surfaces AGREE.)
         assert i["livez"][0] == s["livez"][0]
-        assert "not answering" in i["livez"][1]
-        assert "not answering" in s["livez"][1]
+        i_class = probe_outcome_class(i["livez"][1])
+        s_class = probe_outcome_class(s["livez"][1])
+        assert i_class == s_class, (
+            f"probe-outcome class diverged: release_info={i_class!r} "
+            f"({i['livez'][1]!r}) vs status.sh={s_class!r} ({s['livez'][1]!r})"
+        )
+        assert i_class == CLASS_REFUSED, (
+            f"sandbox fixture port {i['livez'][0]} has NO listener — both "
+            f"surfaces must classify 'refused'; got release_info={i_class!r}, "
+            f"status.sh={s_class!r}"
+        )
+        assert "not answering" not in i["livez"][1]
+        assert "not answering" not in s["livez"][1]
 
         # 7. release_info carries the additional §7 observability surface
         #    (launcher state, upgrade.log tail) — additive, never missing.
