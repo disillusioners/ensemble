@@ -495,9 +495,9 @@ def test_p2_close_receipt_and_attestation_agree_on_the_build_identity(
     said different things.
 
     MUTANT (must be RED): hardcode the ATTESTATION's `build_identity` to
-    "UNPROVEN" while the close receipt READS the attestation's — so the
-    receipt's PROVEN identity disagrees with the attestation's UNPROVEN and
-    the pin fires.  (The "re-derive in the close path" mutant is NOT
+    "UNPROVEN" while the close receipt READS the attestation's — and the
+    pin fires on the PROVEN guard, because both writes then read UNPROVEN.
+    (The "re-derive in the close path" mutant is NOT
     valid: re-deriving is the SAME function of the SAME inputs — a no-op by
     construction — which is exactly why it cannot fail.)
     """
