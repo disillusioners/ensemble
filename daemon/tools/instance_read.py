@@ -2944,10 +2944,9 @@ def _build_capacity_summary(manager: Any) -> dict[str, Any]:
         try:
             stats = pool.get_stats()
             size = int(stats.get("num_workers") or 0)
-            busy = 0
-            for worker in getattr(pool, "_workers", []) or []:
-                if getattr(worker, "_current_task_id", None) is not None:
-                    busy += 1
+            from ..services.worker_pool import count_busy_workers
+
+            busy = count_busy_workers(getattr(pool, "_workers", []) or [])
             worker_pool = {
                 "size": size,
                 "busy": busy,
