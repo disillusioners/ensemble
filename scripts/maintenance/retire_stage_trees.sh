@@ -3132,13 +3132,13 @@ def close_mode():
     overdue = []
     reconciled = []
     # (S1, 2026-12-28) THE RECEIPT COVERS THE STILL-ACTIVE ROWS.  This
-    # verification re-reads the SAME STATIC census the actions were derived
-    # from, so a row can read `active` here AND carry an executor receipt at
-    # the same time: the census file cannot see the jsonb_set the applying
-    # lane committed.  An EXECUTOR-RECEIPTED action is NOT overdue — overdue
-    # means STILL pending-executor.  A receipted still-active row is
-    # recorded as RECONCILED (a distinct STDERR token, never the overdue
-    # one); only rows with NO receipt behind them stay overdue.
+    # verification re-reads the census (a SHARED export: another lane, or a
+    # re-armed claim, CAN change it between the reads — that is the mixed
+    # state P6 pins), so a row can read `active` here AND carry an executor
+    # receipt at the same time: the census file cannot see the jsonb_set the
+    # applying lane committed.  An EXECUTOR-RECEIPTED action is NOT overdue —
+    # overdue means STILL pending-executor.  A receipted still-active row is
+    # RECONCILED (a distinct STDERR token, never the overdue one); only rows with NO receipt behind them stay overdue.
     receipted_keys = {a["key"] for a in actions
                       if a.get("status") == "executor-receipted"}
     if post_err:
