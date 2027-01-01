@@ -65,11 +65,13 @@ pinned here as well.
 """
 import ast
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import subprocess
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -4151,3 +4153,147 @@ def test_close_receipt_script_gains_mode_close_and_the_close_shape_is_unchanged(
     assert "record_kind" not in rec, sorted(rec.keys())
     # the S6 ATTESTATION's script dict is unchanged ({path, sha256})
     assert set(att["script"].keys()) == {"path", "sha256"}, att["script"]
+
+
+# --------------------------------------------------------------------------
+# THE COMPACT STAGE-TAG PARSE — the shell instrument's version normalisation.
+#
+# The release tooling spells a stage tag in TWO shapes: the dotted "v0.32.143"
+# and the compact "v032143" (six digits: major, minor, patch).  The shell
+# instrument used to split the core on "." and int() the single component, so
+# "v032143" parsed as (32143,) — a version NEWER than every real release,
+# and version_newer() zero-pads to equal width, so (32143,) also read as
+# newer than (0, 33, 7).  Five real stage trees (v0.32.143 - v0.32.147) were
+# therefore pinned as in-pipeline instead of falling through to the ordinary
+# gate path.
+#
+# The fix is ONE normalisation (normalize_version_core) shared with the
+# python instrument (scripts/maintenance/worktree_retire.py) and pinned to it
+# by test_shell_and_python_instruments_normalize_identically.
+#
+# The AMBIGUOUS widths fail CLOSED: a core of any other single numeric
+# component ("0338" is 0.3.38 OR 0.33.8) is INCOMPARABLE, and an incomparable
+# version NEVER compares as newer — so a tree whose version cannot be parsed
+# is REFUSED, never retired.
+# --------------------------------------------------------------------------
+
+def _shell_version_functions():
+    """The shell instrument's version functions, extracted STANDALONE.
+
+    The embedded python is the decision core and its version functions must
+    be self-contained (module globals only, no closure over script state) —
+    the AST-extract-and-exec pattern of the FUNCTION-LEVEL test above.
+    """
+    py = embedded_python()
+    parsed = ast.parse(py)
+    wanted = {}
+    for node in parsed.body:
+        if isinstance(node, ast.FunctionDef) and node.name in (
+                "normalize_version_core", "parse_version", "version_newer"):
+            wanted[node.name] = ast.get_source_segment(py, node)
+    assert set(wanted) == {"normalize_version_core", "parse_version",
+                           "version_newer"}, sorted(wanted)
+    ns = {}
+    exec(compile("\n\n".join(wanted[n] for n in (
+        "normalize_version_core", "parse_version", "version_newer")),
+        "<sh-version-extract>", "exec"), ns)
+    return ns
+
+
+def _python_instrument_parse_version():
+    """The python instrument's `parse_version`, loaded FROM ITS FILE.
+
+    scripts/maintenance/worktree_retire.py is the parallel instrument; the
+    repo root is two levels above the maintenance directory the shell script
+    lives in (SCRIPT -> scripts/maintenance/retire_stage_trees.sh).
+    """
+    repo_root = Path(SCRIPT).resolve().parents[2]
+    py_path = repo_root / "scripts" / "maintenance" / "worktree_retire.py"
+    assert py_path.is_file(), py_path
+    spec = importlib.util.spec_from_file_location(
+        "worktree_retire_instrument_under_test", py_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.parse_version
+
+
+def test_shell_embedded_parse_expands_compact_tag():
+    """A COMPACT six-digit stage tag DECIDES instead of parsing as a huge
+    number: "v032143" is (0, 32, 143), NOT (32143,).
+
+    The five real compact stage tags (v0.32.143 - v0.32.147) are the ones
+    that were pinned as in-pipeline by the old parse.
+    """
+    parse_version = _shell_version_functions()["parse_version"]
+    assert parse_version("v032143") == (0, 32, 143)
+    assert parse_version("v032144") == (0, 32, 144)
+    assert parse_version("v032145") == (0, 32, 145)
+    assert parse_version("v032146") == (0, 32, 146)
+    assert parse_version("v032147") == (0, 32, 147)
+
+
+def test_shell_embedded_parse_keeps_dotted_tags():
+    """The DOTTED spelling is unchanged by the fix — the compact expansion
+    must not disturb the tags the release tooling writes in full, nor their
+    "-" / "+" suffixes."""
+    parse_version = _shell_version_functions()["parse_version"]
+    assert parse_version("v0.32.143") == (0, 32, 143)
+    assert parse_version("v0.33.7") == (0, 33, 7)
+    assert parse_version("v0.32.143-dwr") == (0, 32, 143)
+    assert parse_version("v0.33.7+build5") == (0, 33, 7)
+
+
+def test_shell_embedded_parse_fails_closed_on_unexpandable_width():
+    """A core that is NOT exactly six digits is AMBIGUOUS and therefore
+    INCOMPARABLE (None) — and the fail-closed DIRECTION is pinned: an
+    incomparable version NEVER reads as newer, in either argument position."""
+    fns = _shell_version_functions()
+    parse_version, version_newer = fns["parse_version"], fns["version_newer"]
+    for tag in ("v32", "v0338", "v03214", "v0321434"):
+        assert parse_version(tag) is None, (tag, parse_version(tag))
+        assert version_newer(tag, "v0.33.7") is None, tag
+        assert version_newer("v0.33.7", tag) is None, tag
+
+
+def test_shell_version_newer_reads_compact_as_older():
+    """The COMPACT tag DECIDES the comparison: "v032143" is OLDER than
+    "v0.33.7" (0.32.143 < 0.33.7), and a genuinely newer dotted tag still
+    reads newer."""
+    version_newer = _shell_version_functions()["version_newer"]
+    assert version_newer("v0.33.7", "v032143") is True
+    assert version_newer("v032143", "v0.33.7") is False
+    assert version_newer("v0.33.8", "v0.33.7") is True
+
+
+def test_shell_and_python_instruments_normalize_identically():
+    """THE SHARED AGREEMENT TEST — the two retire instruments must not fork.
+
+    The shell instrument (this file) and the python instrument
+    (scripts/maintenance/worktree_retire.py) each carry their own copy of the
+    version normalisation; this corpus is pinned against BOTH, so a change
+    to one that is not mirrored in the other is RED.
+
+    The corpus is tag-SHAPED only: the two front-ends DELIBERATELY differ
+    on non-tag inputs (the python front-end searches anywhere in a text, the
+    shell front-end requires a "v"-prefixed tag), so an input that merely
+    CONTAINS a version ("release-v0.33.7") would compare two different
+    questions and is not part of this corpus.
+    """
+    corpus = (
+        "v032143", "v032144", "v032145", "v032146", "v032147",
+        "v0.32.143", "v0.32.144", "v0.33.7", "v0.33.8", "v0.33",
+        "v032143-dwr", "v032147-dwr", "v0.32.143-dwr", "v0.33.7+build5",
+        "v032143+build5", "v32", "v0338", "v03214", "v0321434",
+        "not-a-version", "", None,
+    )
+    sh_parse = _shell_version_functions()["parse_version"]
+    py_parse = _python_instrument_parse_version()
+    disagreements = []
+    for tag in corpus:
+        sh_value, py_value = sh_parse(tag), py_parse(tag)
+        if sh_value != py_value:
+            disagreements.append((tag, sh_value, py_value))
+    assert not disagreements, (
+        "the shell and the python retire instruments DISAGREE on the "
+        "version corpus (tag, shell_value, python_value): "
+        + repr(disagreements))
