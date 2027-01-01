@@ -93,9 +93,32 @@ class _FakePool:
         return dict(self._stats)
 
 
-class _FakeWorker:
+class _FakeHeartbeat:
+    """The per-worker heartbeat — the binding lives HERE, not on the worker.
+
+    The production shape is ``worker._heartbeat._current_task_id``: the
+    ``Worker`` owns a ``TaskHeartbeat`` and the heartbeat owns the
+    task binding. A double that carries the binding directly on the
+    worker promises an attribute the production ``Worker`` does NOT have.
+    """
+
     def __init__(self, task_id: Any = None) -> None:
         self._current_task_id = task_id
+
+
+class _FakeWorker:
+    """A pool worker MIRRORING the production shape.
+
+    The binding lives on the HEARTBEAT (``self._heartbeat``), exactly as
+    production does it. A direct ``self._current_task_id`` on the worker
+    is the ANTI-PATTERN: the tree-wide parity pin
+    (``test_worker_fake_attribute_parity.py``) exists because a double
+    like that made the busy seam look wired while production read a
+    different object.
+    """
+
+    def __init__(self, task_id: Any = None) -> None:
+        self._heartbeat = _FakeHeartbeat(task_id)
 
 
 class _FakeWorkerPool:
