@@ -479,15 +479,15 @@ RESPONSE_BYTE_CEILING = 10**9""",
     #    STRING leg — the shipped refusal must name the ACTUAL audience;
     #    a stale string is a lie the agent reads.  Perturbing the
     #    not-authorized refusal string must redden the registration
-    #    pack's refusal-token probe; the restore must return it GREEN
+    #    refusal-names-the-audience pin; the restore must return it GREEN
     #    byte-identically.
     (
         "MT-MR02-refusal-string-stale-audience",
         "daemon/tools/metrics_read.py",
         '                "the metrics registry is readable by maintenancer, devops, "\n                "wanderer and ari only",',
-        '                "the metrics registry is readable by maintenancer and devops only",  # MUTATION: the audience regressed\n                "",
+        '                "the metrics registry is readable by maintenancer and devops only",  # MUTATION: the audience regressed\n                "",',
         REGISTRATION_PACK,
-        "test_the_body_gate_still_refuses_a_non_holder",
+        "test_the_refusal_strings_name_the_actual_audience",
     ),
 ]
 
