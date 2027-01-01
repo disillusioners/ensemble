@@ -1,8 +1,8 @@
 # HANDOFF — stage-tree-compact-tag-version-parse
 
-Branch: `fix/stage-tree-compact-tag-version-parse`  CODE TIP: `f0ffada26f693bfdf3a8c36224a16bdf698118a4`
-(the branch tip is this handoff's own docs commit riding on top of the code tip — the ONLY commits above `f0ffada26` are this HANDOFF's text; the code to verify is `f0ffada26`)
-Tip history: `fdfe78fea` (the two module merges) -> `d8b75f09a` (this HANDOFF) -> `f0ffada26` (merge of the then-current `origin/latest` `892cef08cb` — the disk6-repair-head-guard cut + the v0.33.13 release vehicle — which touched NONE of this commission's four files). The merge is TRUNK-INTO-BRANCH, not a merge to trunk: nothing was pushed and trunk is unmodified. It makes `origin/latest..branch-tip` EXACTLY this commission's delta (5 files) instead of a revert of unrelated upstream work.
+Branch: `fix/stage-tree-compact-tag-version-parse`  CODE TO VERIFY: the TREE AT THE BRANCH TIP.
+Trunk merged in (trunk-into-branch, never the other way): `892cef08cb` (the disk6-repair-head-guard cut + the v0.33.13 release vehicle) and `afea94c7c` (the op-instruments-cut DOCS landing). BOTH deltas touch NONE of this commission's four files. This handoff's own docs commits ride on top; nothing is pushed and trunk is NOT modified. `git diff origin/latest..<branch-tip>` = EXACTLY this commission's 5 files: the 4 code/test files + this HANDOFF.md.
+History: the two module merges (`--no-ff`, slot 1 then slot 2) -> the HANDOFF commit -> the two trunk-into-branch merges. The trunk merges exist ONLY so the leader's diff against `origin/latest` is this commission's delta and not a revert of unrelated upstream work; they are code-neutral for this commission (the upstream deltas touch none of its four files) and the gates were re-run on the final tip after each.
 Base: `origin/latest` @ `b1d965075414f475a1add71f09b38c44954d815b` (docs-only move from the commissioned `e78dcf3cc`; all four in-scope files byte-identical between the two)
 Worktree: `/home/nea/ensemble-src-wt-compact-tag-parse`   Module branches: `…-m1` @ `df3038f44ba829eef7830a676cb3ea3241f1e11c`, `…-m2` @ `b1006004fd19f49a3dcc598500907e3d1a50551a`
 Merges: slot 1 `37c8b0509caea76abcd28746386c5036dca5ac52`, slot 2 `fdfe78fea1936fd86fd649763ea775ab47c1bd71` (both `--no-ff`, both clean — disjoint file sets)
