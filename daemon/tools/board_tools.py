@@ -314,6 +314,8 @@ class BoardCreateInput(BaseModel):
     tags: Annotated[list[str] | None, Field(default=None, description="Tags, e.g. ['telegram','deploy']")]
     due_at: Annotated[str | None, Field(default=None, description="tz-aware ISO-8601 deadline, e.g. '2026-10-21T09:00:00+07:00'")]
     priority: Annotated[int | None, Field(default=None, description="1 (lowest) .. 5 (highest); omit for unset")]
+    quick_ref_job_id: Annotated[str | None, Field(default=None, description="Opaque quick-reference pointer to the RUNNING job this item describes. NOT a second linked-job list. Empty is legal - it means no running item is attached.")]
+    quick_ref_instance_id: Annotated[str | None, Field(default=None, description="Opaque quick-reference pointer to the RUNNING instance this item describes. NOT a second linked-job list. Empty is legal - it means no running item is attached.")]
 
 
 class BoardUpdateInput(BaseModel):
@@ -325,6 +327,8 @@ class BoardUpdateInput(BaseModel):
     add_job_id: Annotated[str | None, Field(default=None, description="Link a job id to this item")]
     body: Annotated[str | None, Field(default=None, description="Replace the markdown body")]
     due_at: Annotated[str | None, Field(default=None, description="Replace the deadline (tz-aware ISO-8601)")]
+    quick_ref_job_id: Annotated[str | None, Field(default=None, description="Opaque quick-reference pointer to the RUNNING job this item describes. NOT a second linked-job list. Omit to leave unchanged; an empty string clears it.")]
+    quick_ref_instance_id: Annotated[str | None, Field(default=None, description="Opaque quick-reference pointer to the RUNNING instance this item describes. NOT a second linked-job list. Omit to leave unchanged; an empty string clears it.")]
     # NO `tags` field — and no `title` / `project_id` / `priority`
     # either: those four are CREATE-ONLY. `tags` is IMMUTABLE
     # post-create (the junction writes happen only at create), so
@@ -394,6 +398,8 @@ def create_board_tools(
         tags: list[str] | None = None,
         due_at: str | None = None,
         priority: int | None = None,
+        quick_ref_job_id: str | None = None,
+        quick_ref_instance_id: str | None = None,
     ) -> dict | str:
         """Create a durable work item on the global board. Use tool_help("board_create") for details."""
         if not _is_board_authorized(caller_agent_id):
@@ -406,6 +412,8 @@ def create_board_tools(
                 tags=tags,
                 due_at=due_at,
                 priority=priority,
+                quick_ref_job_id=quick_ref_job_id,
+                quick_ref_instance_id=quick_ref_instance_id,
                 created_by_instance=caller_instance_id,
             )
         except Exception as exc:  # noqa: BLE001 — tool boundary swallows all
@@ -430,10 +438,18 @@ Args:
         e.g. `"2026-10-21T09:00:00+07:00"`. A naive (tz-less) value is
         rejected. Stored as UTC.
     priority: Optional 1 (lowest) to 5 (highest). Omit for unset.
+    quick_ref_job_id: Optional OPAQUE quick-reference pointer to the
+        RUNNING job this item describes (e.g. a job id). It is NOT a
+        second linked-job list — `linked_job_ids` (and `add_job_id` on
+        `board_update`) remain the grow-only linked-job list. Empty is
+        always legal: it means "no running item is attached".
+    quick_ref_instance_id: Same, for the RUNNING instance the item
+        describes. Empty is always legal too.
 
 Returns:
     dict — the created item: `id`, `title`, `body_md`, `status`,
     `tags`, `project_id`, `due_at`, `priority`, `linked_job_ids`,
+    `quick_ref_job_id`, `quick_ref_instance_id`,
     `created_by_instance`, `created_at`, `updated_at`. A fresh item
     carries no notes.
 
@@ -453,6 +469,8 @@ Examples:
         add_job_id: str | None = None,
         body: str | None = None,
         due_at: str | None = None,
+        quick_ref_job_id: str | None = None,
+        quick_ref_instance_id: str | None = None,
     ) -> dict | str:
         """Update a board item and/or append a note. Use tool_help("board_update") for details."""
         if not _is_board_authorized(caller_agent_id):
@@ -465,6 +483,8 @@ Examples:
                 add_job_id=add_job_id,
                 body_md=body,
                 due_at=due_at,
+                quick_ref_job_id=quick_ref_job_id,
+                quick_ref_instance_id=quick_ref_instance_id,
                 author_instance=caller_instance_id,
             )
         except Exception as exc:  # noqa: BLE001 — tool boundary swallows all
@@ -486,6 +506,15 @@ Args:
     due_at: Replacement deadline as a TIMEZONE-AWARE ISO-8601 string.
         REPLACEABLE but not clearable — omit to leave unchanged. A
         naive (tz-less) value is rejected.
+    quick_ref_job_id: Optional OPAQUE quick-reference pointer to the
+        RUNNING job this item describes. THREE-WAY: OMIT to leave it
+        unchanged, pass an EMPTY STRING to CLEAR it, pass a non-empty
+        value to SET it. Empty is always legal — it means "no running
+        item is attached". It is NOT a second linked-job list:
+        `add_job_id` and `linked_job_ids` remain the grow-only
+        linked-job list.
+    quick_ref_instance_id: Same, for the RUNNING instance the item
+        describes.
 
 There is NO `tags` parameter, and no `title` / `project_id` /
 `priority` either: those four are CREATE-ONLY. Re-tagging an existing
@@ -495,7 +524,8 @@ Returns:
     dict — the updated item (the same shape `board_create` returns)
     plus `note_appended` (bool). `updated_at` is bumped only when
     something actually changed; a call with no mutable field is a
-    no-op.
+    no-op. A quick-reference pointer that is set, cleared or left
+    alone never touches `linked_job_ids`.
 
 Examples:
     board_update(id="wi-1a2b3c4d", status="in_progress",
@@ -550,6 +580,13 @@ Returns:
     item carries the canonical item shape and NO notes timeline (use
     `board_get` for the notes). Items are ordered by `updated_at` DESC.
 
+    Every item carries `quick_ref_job_id` and `quick_ref_instance_id`
+    (both `null` when unset) — the OPAQUE quick-reference pointers to
+    the RUNNING job / instance the item describes. They are NOT a
+    second linked-job list: `linked_job_ids` remains the grow-only
+    linked-job list. Empty is always legal — an unset pointer means
+    "no running item is attached".
+
     `_pagination` is ALWAYS present and truthful:
     - `has_more` — more items match the current filters than this
       page shows.
@@ -587,6 +624,13 @@ Returns:
     dict — the canonical item shape (same as `board_create` returns)
     PLUS `notes`: the append-only timeline, OLDEST-FIRST. Each note is
     `{"ts", "author_instance", "text"}`.
+
+    The item carries `quick_ref_job_id` and `quick_ref_instance_id`
+    (both `null` when unset) — the OPAQUE quick-reference pointers to
+    the RUNNING job / instance the item describes. They are NOT a
+    second linked-job list: `linked_job_ids` remains the grow-only
+    linked-job list. Empty is always legal — an unset pointer means
+    "no running item is attached".
 
 Examples:
     board_get(id="wi-1a2b3c4d")

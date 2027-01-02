@@ -9,27 +9,31 @@
     "base_commit": "670b4e6ba",
     "entry_shape": "[tool_name, convert_to_openai_tool(tool)]",
     "rebaseline": {
-      "timestamp_utc": "2026-11-26T04:28:20.130003+00:00",
-      "reason": "deliberate re-baseline: commit f3ffcf6bb changed the agent-visible task_schedule_cancel.label description (live-preference resolution wording - a label resolves to the LIVE row that owns it); the five other factories are byte-identical to the base",
-      "factory": "create_scheduling_tools",
+      "timestamp_utc": "2027-01-02T09:19:59.866635+00:00",
+      "reason": "board-quick-ref-service: board_create and board_update gained the two OPAQUE quick-reference pointer fields (quick_ref_job_id / quick_ref_instance_id). The two properties MOVE the agent-visible OpenAI payload of exactly those two tools; every other leaf of create_board_tools (both function descriptions, the four unchanged board_list / board_get payloads, the schema shape) and all five other factories are byte-identical to the previous capture.",
+      "factory": "create_board_tools",
       "changed_tools": [
-        "task_schedule_cancel"
+        "board_create",
+        "board_update"
       ],
       "changed_leaves": [
-        "factories.create_scheduling_tools[2][1].function.parameters.properties.label.description"
+        "factories.create_board_tools[0][1].function.parameters.properties.quick_ref_job_id",
+        "factories.create_board_tools[0][1].function.parameters.properties.quick_ref_instance_id",
+        "factories.create_board_tools[1][1].function.parameters.properties.quick_ref_job_id",
+        "factories.create_board_tools[1][1].function.parameters.properties.quick_ref_instance_id"
       ],
       "unchanged_factories": [
         "create_board_link_tools",
-        "create_board_tools",
         "create_job_tools",
         "create_mission_watch_tools",
+        "create_scheduling_tools",
         "create_view_write_tools"
       ],
-      "branch_context": "feature/schedule-listing-truth-phase1 @ 7933bda88382afad9ab4adf22ed1e3030239919f (the parent of this change)",
-      "gate_ref": "house gate sched-p1 merge 46f62eac6 — NOT READY, 1 branch-attributable red",
-      "scope_note": "f3ffcf6bb ALSO rewrote the _full_doc_ extended tool_help documentation of task_schedule / task_schedule_list / task_schedule_update (the window / project_id / last_execution_status / live-preference wording). _full_doc_ is a SEPARATE registry channel (_full_docs in daemon/tools/_tool_registry.py, consumed by tool_help) and is NOT part of the OpenAI tool payload, so those three payloads are byte-identical to the base and are NOT re-baselined here. The ONLY agent-visible movement is the one parameter description named in changed_leaves.",
+      "branch_context": "feature/board-quick-ref-service @ e42b189fed60d2a3ef465ab06fad11683168726a (the parent of this change)",
+      "gate_ref": "house board-quick-ref commission - this module is merge slot 2 of 4 (after board-quick-ref-schema, before board-quick-ref-guideline and board-quick-ref-tests); the integration gate runs on integration/board-quick-ref-ids once all four modules have landed",
+      "scope_note": "The four board tools also gained the two fields in their _full_doc_ strings (board_create, board_update, board_list, board_get). _full_doc_ is a SEPARATE registry channel (_full_docs in daemon/tools/_tool_registry.py, consumed by tool_help) and is NOT part of the OpenAI tool payload, so those documentation edits are NOT re-baselined here - only the two new args_schema properties are. The model-level schema (daemon/models/board.py columns) is owned by the board-quick-ref-schema module and is not part of this payload either. meta.base_commit stays the hard literal 670b4e6ba.",
       "regenerated_under": {
-        "python": "3.14.7",
+        "python": "3.13.15",
         "pydantic": "2.12.5",
         "langchain_core": "1.2.16"
       }
@@ -150,6 +154,32 @@
         "create_view_write_tools"
       ],
       "base_commit": "c55cf0ef0a839e23413cc431a32ebbbf2d677398"
+    },
+    "rebaseline_2026_11_26": {
+      "timestamp_utc": "2026-11-26T04:28:20.130003+00:00",
+      "reason": "deliberate re-baseline: commit f3ffcf6bb changed the agent-visible task_schedule_cancel.label description (live-preference resolution wording - a label resolves to the LIVE row that owns it); the five other factories are byte-identical to the base",
+      "factory": "create_scheduling_tools",
+      "changed_tools": [
+        "task_schedule_cancel"
+      ],
+      "changed_leaves": [
+        "factories.create_scheduling_tools[2][1].function.parameters.properties.label.description"
+      ],
+      "unchanged_factories": [
+        "create_board_link_tools",
+        "create_board_tools",
+        "create_job_tools",
+        "create_mission_watch_tools",
+        "create_view_write_tools"
+      ],
+      "branch_context": "feature/schedule-listing-truth-phase1 @ 7933bda88382afad9ab4adf22ed1e3030239919f (the parent of this change)",
+      "gate_ref": "house gate sched-p1 merge 46f62eac6 — NOT READY, 1 branch-attributable red",
+      "scope_note": "f3ffcf6bb ALSO rewrote the _full_doc_ extended tool_help documentation of task_schedule / task_schedule_list / task_schedule_update (the window / project_id / last_execution_status / live-preference wording). _full_doc_ is a SEPARATE registry channel (_full_docs in daemon/tools/_tool_registry.py, consumed by tool_help) and is NOT part of the OpenAI tool payload, so those three payloads are byte-identical to the base and are NOT re-baselined here. The ONLY agent-visible movement is the one parameter description named in changed_leaves.",
+      "regenerated_under": {
+        "python": "3.14.7",
+        "pydantic": "2.12.5",
+        "langchain_core": "1.2.16"
+      }
     }
   },
   "factories": {
@@ -1072,6 +1102,30 @@
                   ],
                   "default": null,
                   "description": "1 (lowest) .. 5 (highest); omit for unset"
+                },
+                "quick_ref_job_id": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Opaque quick-reference pointer to the RUNNING job this item describes. NOT a second linked-job list. Empty is legal - it means no running item is attached."
+                },
+                "quick_ref_instance_id": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Opaque quick-reference pointer to the RUNNING instance this item describes. NOT a second linked-job list. Empty is legal - it means no running item is attached."
                 }
               },
               "required": [
@@ -1154,6 +1208,30 @@
                   ],
                   "default": null,
                   "description": "Replace the deadline (tz-aware ISO-8601)"
+                },
+                "quick_ref_job_id": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Opaque quick-reference pointer to the RUNNING job this item describes. NOT a second linked-job list. Omit to leave unchanged; an empty string clears it."
+                },
+                "quick_ref_instance_id": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Opaque quick-reference pointer to the RUNNING instance this item describes. NOT a second linked-job list. Omit to leave unchanged; an empty string clears it."
                 }
               },
               "required": [
