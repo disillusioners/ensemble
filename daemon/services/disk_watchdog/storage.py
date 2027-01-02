@@ -15,7 +15,7 @@ contract — callers wrap in their own containment.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 
@@ -334,6 +334,14 @@ class CensusCarrier:
     #: message_queue only: the dispatching parent instance parsed from
     #``source = "internal_agent:<parent_instance_id>"`` (None otherwise).
     parent_instance_id: str | None = None
+    #: The lane's kind CARRIED FORWARD from a CONSUMED child dispatch:
+    #: set ONLY when the lane's OWN text carries no kind token AND no
+    #: LIVE kinded child supplies one (a live kinded child keeps
+    #: precedence — it is the classifier's existing rule 2). The carried
+    #: kind is a NAME only: the CONSUMED child is NEVER a carrier (it is
+    #: not in flight), so a consumed child of another kind can never
+    #: masquerade as a live lane of that kind.
+    kind_hint: str | None = None
 
 
 def _parent_instance_from_source(source: Any) -> str | None:
@@ -353,24 +361,128 @@ def _parent_instance_from_source(source: Any) -> str | None:
     return None
 
 
+def _live_instance_statuses() -> tuple[str, ...]:
+    """The raw ``instances.status`` spellings that mean "the mission is LIVE".
+
+    DERIVED — NEVER HAND-WRITTEN — from the daemon's own canonical
+    mission vocabulary (``daemon.services.work_status._STATUS_CANONICAL_MAP``):
+    the map keys whose canonical value is ``"processing"``. A new alias
+    added to that map flows into the census automatically; the public
+    entry point over the same map is ``canonicalize_status()``.
+
+    "Instance liveness IS mission liveness": ``idle`` / ``waiting`` /
+    ``waiting_children`` / ``queued`` / ``running`` all canonicalise to
+    ``processing`` (the work is happening); ``paused`` canonicalises to
+    ``paused`` and ``completed`` / ``failed`` / ``cancelled`` are
+    terminal — none of them is a live lane.
+    """
+    from daemon.services.work_status import _STATUS_CANONICAL_MAP
+
+    return tuple(
+        sorted(
+            raw
+            for raw, canonical in _STATUS_CANONICAL_MAP.items()
+            if canonical == "processing"
+        )
+    )
+
+
+def _lane_id_from_child_source(source: Any, lane_ids: set[str]) -> str | None:
+    """The lane instance id a CONSUMED child dispatch belongs to.
+
+    The child dispatch shape is ``source = "internal_agent:<lane
+    instance_id>"`` — the shape :func:`_parent_instance_from_source`
+    parses. That parser only accepts a uuid-SHAPED token, so a lane
+    instance id that is not uuid-shaped is matched on the exact
+    ``internal_agent:<lane id>`` shape as well. A job-event ping
+    (``internal_agent:job_event:…``) is never a dispatch.
+
+    ``lane_ids`` is the SET of lane instance ids actually present as job
+    carriers in this read — a child naming any other lane is not this
+    lane's child.
+    """
+    parsed = _parent_instance_from_source(source)
+    if parsed is not None and parsed in lane_ids:
+        return parsed
+    if isinstance(source, str) and source.startswith(_INTERNAL_AGENT_SOURCE):
+        rest = source[len(_INTERNAL_AGENT_SOURCE):]
+        if not rest.startswith("job_event:"):
+            token = rest.split(":", 1)[0].strip()
+            if token in lane_ids:
+                return token
+    return None
+
+
 def census_live_kind_rows(engine: Any, limit: int = 500) -> list[Any]:
     """THE K4(a) IN-PROCESS CENSUS READ — both dispatch ledgers.
 
     Every LIVE/ACTIVE row across ALL PROJECTS (the cross-project ledger
-    read — the daemon's own repositories + pool, never a DSN):
-    ``job_queue_items`` where ``admission_state IN ('queued', 'active')``
-    and not soft-deleted, AND ``message_queue`` rows whose status is a
-    LIVE queue status (pending/ready/processing/retrying). The caller
-    kind-filters by parsing each carrier's own commission final
+    read — the daemon's own repositories + pool, never a DSN). The
+    caller kind-filters by parsing each carrier's own commission final
     non-empty line and pairing the child dispatches with their job rows.
-    """
-    from sqlmodel import Session, select
 
+    Three populations, each BOUNDED to ``limit`` rows (default 500):
+
+    1. the RECEIPT-ALIVE population — ``job_queue_items`` rows whose
+       ``admission_state IN ('queued', 'active')`` and that are not
+       soft-deleted, newest first. UNCHANGED: a queued/active row counts
+       REGARDLESS of its instance's status, and a terminal-receipt row
+       whose instance is DEAD is absent.
+    2. the LIVENESS-EXTENDED population — ``job_queue_items`` rows whose
+       ``admission_state`` is ALREADY TERMINAL ('done'/'dead'), that are
+       not soft-deleted and that name an instance, INNER JOINED to
+       ``instances`` and filtered to the LIVE status set. A receipt is
+       bookkeeping; the MISSION is the truth — a job row whose receipt
+       closed while its instance keeps working is STILL a live lane (the
+       census counted "no lanes" while a mission was running). The LIVE
+       status set is DERIVED from the daemon's own canonical mission
+       vocabulary (``daemon.services.work_status._STATUS_CANONICAL_MAP``
+       — the map keys whose canonical value is "processing"), so a new
+       alias flows in automatically; NO status list is hand-written here.
+       THE BOUND IS APPLIED AFTER THE LIVENESS FILTER: the bounded set
+       is "live lanes", NEVER "the N most recent terminal rows" (a busy
+       queue could otherwise push a live lane out of the window).
+    3. the LIVE ``message_queue`` rows — status in ``MQ_LIVE_STATUSES``
+       (pending/ready/processing/retrying), newest first.
+
+    KIND CARRY-FORWARD: a lane whose OWN text carries no ``kind=``
+    token, and whose kind-bearing child dispatch has ALREADY been
+    CONSUMED (a terminal ``message_queue`` row), is still NAMEABLE: the
+    lane's carrier carries the resolved kind in ``kind_hint``. The
+    consumed child is a NAME SOURCE ONLY — it is NEVER returned as a
+    carrier (a consumed ``worktree-reclaim`` child must never look like
+    a LIVE ``worktree-reclaim`` lane). The hint is attached ONLY when
+    the lane's own text carries no token AND no LIVE kinded child
+    supplies one (a live kinded child keeps precedence). The probe is
+    BOUNDED to ``limit`` rows (default 500, oldest first — the EARLIEST
+    kinded child supplies the lane's kind) and considers at most
+    ``limit`` lane instance ids — the ones actually present as job
+    carriers in this read.
+
+    THE GRAMMAR IS THE SOLE RESOLVER: the carried kind is resolved ONLY
+    by ``extract_kind_token`` applied to the CHILD CARRIER'S OWN FINAL
+    NON-EMPTY LINE — the SAME frozen grammar used everywhere else (no
+    lstrip, full match ``^kind=[a-z][a-z-]*$``). A ``kind=`` mention
+    that is MID-TEXT, BACKTICKED, or an AMENDMENT final line is NOT a
+    token and names nothing. The DB-side ``content LIKE '%kind=%'`` is a
+    NARROWING PRE-FILTER, NOT A RESOLVER (the same house pattern
+    ``latest_reclaim_lane_anchor`` uses): it can never EXCLUDE a
+    grammar-valid carrier (a valid carrier's final line IS
+    ``kind=<token>``, so its text contains the literal ``kind=``), and it
+    can never ADMIT a wrong kind (every admitted row is still resolved by
+    the grammar — a row whose token is mid-text/backticked/amended
+    resolves to None and is skipped).
+    """
+    from sqlmodel import Session, or_, select
+
+    from daemon.repositories.instance.models import Instance
     from daemon.repositories.job_queue.models import (
         AdmissionState,
         JobItem,
     )
     from daemon.repositories.message_queue.models import MessageQueue
+
+    from .fences import extract_kind_token
 
     carriers: list[CensusCarrier] = []
     with Session(engine) as session:
@@ -397,6 +509,37 @@ def census_live_kind_rows(engine: Any, limit: int = 500) -> list[Any]:
                     message=row.message or "",
                 )
             )
+        # (2) the LIVENESS-EXTENDED population — a TERMINAL receipt whose
+        # instance is still LIVE is still a live lane. The liveness
+        # filter lives in the SAME query (INNER JOIN + status predicate),
+        # never as a Python-side post-filter, and the bound is applied
+        # AFTER it.
+        live_stmt = (
+            select(JobItem)
+            .join(Instance, Instance.instance_id == JobItem.instance_id)
+            .where(
+                JobItem.admission_state.in_(
+                    (
+                        AdmissionState.DONE.value,
+                        AdmissionState.DEAD.value,
+                    )
+                ),
+                JobItem.deleted_at.is_(None),  # type: ignore[attr-defined]
+                JobItem.instance_id.is_not(None),  # type: ignore[attr-defined]
+                Instance.status.in_(_live_instance_statuses()),
+            )
+            .order_by(JobItem.created_at.desc())
+            .limit(int(limit))
+        )
+        for row in session.exec(live_stmt):
+            carriers.append(
+                CensusCarrier(
+                    carrier_id=f"job:{row.job_id}",
+                    source_table="job_queue_items",
+                    instance_id=row.instance_id,
+                    message=row.message or "",
+                )
+            )
         mq_stmt = (
             select(MessageQueue)
             .where(MessageQueue.status.in_(MQ_LIVE_STATUSES))
@@ -413,6 +556,82 @@ def census_live_kind_rows(engine: Any, limit: int = 500) -> list[Any]:
                     parent_instance_id=_parent_instance_from_source(row.source),
                 )
             )
+
+        # ── kind carry-forward ─────────────────────────────────────────
+        # The consumed children are a NAME SOURCE ONLY: they are never
+        # appended to ``carriers`` (they are not in flight).
+        job_carriers = [
+            c for c in carriers if c.source_table == "job_queue_items"
+        ]
+        mq_carriers = [c for c in carriers if c.source_table == "message_queue"]
+        # a LIVE kinded child keeps precedence (the classifier's rule 2)
+        live_kinded_parents = {
+            c.parent_instance_id
+            for c in mq_carriers
+            if c.parent_instance_id and extract_kind_token(c.message)
+        }
+        candidates = [
+            c
+            for c in job_carriers
+            if c.instance_id
+            and not extract_kind_token(c.message)
+            and c.instance_id not in live_kinded_parents
+        ]
+        if candidates:
+            lane_ids: list[str] = []
+            for c in candidates:
+                if c.instance_id not in lane_ids:
+                    lane_ids.append(c.instance_id)
+            lane_ids = lane_ids[: int(limit)]
+            lane_id_set = set(lane_ids)
+            consumed_stmt = (
+                select(MessageQueue)
+                .where(
+                    MessageQueue.source.in_(
+                        [
+                            f"{_INTERNAL_AGENT_SOURCE}{iid}"
+                            for iid in lane_ids
+                        ]
+                    ),
+                    # "consumed" == the exact complement of the LIVE set
+                    or_(
+                        MessageQueue.status.is_(None),
+                        MessageQueue.status.not_in(MQ_LIVE_STATUSES),
+                    ),
+                    # NARROWING PRE-FILTER, NOT A RESOLVER: the grammar
+                    # (``extract_kind_token`` on the child's own final
+                    # non-empty line) decides every admitted row — a
+                    # valid carrier's final line IS ``kind=<token>``, so
+                    # this pre-filter can never exclude one, and it can
+                    # never admit a wrong kind.
+                    MessageQueue.content.like("%kind=%"),
+                )
+                .order_by(MessageQueue.enqueued_at.asc())
+                .limit(int(limit))
+            )
+            kind_by_lane: dict[str, str] = {}
+            for row in session.exec(consumed_stmt):
+                parent = _lane_id_from_child_source(row.source, lane_id_set)
+                if parent is None or parent in kind_by_lane:
+                    continue
+                kind = extract_kind_token(row.content)
+                if kind:
+                    kind_by_lane[parent] = kind
+            if kind_by_lane:
+                # ONLY the candidate lanes carry the hint: a sibling job
+                # row that names the SAME instance but DOES carry its own
+                # token keeps its own name (condition (i) is per lane).
+                candidate_ids = {c.carrier_id for c in candidates}
+                carriers = [
+                    replace(c, kind_hint=kind_by_lane[c.instance_id])
+                    if (
+                        c.source_table == "job_queue_items"
+                        and c.carrier_id in candidate_ids
+                        and c.instance_id in kind_by_lane
+                    )
+                    else c
+                    for c in carriers
+                ]
     return carriers
 
 
