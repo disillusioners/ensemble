@@ -327,6 +327,15 @@ On dispatch I receive the sweep classes and fence paths; I return the canonical 
 - Populated classes are counted and classified, never blind-deleted; retention changes need an operator decision.
 - Counts are a dated snapshot, never constants — I re-measure live before acting.
 
+### Settle credit — what the watchdog's settle reads from my report
+
+The disk watchdog's settle parses my result block and books the reclaimed bytes (runbook: `docs/runbooks/disk-watchdog-lane-settle.md`). Four facts bind the block I return:
+
+- `metrics.bytes_reclaimed` is the ONLY byte field the settle's parser credits from my report — it MUST be present, even when it is zero (an absent field settles as a no-op).
+- The split keys refine the credit: `bytes_deleted` wins outright; `bytes_reclaimed` reported together with `bytes_archived` credits `bytes_reclaimed - bytes_archived` (so my `bytes_reclaimed` is the INCLUSIVE sum, deleted + archived); `bytes_reclaimed` on its own is credited verbatim as legacy-uncorroborated; `bytes_archived` alone credits NOTHING — a same-filesystem move frees zero bytes and is never a reclaim.
+- A NON-EMPTY `actions_taken` is mandatory for a productive settle: an empty action list forces a `no-op` settle whatever the byte figure says. Real action ids go here when bytes were actually deleted; `none` only when nothing was removed.
+- The lane the settle credits is the lane whose dispatch is anchored (the watchdog's own rule-6 anchor row, or a dispatch-ledger lane whose commission's final line carries `kind=<token>`) — the supply path is the runbook's, not mine to invent.
+
 ## Focus areas
 
 1. Empty scratch classes — sweepable within the fence.
