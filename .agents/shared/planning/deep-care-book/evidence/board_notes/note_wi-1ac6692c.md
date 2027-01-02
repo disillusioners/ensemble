@@ -1,0 +1,19 @@
+**DEEP CARE BOOK — CHAPTERS: THE DESIGN, THE ARTIFACT, THE SLOT (2027-01-02).** This is the LINK note on the Emperor's chapter card: what the design IS, WHERE the artifact lands, WHICH SLOT it takes. Lane scope: DESIGN AND SCHEMA AMENDMENT ONLY — no runtime code was written, no migration was run, no flag was armed, nothing was staged, promoted, tagged or merged to origin/latest.
+
+**THE DESIGN — ONE new table, `deep_care_chapters`, added to the Deep Care Book's SINGLE migration file** (the plan's 2.2 one-file `create_deep_care_tables`). ⇒ The chapter table exists from the book's FIRST table and is NEVER retrofitted by a later migration; a follow-on file would be a contract-phase migration for a table the book never shipped. Columns, exactly eight: id, name, begin_version, end_version, opened_at, opened_by, closed_at, closed_by. A chapter is OPEN exactly when `end_version` IS NULL (no status column — the row already carries the fact). The only permitted mutation: INSERT once at open, UPDATE once at close (the close writes only end_version, closed_at, closed_by); no delete path.
+
+**THE FENCE — a chapter is created ONLY by the human.** NO verb of the agent write tool `deep_care_write` may create or close a chapter; the plan's op enum stays exactly its four verbs (record_entry, record_decision, open_problem, close_problem). The ONLY write path is an OPERATOR-AUTHENTICATED REST ROUTE in the house's operator family, gated by a PROPOSED new scope `deep_care:write` (a front-door decision, still OPEN). The begin and end versions are SERVER-STAMPED from the running release version; the actor (opened_by / closed_by) is SERVER-STAMPED from the authenticated human principal; a client may supply NEITHER. An agent may READ a chapter and answer "what did we do in this chapter" but may never create or close one.
+
+**WHERE THE ARTIFACT LANDS.** The amendment: `.agents/shared/planning/deep-care-book/CHAPTERS-AMENDMENT.md`. The machine-readable DDL spec fragment: `.agents/shared/planning/deep-care-book/chapters_ddl.fragment.sql` — NOT a migration, never applied standalone; the implementation lane carries it VERBATIM into the book's ONE migration file. The measurement receipts: under `.agents/shared/planning/deep-care-book/evidence/`. Branch: `feature/deep-care-book-chapters-amendment`.
+
+**THE SLOT.** This lands in the SAME cut as the book's FIRST IMPLEMENTATION — the plan's cut (the plan's 7 cut scope is named v0.33.7; the card title is create-only and the card's dated slot notes carry the cut forward, the latest naming v0.33.10) — because the chapter table is inside the book's ONE migration file. ⇒ NOT a follow-on migration and NOT a second cut. The implementation lane picks the migration version prefix at cut time; it must be lexicographically after the then-current maximum (measured at the pinned tip the maximum is 20270102_120000_add_board_quick_ref_columns.sql).
+
+**THIS LANE'S SCOPE, STATED PLAINLY.** DESIGN AND SCHEMA AMENDMENT ONLY. The amendment EXTENDS the ratified plan; it does NOT contradict it.
+
+**OPEN ITEMS RAISED FOR THE FRONT DOOR.**
+1. Scope choice: a NEW `deep_care:write` versus REUSING `settings:write`.
+2. Bearer lane: a minted bearer token could otherwise open a chapter — refuse the bearer auth_method, or set a mint policy.
+3. Change-span surface: the book stores the two version ANCHORS; assembling the between-versions change list belongs to the release lane's changelog and git, and the release journal is measured stale on this host (the live journal's current pointer is v0.33.17 while the tree is at 0.33.20).
+4. Ratify the ONE column beyond the card's literal list: `closed_by`.
+5. Chapter-span index support.
+6. Guideline home `docs/guidelines/guideline-deep-care-chapters.md` — owed, NOT written by this lane.
