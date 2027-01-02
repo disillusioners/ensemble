@@ -2,7 +2,7 @@
 
 - Commission: disk-watchdog in-flight census liveness + kind durability fix (CODE-ONLY, no release).
 - Base (pinned by the commission): `origin/latest` = `e42b189fed60d2a3ef465ab06fad11683168726a`.
-- **Integration branch: `fix/watchdog-census-liveness` @ `139d5961e3d710b78526c1237ac7113c55d36137`** — the merged result is landed HERE (not as three floating module branches). Pushed as `git push origin fix/watchdog-census-liveness` ONLY — no `origin/latest`, no tag.
+- **Integration branch: `fix/watchdog-census-liveness`** — the merged code tip is `139d5961e3d710b78526c1237ac7113c55d36137`; the HANDOFF commit sits directly on top of it (it adds only this file). The merged result is landed HERE (not as three floating module branches). Pushed as `git push origin fix/watchdog-census-liveness` ONLY — no `origin/latest`, no tag.
 - Module branches (merge order, each `merge --no-ff`, disjoint files, zero conflicts):
   1. `fix/watchdog-census-liveness-m1` @ `92fa6a82c` → merge `e703ee7d9`
   2. `fix/watchdog-census-liveness-m2` @ `07183cffd` → merge `940f7532c`
