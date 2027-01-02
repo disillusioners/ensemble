@@ -869,48 +869,6 @@ def test_empty_read_is_ok_shaped_only_when_the_read_succeeded(engine):
 # in-flight census liveness + kind durability fix). Appended only.
 # ════════════════════════════════════════════════════════════════════════
 
-import uuid as _uuid
-
-
-def _seed_terminal_live_lane(engine, *, admission_state, instance_status,
-                            message, child_status="completed",
-                            child_content="run the lane\nkind=disk-cleanup",
-                            own_token=True):
-    """Helper: one job row + one instance + one consumed child dispatch."""
-    from sqlmodel import Session
-
-    from daemon.repositories.instance.models import Instance
-    from daemon.repositories.job_queue.models import JobItem
-    from daemon.repositories.message_queue.models import MessageQueue
-
-    lane_id = str(_uuid.uuid4())
-    child_instance_id = str(_uuid.uuid4())
-    msg_id = str(_uuid.uuid4())
-    with Session(engine) as session:
-        session.add(JobItem(
-            job_id=lane_id,
-            agent_id="maintenancer",
-            agent_dir="/agents/maintenancer",
-            instance_id=lane_id,
-            message=message,
-            admission_state=admission_state,
-        ))
-        session.add(Instance(
-            instance_id=lane_id,
-            agent_id="maintenancer",
-            agent_dir="/agents/maintenancer",
-            status=instance_status,
-        ))
-        session.add(MessageQueue(
-            message_id=msg_id,
-            instance_id=child_instance_id,
-            content=child_content,
-            source=f"internal_agent:{lane_id}",
-            status=child_status,
-        ))
-        session.commit()
-    return lane_id
-
 
 # ── (a) TERMINAL RECEIPT + LIVE INSTANCE + KIND TOKEN PRESENT ──────────
 
@@ -1076,7 +1034,18 @@ def test_classification_raises_still_degraded(engine, monkeypatch):
 
 
 def test_measured_case_consumed_child_carries_kind(engine):
-    """(e1) consumed child carries the kind for an active lane."""
+    """(e1) consumed child carries the kind for an active lane.
+
+    FRAMING (the missing fence): the kind-durability half of this
+    commission is NOT "load-bearing hardening" — it is THE MISSING FENCE.
+    Rule 3 AND rule 6 are BOTH blind to a dispatched reclaim lane whose
+    commission carried no token: ``latest_reclaim_lane_anchor`` requires
+    ``admission_state IN ('done','dead')`` AND ``message LIKE '%kind=%'``,
+    and the watchdog's own anchor table's newest row is 2026-12-25 because
+    an ari-dispatched lane writes no anchor. A lane whose own message
+    carries no token but whose consumed child does must still be NAMED by
+    the census, or rule 3 and rule 6 both miss it.
+    """
     import uuid
 
     from sqlmodel import Session
@@ -1216,6 +1185,187 @@ def test_measured_case_terminal_dead_not_counted(engine):
         session.commit()
 
     carriers = storage.census_live_kind_rows(engine)
+    got = classify_census_carriers(carriers)
+    assert got.counts == {}
+
+    fences = Fences(engine, _cfg())
+    ok, view = fences.check_census("disk-cleanup")
+    assert ok is True
+
+
+# ── ADDED TEST 1 — THE BACKSTOP'S EXACT SHAPE ───────────────────────────
+
+
+def test_backstop_shape_a_consumed_receipt_lane_is_still_named(engine):
+    """A dispatch whose final line carries ``kind=disk-cleanup`` and whose
+    receipt has since been CONSUMED is STILL COUNTED as an in-flight lane
+    of that kind — the census must be able to name a lane whose receipt
+    is gone.
+
+    FRAMING (the missing fence): the kind-durability half of this
+    commission is NOT "load-bearing hardening" — it is THE MISSING FENCE.
+    Rule 3 AND rule 6 are BOTH blind to a dispatched reclaim lane whose
+    commission carried no token: ``latest_reclaim_lane_anchor`` requires
+    ``admission_state IN ('done','dead')`` AND ``message LIKE '%kind=%'``,
+    and the watchdog's own anchor table's newest row is 2026-12-25 because
+    an ari-dispatched lane writes no anchor. A lane whose receipt is
+    consumed (terminal) but whose instance is still live must therefore
+    still be NAMED by the census, or rule 3 and rule 6 both miss it.
+    """
+    import uuid
+
+    from sqlmodel import Session
+
+    from daemon.repositories.instance.models import Instance
+    from daemon.repositories.job_queue.models import JobItem
+    from daemon.repositories.message_queue.models import MessageQueue
+    from daemon.services.disk_watchdog import storage
+    from daemon.services.disk_watchdog.fences import Fences, classify_census_carriers
+
+    lane_id = str(uuid.uuid4())
+    child_instance_id = str(uuid.uuid4())
+    msg_id = str(uuid.uuid4())
+    with Session(engine) as session:
+        session.add(JobItem(
+            job_id=lane_id,
+            agent_id="maintenancer",
+            agent_dir="/agents/maintenancer",
+            instance_id=lane_id,
+            message="DISK RECLAIM — class-d, ONE fenced lane. Report the manifest path.",
+            admission_state="done",
+        ))
+        session.add(Instance(
+            instance_id=lane_id,
+            agent_id="maintenancer",
+            agent_dir="/agents/maintenancer",
+            status="running",
+        ))
+        session.add(MessageQueue(
+            message_id=msg_id,
+            instance_id=child_instance_id,
+            content="run the lane\nkind=disk-cleanup",
+            source=f"internal_agent:{lane_id}",
+            status="completed",
+        ))
+        session.commit()
+
+    carriers = storage.census_live_kind_rows(engine)
+    got = classify_census_carriers(carriers)
+    assert got.counts == {"disk-cleanup": 1}
+
+    fences = Fences(engine, _cfg())
+    ok, view = fences.check_census("disk-cleanup")
+    assert ok is False
+    assert view["same_kind_live"] == 1
+    assert view["measurement"] == "ok"
+
+
+def test_backstop_shape_a_same_lane_with_dead_instance_is_not_counted(engine):
+    """Negative twin: the same consumed-receipt lane with a DEAD instance
+    is NOT counted (a census that counts dead rows is a watchdog that
+    never dispatches again)."""
+    import uuid
+
+    from sqlmodel import Session
+
+    from daemon.repositories.instance.models import Instance
+    from daemon.repositories.job_queue.models import JobItem
+    from daemon.repositories.message_queue.models import MessageQueue
+    from daemon.services.disk_watchdog import storage
+    from daemon.services.disk_watchdog.fences import Fences, classify_census_carriers
+
+    lane_id = str(uuid.uuid4())
+    child_instance_id = str(uuid.uuid4())
+    msg_id = str(uuid.uuid4())
+    with Session(engine) as session:
+        session.add(JobItem(
+            job_id=lane_id,
+            agent_id="maintenancer",
+            agent_dir="/agents/maintenancer",
+            instance_id=lane_id,
+            message="DISK RECLAIM — class-d, ONE fenced lane. Report the manifest path.",
+            admission_state="done",
+        ))
+        session.add(Instance(
+            instance_id=lane_id,
+            agent_id="maintenancer",
+            agent_dir="/agents/maintenancer",
+            status="completed",
+        ))
+        session.add(MessageQueue(
+            message_id=msg_id,
+            instance_id=child_instance_id,
+            content="run the lane\nkind=disk-cleanup",
+            source=f"internal_agent:{lane_id}",
+            status="completed",
+        ))
+        session.commit()
+
+    carriers = storage.census_live_kind_rows(engine)
+    got = classify_census_carriers(carriers)
+    assert got.counts == {}
+
+    fences = Fences(engine, _cfg())
+    ok, view = fences.check_census("disk-cleanup")
+    assert ok is True
+
+
+# ── ADDED TEST 2 — MUTANT-SENSITIVE NEGATIVE ────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "bad_text",
+    [
+        # (i) MID-TEXT: token appears mid-sentence, not on its own final line
+        "run the lane\nplease use kind=disk-cleanup for this pass",
+        # (ii) BACKTICKED: token wrapped in backticks on the final line
+        "the final line: `kind=disk-cleanup`.",
+        # (iii) AMENDMENT FINAL: final non-empty line is an amendment, not the token
+        "kind=disk-cleanup\nAMENDMENT: use worktree-reclaim instead",
+    ],
+)
+def test_consumed_child_nonfinal_token_does_not_name_lane(engine, bad_text):
+    """A consumed child whose text mentions ``kind=disk-cleanup`` but NOT on
+    its final non-empty line MUST NOT name the lane."""
+    import uuid
+
+    from sqlmodel import Session
+
+    from daemon.repositories.instance.models import Instance
+    from daemon.repositories.job_queue.models import JobItem
+    from daemon.repositories.message_queue.models import MessageQueue
+    from daemon.services.disk_watchdog import storage
+    from daemon.services.disk_watchdog.fences import Fences, classify_census_carriers
+
+    lane_id = str(uuid.uuid4())
+    child_instance_id = str(uuid.uuid4())
+    msg_id = str(uuid.uuid4())
+    with Session(engine) as session:
+        session.add(JobItem(
+            job_id=lane_id,
+            agent_id="maintenancer",
+            agent_dir="/agents/maintenancer",
+            instance_id=lane_id,
+            message="DISK RECLAIM — class-d, ONE fenced lane. Report the manifest path.",
+            admission_state="done",
+        ))
+        session.add(Instance(
+            instance_id=lane_id,
+            agent_id="maintenancer",
+            agent_dir="/agents/maintenancer",
+            status="running",
+        ))
+        session.add(MessageQueue(
+            message_id=msg_id,
+            instance_id=child_instance_id,
+            content=bad_text,
+            source=f"internal_agent:{lane_id}",
+            status="completed",
+        ))
+        session.commit()
+
+    carriers = storage.census_live_kind_rows(engine)
+    assert any(c.source_table == "job_queue_items" for c in carriers)
     got = classify_census_carriers(carriers)
     assert got.counts == {}
 
