@@ -1204,3 +1204,83 @@ class TestQuickRefFields:
                     quick_ref_instance_id=bad,
                     author_instance="i",
                 )
+
+    def test_both_keys_are_emitted_on_every_item_even_when_unset(self, service):
+        """``_row_to_item`` emits BOTH keys on EVERY item — ``None``
+        when unset — so ``board_list`` and ``board_get`` return them for
+        free."""
+        service.create_item(title="a", created_by_instance="i")
+        listed = service.list_items()["items"][0]
+        assert "quick_ref_job_id" in listed
+        assert "quick_ref_instance_id" in listed
+        assert listed["quick_ref_job_id"] is None
+        assert listed["quick_ref_instance_id"] is None
+        fetched = service.get_item(item_id=listed["id"])
+        assert fetched["quick_ref_job_id"] is None
+        assert fetched["quick_ref_instance_id"] is None
+
+    def test_the_length_bound_is_measured_on_the_stripped_value(self, service):
+        """The 128-character bound applies to the STRIPPED value — the
+        surrounding whitespace never counts against it."""
+        item = service.create_item(
+            title="a",
+            quick_ref_job_id="  " + "j" * 128 + "  ",
+            created_by_instance="i",
+        )
+        assert item["quick_ref_job_id"] == "j" * 128
+        with pytest.raises(BoardValidationError):
+            service.create_item(
+                title="a",
+                quick_ref_job_id="  " + "j" * 129 + "  ",
+                created_by_instance="i",
+            )
+
+    def test_a_no_op_update_does_not_bump_updated_at(self, service):
+        """``updated_at`` is bumped ONLY on a real value change — a
+        no-op update never bumps it."""
+        item = service.create_item(
+            title="a", quick_ref_job_id="job-1", created_by_instance="i"
+        )
+        result = service.update_item(item_id=item["id"], author_instance="i")
+        assert result["updated_at"] == item["updated_at"]
+
+    def test_a_same_value_update_does_not_bump_updated_at(self, service):
+        """Setting a pointer to the value it already carries is NOT a
+        change — ``updated_at`` stays put."""
+        item = service.create_item(
+            title="a",
+            quick_ref_job_id="job-1",
+            quick_ref_instance_id="inst-1",
+            created_by_instance="i",
+        )
+        result = service.update_item(
+            item_id=item["id"],
+            quick_ref_job_id="job-1",
+            quick_ref_instance_id="inst-1",
+            author_instance="i",
+        )
+        assert result["updated_at"] == item["updated_at"]
+
+    def test_clearing_an_already_null_pointer_does_not_bump_updated_at(self, service):
+        """Clearing a pointer that is ALREADY null is NOT a change."""
+        item = service.create_item(title="a", created_by_instance="i")
+        result = service.update_item(
+            item_id=item["id"],
+            quick_ref_job_id="",
+            quick_ref_instance_id="",
+            author_instance="i",
+        )
+        assert result["updated_at"] == item["updated_at"]
+        assert result["quick_ref_job_id"] is None
+        assert result["quick_ref_instance_id"] is None
+
+    def test_a_real_value_change_bumps_updated_at(self, service):
+        """A real SET is a change — ``updated_at`` moves."""
+        item = service.create_item(title="a", created_by_instance="i")
+        result = service.update_item(
+            item_id=item["id"],
+            quick_ref_job_id="job-1",
+            quick_ref_instance_id="inst-1",
+            author_instance="i",
+        )
+        assert result["updated_at"] > item["updated_at"]
