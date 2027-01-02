@@ -3337,14 +3337,7 @@ def decide_reclaim_eligibility(
     clean: bool | None = None,
     protected: bool = False,
     held: bool = False,
-    held_by_name: bool = False,
-    is_held: bool = False,
-    hold: bool = False,
-    held_by_marker: bool = False,
     hold_contents: "Sequence[str] | None" = None,
-    hold_paths: "Sequence[str] | None" = None,
-    held_paths: "Sequence[str] | None" = None,
-    excluded_paths: "Sequence[str] | None" = None,
 ) -> ReclaimDecision:
     """Assemble the per-candidate reclaim verdict.
 
@@ -3385,27 +3378,15 @@ def decide_reclaim_eligibility(
         blockers.append("protected:path_is_in_the_protected_set")
 
     # STANDING RECLAIM HOLD — a candidate named by a hold marker is never
-    # eligible.  Fail closed: any signal (explicit flag, hold contents, or a
-    # path set) blocks the candidate.
-    held_flag = bool(held or held_by_name or is_held or hold or held_by_marker)
-    _hc = hold_contents
-    if _hc is None and hold_paths is None and held_paths is None and excluded_paths is None and not held_flag:
+    # eligible.  The hold arrives as an injected input (hold_contents); the
+    # core never reads the filesystem itself.
+    held_flag = bool(held)
+    if hold_contents is not None and not held_flag:
         try:
-            _hc = collect_hold_contents(collect_hold_files([], []))
-        except Exception:
-            _hc = []
-    if _hc is not None and not held_flag:
-        try:
-            if is_held_by_name(candidate, _hc):
+            if is_held_by_name(candidate, hold_contents):
                 held_flag = True
         except Exception:
             held_flag = True
-    for _set in (hold_paths, held_paths, excluded_paths):
-        if _set is not None and not held_flag:
-            for _p in _set:
-                if _p == candidate or str(_p).rstrip("/") == str(candidate).rstrip("/"):
-                    held_flag = True
-                    break
     if held_flag:
         blockers.append("held-by-name")
 
@@ -4456,12 +4437,7 @@ def summarise_census(
     *,
     path_column: str = "path",
     bytes_column: str = "bytes_apparent",
-    held_paths = None,
-    excluded_paths = None,
     hold_contents = None,
-    hold_files = None,
-    hold_dirs = None,
-    exclude_held: bool = True,
 ) -> CensusSummary:
     """Sum a census by path, counting each path ONCE.
 
@@ -4476,35 +4452,11 @@ def summarise_census(
         return CensusSummary()
 
     held_set: set[str] = set()
-    if held_paths is not None:
-        for _p in held_paths:
-            held_set.add(str(_p).rstrip("/"))
-    if excluded_paths is not None:
-        for _p in excluded_paths:
-            held_set.add(str(_p).rstrip("/"))
     if hold_contents is not None:
-        for _c in (hold_contents if not isinstance(hold_contents, str) else [hold_contents]):
+        _contents = hold_contents if not isinstance(hold_contents, str) else [hold_contents]
+        for _c in _contents:
             for _hp in extract_held_paths(_c):
                 held_set.add(str(_hp).rstrip("/"))
-    if hold_files is not None or hold_dirs is not None:
-        for _f in collect_hold_files(hold_files or [], hold_dirs or []):
-            try:
-                with open(_f, "r", encoding="utf-8", errors="replace") as _fh:
-                    for _hp in extract_held_paths(_fh.read()):
-                        held_set.add(str(_hp).rstrip("/"))
-            except OSError:
-                continue
-    if exclude_held and not held_set:
-        try:
-            for _f in collect_hold_files([], []):
-                try:
-                    with open(_f, "r", encoding="utf-8", errors="replace") as _fh:
-                        for _hp in extract_held_paths(_fh.read()):
-                            held_set.add(str(_hp).rstrip("/"))
-                except OSError:
-                    continue
-        except Exception:
-            pass
 
     per_path: dict[str, int] = {}
     unfiltered = 0

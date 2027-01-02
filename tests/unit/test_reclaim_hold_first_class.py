@@ -5,10 +5,8 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
-import tempfile
+import time
 from pathlib import Path
-
-import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "maintenance" / "disk_class_tmp_unattended.py"
@@ -56,15 +54,12 @@ def test_unattended_blocks_marker_named_path(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "_default_hold_dir", lambda: str(holds))
     root = tmp_path / "root"
     root.mkdir(exist_ok=True)
-    # make candidate old enough
-    import time
     t = time.time() - 5 * 86400
     for dp, _, fns in os.walk(cand):
         os.utime(dp, (t, t))
         for fn in fns:
             os.utime(os.path.join(dp, fn), (t, t))
     os.utime(cand, (t, t))
-    # run via run_mod-like direct main with census injection
     census = tmp_path / "census.txt"
     census.write_text("")
     import io
@@ -97,27 +92,22 @@ def test_eligibility_is_held_by_name():
 
 
 def test_eligibility_decide_blocks_held():
-    import dataclasses
     reg = elig.RegistrationResolution(requested="/tmp/tree", normalised="/tmp/tree", verdict=elig.REGISTRATION_UNREGISTERED, reason="x")
+    contents = ["held path: /tmp/tree\n"]
     d = elig.decide_reclaim_eligibility("/tmp/tree", registration=reg, held=True)
     assert d.reclaimable is False
-    assert "held-by-name" in d.blockers
-    # hold_contents path
-    d2 = elig.decide_reclaim_eligibility("/tmp/tree", registration=reg, hold_contents=["held path: /tmp/tree\n"])
+    assert d.blockers == ("held-by-name",)
+    d2 = elig.decide_reclaim_eligibility("/tmp/tree", registration=reg, hold_contents=contents)
     assert d2.reclaimable is False
-    assert "held-by-name" in d2.blockers
+    assert d2.blockers == ("held-by-name",)
 
 
-def test_summarise_census_excludes_held_mass(tmp_path):
-    # build manifest table
+def test_summarise_census_excludes_held_mass():
     rows = [
         ("/tmp/held", "100"),
         ("/tmp/free", "50"),
     ]
-    try:
-        t = elig.ManifestTable(rows=tuple(rows), header=("path", "bytes_apparent"), column_index={"path": 0, "bytes_apparent": 1})
-    except Exception:
-        if t is None:
-            pytest.skip("ManifestTable construction unknown")
-    summary = elig.summarise_census(t, held_paths=["/tmp/held"])
+    t = elig.ManifestTable(rows=tuple(rows), header=("path", "bytes_apparent"), column_index={"path": 0, "bytes_apparent": 1})
+    contents = ["held path: /tmp/held\n"]
+    summary = elig.summarise_census(t, hold_contents=contents)
     assert summary.deduped_sum_bytes == 50
