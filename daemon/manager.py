@@ -11930,6 +11930,22 @@ class InstanceManager:
                 "source_tier TEXT NOT NULL DEFAULT 'agent' "
                 "CHECK (source_tier IN ('agent', 'curated'))"
             ),
+            # board-quick-ref-ids (2027-01-02): board_items quick-ref
+            # columns — OPAQUE pointers to the RUNNING job/instance the
+            # item describes (NOT a second linked-job list). NULL means no
+            # running item is attached. Fresh PG databases get them from
+            # SQLModel.metadata.create_all() via the BoardItem SQLModel
+            # declaration at daemon/models/board.py; existing databases
+            # need the ADD COLUMN here. SQLite counterpart:
+            # daemon/migrations/versions/20270102_120000_add_board_quick_ref_columns.sql
+            (
+                "ALTER TABLE board_items ADD COLUMN IF NOT EXISTS "
+                "quick_ref_job_id TEXT"
+            ),
+            (
+                "ALTER TABLE board_items ADD COLUMN IF NOT EXISTS "
+                "quick_ref_instance_id TEXT"
+            ),
         ]
         with self._engine.begin() as conn:
             for stmt in statements:
