@@ -87,6 +87,15 @@ def insert_anchor(engine: Any, row: Any) -> int | None:
     THE RULE-6 ANCHOR: bound to the dispatch moment by the caller —
     on dispatch failure the caller MUST ``void_anchor`` so no live
     anchor survives a failed dispatch.
+
+    Authorised-lane writers: the watchdog's own dispatch writes this row
+    via ``Fences.record_anchor`` (+ ``update_anchor_lane_ref`` stamp).
+    A lane dispatched ANY other way (front door, another Ari, a system
+    wake) has its anchor supplied through
+    ``actuation.anchor_external_lane`` — the documented entry point that
+    composes THIS insert with the actuation kind vocabulary. Without a
+    row, the settle still finds the lane through the dispatch ledger
+    (:func:`latest_dispatch_ledger_anchor`).
     """
     from sqlmodel import Session
 
@@ -823,6 +832,55 @@ def latest_reclaim_lane_anchor(
         )
         raise
     return None
+
+
+def latest_dispatch_ledger_anchor(
+    engine: Any,
+    population: str,
+    *,
+    kinds: Any,
+    window_s: int,
+) -> Any | None:
+    """The newest TERMINAL ledger row across the actuation kind vocabulary.
+
+    The SETTLE-side twin of :func:`latest_reclaim_lane_anchor` (which
+    stays the FENCE-side read and is composed here per kind, never
+    duplicated): a lane dispatched by any OTHER dispatcher (front door,
+    another Ari, a system wake) writes no anchor row, so the settle's
+    ``latest_anchor`` read returns None and the lane's freed bytes are
+    booked as nothing (the NULL WRITER). This read makes such a lane
+    discoverable for CREDENCE: it walks ``kinds`` (the caller passes the
+    actuation vocabulary — ``KIND_TARGET_AGENT``'s keys), keeps the
+    newest matching row by ``(created_at, job_id)`` (the same
+    newest-then-id tie-break idiom as the rule-6 ``latest_anchor`` read)
+    and returns it, or ``None`` when no kind has a match.
+
+    Window + filters are exactly :func:`latest_reclaim_lane_anchor`'s
+    (TERMINAL ``done``/``dead``, not soft-deleted, ``kind=`` LIKE
+    pre-filter, exact ``kind=`` token on the final line, ``created_at``
+    within ``window_s``).
+
+    Failure posture: the per-kind read re-raises on failure and this
+    wrapper PROPAGATES it (fail-closed — settling the WRONG lane as
+    "latest" is worse than settling none); the service caller owns the
+    containment and retries next tick. Returns ``None`` ONLY when there
+    is genuinely no matching row.
+    """
+    best: Any | None = None
+    best_key: tuple[str, str] | None = None
+    for kind in kinds:
+        row = latest_reclaim_lane_anchor(
+            engine, population, kind=kind, window_s=window_s
+        )
+        if row is None:
+            continue
+        key = (
+            str(getattr(row, "created_at", "") or ""),
+            str(getattr(row, "job_id", "") or ""),
+        )
+        if best_key is None or key > best_key:
+            best, best_key = row, key
+    return best
 
 
 def read_lane_state(engine: Any, population: str) -> Any | None:

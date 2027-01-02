@@ -41,15 +41,30 @@ import os
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any, Callable
 
 from . import lane_state, liveness, stage_tree_leg, storage
-from .actuation import Actuator
+from .actuation import ANCHOR_KINDS, Actuator
 from .alerts import Alerter, STALE_GAP_FACTOR
 from .config import WatchdogConfig, resolve_watchdog_config
 from .evaluator import KIND_STAGE_TREE, Evaluator, ReclaimVerdict
-from .fences import LANE_STALL_S, LANE_WINDOW_S, POST_VOID_BACKOFF_S, Fences
+from .fences import (
+    LANE_STALL_S,
+    LANE_WINDOW_S,
+    POST_VOID_BACKOFF_S,
+    Fences,
+    extract_kind_token,
+)
 from .sampler import DiskSampler, Sample
+
+#: The kinds the settle's dispatch-ledger fallback searches when the
+#: watchdog's own anchor row is absent: EXACTLY the actuation anchor
+#: vocabulary (``ANCHOR_KINDS`` = the kinds the actuator can dispatch).
+#: A lane dispatched by another writer (front door, another Ari, a
+#: system wake) carries one of these tokens on its commission's final
+#: line and becomes discoverable for credence.
+_SETTLE_LEDGER_KINDS: tuple[str, ...] = tuple(ANCHOR_KINDS)
 
 #: MEMBER #1 of the code-owned SYSTEM SCHEDULE registry — the disk
 #: cleanup backstop's definition (its label, system key, condition and
@@ -1423,6 +1438,63 @@ class DiskWatchdogService:
             )
         )
 
+    def _dispatch_ledger_anchor_fallback(self) -> Any | None:
+        """The settle's SECOND anchor source: the dispatch ledger.
+
+        THE NULL WRITER, closed on the credence side. The settle is
+        anchor-gated: ``_check_lane_outcome`` reads
+        ``storage.latest_anchor`` (the watchdog's OWN anchor table) and
+        takes the anchor's ``lane_ref`` — a row only the watchdog's
+        internal dispatch writes (the actuation rule-6 reservation). A
+        lane dispatched ANY other way (front door, another Ari, a system
+        wake) freed real gigabytes that the ledger booked as nothing.
+
+        This fallback reads the DISPATCH LEDGER instead —
+        ``storage.latest_dispatch_ledger_anchor`` over ``_SETTLE_LEDGER_KINDS``
+        (exactly the actuation vocabulary), the same TERMINAL + in-window
+        + final-line ``kind=`` contract the rule-6 fence already trusts —
+        and returns a LIGHTWEIGHT anchor VIEW (never a row write):
+        ``id=None`` (there is no anchor row to void — the failed-lane
+        branch skips the void), ``kind`` from the row's own token,
+        ``lane_ref`` = the job id, ``dispatched_at`` = the row's
+        ``created_at`` (leader ruling 3: the DISPATCH moment, never a
+        terminal time — the same stamp the fence's ledger read uses).
+
+        Failure posture: a ledger read failure is LOGGED and the settle
+        is SKIPPED this tick (fail-closed toward "no credence yet" — the
+        next tick retries; it is never read as a settled pass). Returns
+        None when no in-window ledger lane matches.
+        """
+        population = self.fences.population()
+        try:
+            row = storage.latest_dispatch_ledger_anchor(
+                self.engine,
+                population,
+                kinds=_SETTLE_LEDGER_KINDS,
+                window_s=LANE_WINDOW_S,
+            )
+        except Exception:  # noqa: BLE001 — the tick never dies here
+            logger.warning(
+                "[disk-watchdog] settle dispatch-ledger anchor read "
+                "failed — no credence this tick (retried next tick)",
+                exc_info=True,
+            )
+            return None
+        if row is None:
+            return None
+        kind = (
+            extract_kind_token(str(getattr(row, "message", "") or ""))
+            or ""
+        )
+        return SimpleNamespace(
+            id=None,
+            kind=kind,
+            lane_ref=str(getattr(row, "job_id", "") or ""),
+            dispatched_at=str(getattr(row, "created_at", "") or ""),
+            population=population,
+            anchor_source="dispatch-ledger",
+        )
+
     def _check_lane_outcome(self) -> None:
         """I2: a DEAD lane must never stay silent behind a 24 h anchor.
 
@@ -1435,6 +1507,17 @@ class DiskWatchdogService:
         block says it hard-stopped at STEP-0 (0 B, before the census)
         RELEASES the anchor via ``_settle_completed_lane``; an
         UNREADABLE row ⇒ UNKNOWN ⇒ alert (never assume success).
+
+        When the watchdog's own anchor table has NO row, the settle
+        falls back to the DISPATCH LEDGER
+        (:meth:`_dispatch_ledger_anchor_fallback`): a lane dispatched by
+        another writer (front door, another Ari, a system wake) writes
+        no anchor row, but its terminal job row — commission final line
+        ``kind=<token>`` — is discoverable, and the settle credits it
+        exactly like an anchored lane. The fence's own rule-6 gate
+        (``Fences.check_lane_window``) keeps its independent two-source
+        read; this fallback is the CREDENCE side only and never writes
+        an anchor row.
         """
         try:
             anchor = storage.latest_anchor(
@@ -1447,7 +1530,9 @@ class DiskWatchdogService:
             )
             return
         if anchor is None:
-            return
+            anchor = self._dispatch_ledger_anchor_fallback()
+            if anchor is None:
+                return
         lane_ref = str(getattr(anchor, "lane_ref", "") or "")
         if not lane_ref:
             return
@@ -1587,19 +1672,29 @@ class DiskWatchdogService:
                 )
             return
         error = self._lane_error_text(job, lane_ref)
+        anchor_id = getattr(anchor, "id", None)
         logger.error(
             "[disk-watchdog] reclaim lane %s TERMINAL %s (%s): %s — "
             "VOIDING the rule-6 anchor + refusing retries for %ss "
             "(post-void backoff)",
             lane_ref, state or "?", why or "?", error, POST_VOID_BACKOFF_S,
         )
-        try:
-            self.fences.void_anchor(int(getattr(anchor, "id")))
-        except Exception:  # noqa: BLE001 — the alert still fires
-            logger.exception(
-                "[disk-watchdog] lane-outcome anchor VOID failed "
-                "(anchor id=%s)", getattr(anchor, "id", None),
-            )
+        if anchor_id is not None:
+            try:
+                self.fences.void_anchor(int(anchor_id))
+            except Exception:  # noqa: BLE001 — the alert still fires
+                logger.exception(
+                    "[disk-watchdog] lane-outcome anchor VOID failed "
+                    "(anchor id=%s)", anchor_id,
+                )
+        # else: a dispatch-ledger anchor (no row) — nothing to void; the
+        # backoff below is still the failed lane's retry gate.
+        anchor_note = (
+            f"the rule-6 anchor (id={anchor_id}) was VOIDED"
+            if anchor_id is not None
+            else "no anchor row existed (dispatch-ledger anchor — nothing "
+            "to void)"
+        )
         # K2: the void clears the spurious 24 h bar; THIS row is the
         # retry backoff (the anchor used to be the only one).
         try:
@@ -1627,8 +1722,8 @@ class DiskWatchdogService:
                 text=(
                     f"disk watchdog reclaim lane {lane_ref} TERMINAL "
                     f"(state={state}, reason={why or '?'}, error={error}) "
-                    "— the reclaim did NOT run; the rule-6 anchor was "
-                    f"VOIDED and a retry is refused for "
+                    "— the reclaim did NOT run; "
+                    f"{anchor_note} and a retry is refused for "
                     f"{POST_VOID_BACKOFF_S}s (post-void backoff) so the "
                     "disk problem is worked once, not every tick."
                 ),
@@ -1640,7 +1735,10 @@ class DiskWatchdogService:
                     "state": state,
                     "terminal_reason": why,
                     "error": error,
-                    "anchor_id": getattr(anchor, "id", None),
+                    "anchor_id": anchor_id,
+                    "anchor_source": getattr(
+                        anchor, "anchor_source", "anchor-row"
+                    ),
                     "backoff_s": POST_VOID_BACKOFF_S,
                 },
                 cfg=self.config,
