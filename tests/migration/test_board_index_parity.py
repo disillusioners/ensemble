@@ -30,7 +30,14 @@ Pins:
   the ``create_all`` call PRECEDES the ``run_pending_migrations()``
   call, because the ordering is a property of the boot path and must
   be pinned where it lives;
-* the migration declares EVERY column of every table;
+* the EFFECTIVE column set of every table — the CREATE ``.sql``
+  columns UNION the ALTER ``.sql`` ADD COLUMN columns. The two
+  quick-ref columns arrive through a SEPARATE ALTER migration (the
+  create file stays the record of the ORIGINAL board schema), so the
+  create file alone no longer describes the board. The union must
+  equal the expected set, the ALTER must declare EXACTLY the two
+  quick-ref columns, and the MODEL's columns must equal the same union
+  — so the union can never hide a typo or a stray column;
 * the composite PRIMARY KEY ``(item_id, tag)`` exists in both the
   model and the ``.sql``;
 * the ``-- DOWN`` section is present and drops the CHILD tables before
@@ -65,7 +72,18 @@ MIGRATION_SQL = (
     REPO_ROOT
     / "daemon/migrations/versions/20261020_060000_create_board_tables.sql"
 )
+#: The quick-ref columns arrive through a SEPARATE ALTER migration — the
+#: CREATE migration is NOT edited (the create file stays the record of
+#: the ORIGINAL board schema, the ALTER file is the record of the two
+#: columns added on top of it).
+QUICK_REF_MIGRATION_SQL = (
+    REPO_ROOT
+    / "daemon/migrations/versions/20270102_120000_add_board_quick_ref_columns.sql"
+)
 MANAGER_SOURCE = REPO_ROOT / "daemon" / "manager.py"
+
+#: The two columns the quick-ref ALTER migration adds to ``board_items``.
+QUICK_REF_COLUMNS = ("quick_ref_job_id", "quick_ref_instance_id")
 
 #: The six indexes of phase1-plan §4.1 — site (c).
 EXPECTED_INDEXES: dict[str, tuple[str, list[str]]] = {
@@ -84,6 +102,13 @@ EXPECTED_INDEXES: dict[str, tuple[str, list[str]]] = {
 }
 
 #: Every column of every table — site (c) for the column parity.
+#:
+#: ``board_items`` carries the two quick-ref columns as well: they are
+#: NOT in the CREATE ``.sql`` (that file is the record of the original
+#: board schema) — they arrive through the SEPARATE ALTER migration
+#: :data:`QUICK_REF_MIGRATION_SQL`. The EFFECTIVE column set of a table
+#: is therefore the CREATE columns UNION the ALTER ADD COLUMN columns,
+#: and the union is what this file pins.
 EXPECTED_COLUMNS: dict[str, list[str]] = {
     "board_items": [
         "id",
@@ -97,6 +122,8 @@ EXPECTED_COLUMNS: dict[str, list[str]] = {
         "created_by_instance",
         "created_at",
         "updated_at",
+        "quick_ref_job_id",
+        "quick_ref_instance_id",
     ],
     "board_notes": ["id", "item_id", "ts", "author_instance", "text"],
     "board_item_tags": ["item_id", "tag"],
@@ -126,6 +153,39 @@ def down_section(migration_text: str) -> str:
     return match.group(1)
 
 
+def _quick_ref_migration_text() -> str:
+    """The text of the quick-ref ALTER migration.
+
+    The file belongs to the schema module, so its ABSENCE is a FAILURE
+    of the test that needs it (never a silent skip) — the helper is
+    called from the test BODY so the missing source file is reported as
+    a failed test, not as a fixture-setup error.
+    """
+    if not QUICK_REF_MIGRATION_SQL.exists():
+        pytest.fail(
+            f"the quick-ref ALTER migration is missing: {QUICK_REF_MIGRATION_SQL}"
+        )
+    return QUICK_REF_MIGRATION_SQL.read_text(encoding="utf-8")
+
+
+def _quick_ref_up_section() -> str:
+    match = re.search(
+        r"--\s*UP\s*\n(.*?)(?=--\s*DOWN|$)",
+        _quick_ref_migration_text(),
+        re.DOTALL,
+    )
+    assert match, "the quick-ref migration has no -- UP section"
+    return match.group(1)
+
+
+def _quick_ref_down_section() -> str:
+    match = re.search(
+        r"--\s*DOWN\s*\n(.*?)$", _quick_ref_migration_text(), re.DOTALL
+    )
+    assert match, "the quick-ref migration has no -- DOWN section"
+    return match.group(1)
+
+
 def _sql_statements(section: str) -> list[str]:
     """Split a migration section the way the RUNNER does.
 
@@ -137,6 +197,73 @@ def _sql_statements(section: str) -> list[str]:
         line for line in section.splitlines() if not line.lstrip().startswith("--")
     )
     return [stmt.strip() for stmt in code.split(";") if stmt.strip()]
+
+
+def _create_table_columns(section: str, table: str) -> list[str]:
+    """The columns of ``table`` as declared by a ``CREATE TABLE``.
+
+    An empty list means the section declares no such table — the caller
+    asserts on that, so a renamed table can never read as "no columns".
+    """
+    for stmt in _sql_statements(section):
+        match = re.match(
+            r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+"
+            + re.escape(table)
+            + r"\s*\((.*)\)\s*$",
+            stmt,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if not match:
+            continue
+        body = match.group(1)
+        declared: list[str] = []
+        for line in body.splitlines():
+            line = line.strip().rstrip(",")
+            if not line or line.upper().startswith("PRIMARY KEY"):
+                continue
+            declared.append(line.split()[0])
+        return declared
+    return []
+
+
+def _alter_added_columns(section: str) -> list[tuple[str, str]]:
+    """Every ``(table, column)`` an ``ALTER TABLE ... ADD COLUMN`` adds.
+
+    The ``COLUMN`` keyword is optional in SQLite, and identifiers may
+    be quoted — both forms are accepted here. The ORDER is the order of
+    the statements in the file.
+    """
+    added: list[tuple[str, str]] = []
+    for stmt in _sql_statements(section):
+        match = re.match(
+            r"ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?[\"'`\[]?(\w+)[\"'`\]]?"
+            r"\s+ADD\s+(?:COLUMN\s+)?[\"'`\[]?(\w+)[\"'`\]]?",
+            stmt,
+            re.IGNORECASE,
+        )
+        if match:
+            added.append((match.group(1).lower(), match.group(2).lower()))
+    return added
+
+
+def _effective_columns(
+    up_section: str, quick_ref_up_section: str, table: str
+) -> list[str]:
+    """The EFFECTIVE column set of ``table``.
+
+    The CREATE ``.sql`` columns UNION the ALTER ``.sql`` ADD COLUMN
+    columns — the union is what the schema really carries once both
+    migrations have run.
+    """
+    create_columns = _create_table_columns(up_section, table)
+    alter_columns = [
+        column
+        for (altered_table, column) in _alter_added_columns(quick_ref_up_section)
+        if altered_table == table
+    ]
+    return create_columns + [
+        column for column in alter_columns if column not in create_columns
+    ]
 
 
 # ── site (a): the model __table_args__ ───────────────────────────────────
@@ -314,33 +441,76 @@ class TestMigrationSmoke:
 
 
 class TestColumnParity:
-    def test_the_migration_declares_every_column_of_every_table(
+    def test_the_effective_columns_are_the_create_union_the_alter(
         self, up_section: str
     ):
-        for table, columns in EXPECTED_COLUMNS.items():
-            body = None
-            for stmt in _sql_statements(up_section):
-                match = re.match(
-                    r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+"
-                    + re.escape(table)
-                    + r"\s*\((.*)\)\s*$",
-                    stmt,
-                    re.IGNORECASE | re.DOTALL,
-                )
-                if match:
-                    body = match.group(1)
-                    break
-            assert body is not None, f"no CREATE TABLE for {table}"
-            declared = []
-            for line in body.splitlines():
-                line = line.strip().rstrip(",")
-                if not line or line.upper().startswith("PRIMARY KEY"):
-                    continue
-                declared.append(line.split()[0])
-            assert declared == columns, (
-                f"{table} column drift — the .sql declares {declared}, "
-                f"the model declares {columns}"
+        """The EFFECTIVE column set of every table.
+
+        ``board_items`` gains its two quick-ref columns through the
+        SEPARATE ALTER migration, so the column set of the board is the
+        CREATE ``.sql`` columns UNION the ALTER ``.sql`` ADD COLUMN
+        columns. The union must equal the expected set exactly — no
+        extra column, no missing column, no duplicate.
+        """
+        quick_ref_up_section = _quick_ref_up_section()
+        for table, expected in EXPECTED_COLUMNS.items():
+            effective = _effective_columns(up_section, quick_ref_up_section, table)
+            assert effective, f"no CREATE TABLE for {table}"
+            assert set(effective) == set(expected), (
+                f"{table} column drift — the .sql files declare {effective}, "
+                f"the model declares {expected}"
             )
+            assert len(effective) == len(expected), (
+                f"{table} declares a duplicate column: {effective}"
+            )
+
+    def test_the_create_migration_keeps_its_own_column_list(
+        self, up_section: str
+    ):
+        """The CREATE ``.sql`` is NOT edited by the quick-ref change: it
+        still declares exactly the columns it declared before, in the
+        same order. The two quick-ref columns are the ALTER's business.
+        """
+        quick_ref_up_section = _quick_ref_up_section()
+        alter_columns = {
+            column
+            for (_table, column) in _alter_added_columns(quick_ref_up_section)
+        }
+        for table, expected in EXPECTED_COLUMNS.items():
+            create_columns = _create_table_columns(up_section, table)
+            assert create_columns, f"no CREATE TABLE for {table}"
+            assert create_columns == [
+                column for column in expected if column not in alter_columns
+            ], f"{table} column drift in the CREATE .sql: {create_columns}"
+
+    def test_the_alter_migration_declares_exactly_the_two_quick_ref_columns(
+        self
+    ):
+        """The ALTER ``.sql`` adds EXACTLY the two quick-ref columns to
+        ``board_items`` — no more, no less, so the union can never hide
+        a typo or a stray column.
+        """
+        added = _alter_added_columns(_quick_ref_up_section())
+        assert set(added) == {
+            ("board_items", column) for column in QUICK_REF_COLUMNS
+        }, f"the quick-ref ALTER declares {added}"
+        assert len(added) == len(QUICK_REF_COLUMNS), (
+            f"the quick-ref ALTER declares {added} — exactly "
+            f"{len(QUICK_REF_COLUMNS)} ADD COLUMN statements expected"
+        )
+
+    def test_the_model_columns_equal_the_effective_union(self):
+        """The MODEL is the canonical PG source: its columns must equal
+        the same effective union the two ``.sql`` files declare."""
+        model_columns = [column.name for column in BoardItem.__table__.columns]
+        expected = EXPECTED_COLUMNS["board_items"]
+        assert set(model_columns) == set(expected), (
+            f"the model declares {sorted(model_columns)}, the .sql files "
+            f"declare {sorted(expected)}"
+        )
+        assert len(model_columns) == len(expected), (
+            f"the model declares a duplicate column: {model_columns}"
+        )
 
     def test_the_composite_primary_key_exists_in_both(self, up_section: str):
         # Model side.

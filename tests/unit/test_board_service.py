@@ -30,6 +30,12 @@ Covers the phase1-plan §8 N5 matrix:
   re-created by the boot path and the rows survive a restart
 * ``create_all`` idempotency
 * write-lock concurrency — two threads appending notes produce BOTH rows
+* the quick-ref pair (``quick_ref_job_id`` / ``quick_ref_instance_id``)
+  — OPTIONAL pointers: create WITH them, create WITHOUT them (legal),
+  update WITH them, update with an EMPTY value (a silent CLEAR, never
+  an error), read-back through ``list_items`` AND ``get_item``, the
+  grow-only ``linked_job_ids`` list (the quick-ref fields never touch
+  it), and the 128-character / non-string validation envelope
 
 No HOME-derived or live-shaped path is resolved anywhere in this file:
 every fixture path comes from pytest's ``tmp_path``.
@@ -91,6 +97,11 @@ ITEM_FIELDS = {
     "created_by_instance",
     "created_at",
     "updated_at",
+    # The quick-ref pair (board-quick-ref): a nullable pointer to a job
+    # and to an instance, so an item can be jumped to quickly. Both are
+    # OPTIONAL and empty by default.
+    "quick_ref_job_id",
+    "quick_ref_instance_id",
 }
 
 
@@ -933,3 +944,343 @@ class TestGlobalNamespace:
         seen = leader.list_items()
         assert [i["id"] for i in seen["items"]] == [created["id"]]
         assert seen["items"][0]["created_by_instance"] == "inst-ari"
+
+
+# ── the quick-ref pair (board-quick-ref) ──────────────────────────────────
+
+
+class TestQuickRefFields:
+    """The two OPTIONAL quick-ref pointers of a board item.
+
+    ``quick_ref_job_id`` and ``quick_ref_instance_id`` are nullable
+    pointers: an item may carry a job id, an instance id, both or
+    neither. The rules pinned here:
+
+    * both are OPTIONAL — creating an item without them is LEGAL and
+      the item then carries them EMPTY;
+    * they are READ BACK through ``list_items`` and ``get_item`` like
+      every other field of the canonical item shape;
+    * an update with an EMPTY value CLEARS the pointer and NEVER
+      raises (unlike ``due_at``, whose empty string is a fail-closed
+      validation error);
+    * an update that does not mention them leaves them UNCHANGED;
+    * they NEVER touch ``linked_job_ids`` — that list only ever grows
+      through ``add_job_id`` and there is no unlink;
+    * a value longer than 128 characters, or a non-string value, is a
+      ``BoardValidationError`` (the house validation envelope).
+    """
+
+    def test_create_with_the_ids_stores_them(self, service):
+        item = service.create_item(
+            title="a",
+            quick_ref_job_id="job-1",
+            quick_ref_instance_id="inst-1",
+            created_by_instance="i",
+        )
+        assert item["quick_ref_job_id"] == "job-1"
+        assert item["quick_ref_instance_id"] == "inst-1"
+
+    def test_create_without_the_ids_is_legal_and_leaves_them_empty(self, service):
+        item = service.create_item(title="a", created_by_instance="i")
+        assert item["quick_ref_job_id"] is None
+        assert item["quick_ref_instance_id"] is None
+
+    def test_create_with_empty_ids_is_legal_and_leaves_them_empty(self, service):
+        item = service.create_item(
+            title="a",
+            quick_ref_job_id="",
+            quick_ref_instance_id="",
+            created_by_instance="i",
+        )
+        assert item["quick_ref_job_id"] is None
+        assert item["quick_ref_instance_id"] is None
+
+    def test_a_whitespace_only_pointer_is_empty_on_create(self, service):
+        """A WHITESPACE-ONLY pointer is EMPTY, not a value: on create it
+        is stored NULL (never a blank string)."""
+        item = service.create_item(
+            title="a",
+            quick_ref_job_id="   ",
+            quick_ref_instance_id="\t\n ",
+            created_by_instance="i",
+        )
+        assert item["quick_ref_job_id"] is None
+        assert item["quick_ref_instance_id"] is None
+        fetched = service.get_item(item_id=item["id"])
+        assert fetched["quick_ref_job_id"] is None
+        assert fetched["quick_ref_instance_id"] is None
+
+    def test_the_stored_value_is_stripped(self, service):
+        """The pointer is stored STRIPPED — the surrounding whitespace
+        never reaches the row."""
+        item = service.create_item(
+            title="a",
+            quick_ref_job_id="  job-1  ",
+            quick_ref_instance_id="\tinst-1\n",
+            created_by_instance="i",
+        )
+        assert item["quick_ref_job_id"] == "job-1"
+        assert item["quick_ref_instance_id"] == "inst-1"
+
+    def test_update_with_the_ids_sets_them(self, service):
+        item = service.create_item(title="a", created_by_instance="i")
+        updated = service.update_item(
+            item_id=item["id"],
+            quick_ref_job_id="job-1",
+            quick_ref_instance_id="inst-1",
+            author_instance="i",
+        )
+        assert updated["quick_ref_job_id"] == "job-1"
+        assert updated["quick_ref_instance_id"] == "inst-1"
+
+    def test_update_with_an_empty_value_clears_and_never_raises(self, service):
+        """The clear is SILENT — it is NOT a validation error."""
+        item = service.create_item(
+            title="a",
+            quick_ref_job_id="job-1",
+            quick_ref_instance_id="inst-1",
+            created_by_instance="i",
+        )
+        cleared = service.update_item(
+            item_id=item["id"],
+            quick_ref_job_id="",
+            quick_ref_instance_id="",
+            author_instance="i",
+        )
+        assert cleared["quick_ref_job_id"] is None
+        assert cleared["quick_ref_instance_id"] is None
+        # ... and it PERSISTED (the row, not only the projection).
+        fetched = service.get_item(item_id=item["id"])
+        assert fetched["quick_ref_job_id"] is None
+        assert fetched["quick_ref_instance_id"] is None
+
+    def test_a_whitespace_only_pointer_clears_on_update(self, service):
+        """A WHITESPACE-ONLY pointer is EMPTY: on update it CLEARS the
+        pointer (stored NULL) — it never raises and never stores a
+        blank string."""
+        item = service.create_item(
+            title="a",
+            quick_ref_job_id="job-1",
+            quick_ref_instance_id="inst-1",
+            created_by_instance="i",
+        )
+        cleared = service.update_item(
+            item_id=item["id"],
+            quick_ref_job_id="   ",
+            quick_ref_instance_id="\t ",
+            author_instance="i",
+        )
+        assert cleared["quick_ref_job_id"] is None
+        assert cleared["quick_ref_instance_id"] is None
+        fetched = service.get_item(item_id=item["id"])
+        assert fetched["quick_ref_job_id"] is None
+        assert fetched["quick_ref_instance_id"] is None
+
+    def test_an_update_that_does_not_mention_them_leaves_them_alone(self, service):
+        item = service.create_item(
+            title="a",
+            quick_ref_job_id="job-1",
+            quick_ref_instance_id="inst-1",
+            created_by_instance="i",
+        )
+        updated = service.update_item(
+            item_id=item["id"], status="in_progress", author_instance="i"
+        )
+        assert updated["quick_ref_job_id"] == "job-1"
+        assert updated["quick_ref_instance_id"] == "inst-1"
+
+    def test_read_back_through_list_and_get(self, service):
+        service.create_item(
+            title="a",
+            quick_ref_job_id="job-1",
+            quick_ref_instance_id="inst-1",
+            created_by_instance="i",
+        )
+        listed = service.list_items()["items"][0]
+        assert listed["quick_ref_job_id"] == "job-1"
+        assert listed["quick_ref_instance_id"] == "inst-1"
+        fetched = service.get_item(item_id=listed["id"])
+        assert fetched["quick_ref_job_id"] == "job-1"
+        assert fetched["quick_ref_instance_id"] == "inst-1"
+
+    def test_the_quick_ref_fields_never_touch_the_linked_job_list(self, service):
+        item = service.create_item(
+            title="a",
+            quick_ref_job_id="job-1",
+            quick_ref_instance_id="inst-1",
+            created_by_instance="i",
+        )
+        assert item["linked_job_ids"] == []
+        linked = service.update_item(
+            item_id=item["id"], add_job_id="job-9", author_instance="i"
+        )
+        assert linked["linked_job_ids"] == ["job-9"]
+        # Setting the quick-ref fields does NOT alter that list ...
+        with_ref = service.update_item(
+            item_id=item["id"],
+            quick_ref_job_id="job-2",
+            quick_ref_instance_id="inst-2",
+            author_instance="i",
+        )
+        assert with_ref["linked_job_ids"] == ["job-9"]
+        # ... and neither does clearing them.
+        cleared = service.update_item(
+            item_id=item["id"],
+            quick_ref_job_id="",
+            quick_ref_instance_id="",
+            author_instance="i",
+        )
+        assert cleared["linked_job_ids"] == ["job-9"]
+        # The list only ever GROWS — there is no unlink.
+        again = service.update_item(
+            item_id=item["id"], add_job_id="job-9", author_instance="i"
+        )
+        assert again["linked_job_ids"] == ["job-9"]
+
+    def test_a_value_of_128_characters_is_legal(self, service):
+        item = service.create_item(
+            title="a",
+            quick_ref_job_id="j" * 128,
+            quick_ref_instance_id="i" * 128,
+            created_by_instance="i",
+        )
+        assert item["quick_ref_job_id"] == "j" * 128
+        assert item["quick_ref_instance_id"] == "i" * 128
+
+    def test_create_rejects_a_value_over_128_characters(self, service):
+        with pytest.raises(BoardValidationError):
+            service.create_item(
+                title="a",
+                quick_ref_job_id="j" * 129,
+                created_by_instance="i",
+            )
+        with pytest.raises(BoardValidationError):
+            service.create_item(
+                title="a",
+                quick_ref_instance_id="i" * 129,
+                created_by_instance="i",
+            )
+
+    def test_update_rejects_a_value_over_128_characters(self, service):
+        item = service.create_item(title="a", created_by_instance="i")
+        with pytest.raises(BoardValidationError):
+            service.update_item(
+                item_id=item["id"],
+                quick_ref_job_id="j" * 129,
+                author_instance="i",
+            )
+        with pytest.raises(BoardValidationError):
+            service.update_item(
+                item_id=item["id"],
+                quick_ref_instance_id="i" * 129,
+                author_instance="i",
+            )
+
+    def test_create_rejects_a_non_string_value(self, service):
+        for bad in (123, 1.5, True, ["job-1"], {"job": "1"}):
+            with pytest.raises(BoardValidationError):
+                service.create_item(
+                    title="a", quick_ref_job_id=bad, created_by_instance="i"
+                )
+            with pytest.raises(BoardValidationError):
+                service.create_item(
+                    title="a",
+                    quick_ref_instance_id=bad,
+                    created_by_instance="i",
+                )
+
+    def test_update_rejects_a_non_string_value(self, service):
+        item = service.create_item(title="a", created_by_instance="i")
+        for bad in (123, 1.5, True, ["job-1"], {"job": "1"}):
+            with pytest.raises(BoardValidationError):
+                service.update_item(
+                    item_id=item["id"],
+                    quick_ref_job_id=bad,
+                    author_instance="i",
+                )
+            with pytest.raises(BoardValidationError):
+                service.update_item(
+                    item_id=item["id"],
+                    quick_ref_instance_id=bad,
+                    author_instance="i",
+                )
+
+    def test_both_keys_are_emitted_on_every_item_even_when_unset(self, service):
+        """``_row_to_item`` emits BOTH keys on EVERY item — ``None``
+        when unset — so ``board_list`` and ``board_get`` return them for
+        free."""
+        service.create_item(title="a", created_by_instance="i")
+        listed = service.list_items()["items"][0]
+        assert "quick_ref_job_id" in listed
+        assert "quick_ref_instance_id" in listed
+        assert listed["quick_ref_job_id"] is None
+        assert listed["quick_ref_instance_id"] is None
+        fetched = service.get_item(item_id=listed["id"])
+        assert fetched["quick_ref_job_id"] is None
+        assert fetched["quick_ref_instance_id"] is None
+
+    def test_the_length_bound_is_measured_on_the_stripped_value(self, service):
+        """The 128-character bound applies to the STRIPPED value — the
+        surrounding whitespace never counts against it."""
+        item = service.create_item(
+            title="a",
+            quick_ref_job_id="  " + "j" * 128 + "  ",
+            created_by_instance="i",
+        )
+        assert item["quick_ref_job_id"] == "j" * 128
+        with pytest.raises(BoardValidationError):
+            service.create_item(
+                title="a",
+                quick_ref_job_id="  " + "j" * 129 + "  ",
+                created_by_instance="i",
+            )
+
+    def test_a_no_op_update_does_not_bump_updated_at(self, service):
+        """``updated_at`` is bumped ONLY on a real value change — a
+        no-op update never bumps it."""
+        item = service.create_item(
+            title="a", quick_ref_job_id="job-1", created_by_instance="i"
+        )
+        result = service.update_item(item_id=item["id"], author_instance="i")
+        assert result["updated_at"] == item["updated_at"]
+
+    def test_a_same_value_update_does_not_bump_updated_at(self, service):
+        """Setting a pointer to the value it already carries is NOT a
+        change — ``updated_at`` stays put."""
+        item = service.create_item(
+            title="a",
+            quick_ref_job_id="job-1",
+            quick_ref_instance_id="inst-1",
+            created_by_instance="i",
+        )
+        result = service.update_item(
+            item_id=item["id"],
+            quick_ref_job_id="job-1",
+            quick_ref_instance_id="inst-1",
+            author_instance="i",
+        )
+        assert result["updated_at"] == item["updated_at"]
+
+    def test_clearing_an_already_null_pointer_does_not_bump_updated_at(self, service):
+        """Clearing a pointer that is ALREADY null is NOT a change."""
+        item = service.create_item(title="a", created_by_instance="i")
+        result = service.update_item(
+            item_id=item["id"],
+            quick_ref_job_id="",
+            quick_ref_instance_id="",
+            author_instance="i",
+        )
+        assert result["updated_at"] == item["updated_at"]
+        assert result["quick_ref_job_id"] is None
+        assert result["quick_ref_instance_id"] is None
+
+    def test_a_real_value_change_bumps_updated_at(self, service):
+        """A real SET is a change — ``updated_at`` moves."""
+        item = service.create_item(title="a", created_by_instance="i")
+        result = service.update_item(
+            item_id=item["id"],
+            quick_ref_job_id="job-1",
+            quick_ref_instance_id="inst-1",
+            author_instance="i",
+        )
+        assert result["updated_at"] > item["updated_at"]

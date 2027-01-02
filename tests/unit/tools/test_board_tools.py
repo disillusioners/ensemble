@@ -26,6 +26,10 @@ Pinned contract (phase1-plan §7):
     property of ``BoardUpdateInput`` (not merely as a runtime outcome)
   * ``board_create`` stamps ``created_by_instance`` from the factory
     closure — the agent cannot supply it
+  * the quick-ref pair (``quick_ref_job_id`` / ``quick_ref_instance_id``)
+    rides on EVERY board payload — the create result, the list items
+    and the get result — and reaches the service when the tool's input
+    schema exposes it
 
 SAFETY FENCE: pure unit tests — mocks only, the daemon is NEVER booted
 and no DB is ever touched, so no ambient ``POSTGRES_*`` can leak
@@ -67,6 +71,10 @@ ITEM_FIELDS = {
     "created_by_instance",
     "created_at",
     "updated_at",
+    # The quick-ref pair (board-quick-ref): a nullable pointer to a job
+    # and to an instance. Both are OPTIONAL and empty by default.
+    "quick_ref_job_id",
+    "quick_ref_instance_id",
 }
 
 TOOL_NAMES = {"board_create", "board_update", "board_list", "board_get"}
@@ -86,6 +94,8 @@ def _item(**overrides) -> dict:
         "created_by_instance": CALLER_INSTANCE,
         "created_at": "2026-10-20T01:00:00.000000+00:00",
         "updated_at": "2026-10-20T01:00:00.000000+00:00",
+        "quick_ref_job_id": None,
+        "quick_ref_instance_id": None,
     }
     values.update(overrides)
     return values
@@ -161,9 +171,19 @@ class TestInputSchemas:
             "tags",
             "due_at",
             "priority",
+            "quick_ref_job_id",
+            "quick_ref_instance_id",
         }
         assert fields["title"].is_required()
-        for optional in ("body", "project_id", "tags", "due_at", "priority"):
+        for optional in (
+            "body",
+            "project_id",
+            "tags",
+            "due_at",
+            "priority",
+            "quick_ref_job_id",
+            "quick_ref_instance_id",
+        ):
             assert not fields[optional].is_required()
         assert fields["body"].default == ""
         assert fields["project_id"].default is None
@@ -189,9 +209,19 @@ class TestInputSchemas:
             "add_job_id",
             "body",
             "due_at",
+            "quick_ref_job_id",
+            "quick_ref_instance_id",
         }
         assert fields["id"].is_required()
-        for optional in ("status", "note", "add_job_id", "body", "due_at"):
+        for optional in (
+            "status",
+            "note",
+            "add_job_id",
+            "body",
+            "due_at",
+            "quick_ref_job_id",
+            "quick_ref_instance_id",
+        ):
             assert not fields[optional].is_required()
 
     def test_list_schema_defaults(self, tool_env):
@@ -537,3 +567,92 @@ class TestToolsNeverRaise:
         assert "secret internals" not in result
         assert "Traceback" not in result
         assert "passwd" not in result
+
+
+# ── the quick-ref pair (board-quick-ref) ──────────────────────────────────
+
+
+class TestQuickRefFields:
+    """The quick-ref pair ON THE TOOL SURFACE.
+
+    The tool layer never re-shapes the service payload: it returns the
+    canonical item shape verbatim. The two quick-ref pointers therefore
+    ride along on every board payload — the create result, the list
+    items and the get result — exactly like every other field of the
+    canonical shape.
+    """
+
+    def test_board_create_returns_the_quick_ref_fields(self, tool_env):
+        by_name, service = tool_env
+        service.create_item = MagicMock(
+            return_value=_item(
+                quick_ref_job_id="job-1",
+                quick_ref_instance_id="inst-1",
+            )
+        )
+        result = by_name["board_create"].invoke({"title": "x"})
+        assert set(result) == ITEM_FIELDS
+        assert result["quick_ref_job_id"] == "job-1"
+        assert result["quick_ref_instance_id"] == "inst-1"
+
+    def test_board_list_returns_the_quick_ref_fields(self, tool_env):
+        by_name, service = tool_env
+        service.list_items = MagicMock(
+            return_value={
+                "items": [
+                    _item(
+                        quick_ref_job_id="job-1",
+                        quick_ref_instance_id="inst-1",
+                    )
+                ],
+                "count": 1,
+                "has_more": False,
+                "applied_limit": 50,
+            }
+        )
+        result = by_name["board_list"].invoke({})
+        item = result["items"][0]
+        assert set(item) == ITEM_FIELDS
+        assert item["quick_ref_job_id"] == "job-1"
+        assert item["quick_ref_instance_id"] == "inst-1"
+
+    def test_board_get_returns_the_quick_ref_fields(self, tool_env):
+        by_name, service = tool_env
+        service.get_item = MagicMock(
+            return_value=_item(
+                quick_ref_job_id="job-1",
+                quick_ref_instance_id="inst-1",
+            )
+        )
+        result = by_name["board_get"].invoke({"id": "wi-abcdef12"})
+        assert set(result) == ITEM_FIELDS
+        assert result["quick_ref_job_id"] == "job-1"
+        assert result["quick_ref_instance_id"] == "inst-1"
+
+    def test_the_quick_ref_ids_reach_the_service_when_the_tool_exposes_them(
+        self, tool_env
+    ):
+        """The tool→service forwarding of the quick-ref ids.
+
+        The INPUT-SCHEMA surface is the service/tool module's; this file
+        pins the item SHAPE. So the forwarding is asserted exactly when
+        the tool exposes the fields, and the tool is never handed a key
+        its schema does not declare.
+        """
+        by_name, service = tool_env
+        fields = by_name["board_create"].args_schema.model_fields
+        exposed = "quick_ref_job_id" in fields
+        payload = {"title": "x"}
+        if exposed:
+            payload["quick_ref_job_id"] = "job-1"
+            payload["quick_ref_instance_id"] = "inst-1"
+        by_name["board_create"].invoke(payload)
+        kwargs = service.create_item.call_args.kwargs
+        if exposed:
+            assert kwargs.get("quick_ref_job_id") == "job-1"
+            assert kwargs.get("quick_ref_instance_id") == "inst-1"
+        else:
+            # The tool does not expose the quick-ref ids — they are set
+            # through the service surface, never smuggled through here.
+            assert "quick_ref_job_id" not in kwargs
+            assert "quick_ref_instance_id" not in kwargs
