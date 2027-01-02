@@ -5,14 +5,34 @@ ONE row per population in ``disk_watchdog_lane_state`` (the SQLModel
 what the last settled lane did and when the next AUTOMATIC dispatch is
 allowed:
 
-* a PRODUCTIVE lane (reclaimed bytes >= the no-op threshold AND a real
-  action taken) resets the streak and sets the MIN SPACING deadline
-  (``now + min_spacing_s``, 15 min default) — reclaim worked, give the
-  disk room to breathe;
+* a PRODUCTIVE lane (a MEASURED reclaim — a byte figure above zero AND
+  a real action taken) resets the streak and sets the MIN SPACING
+  deadline (``now + min_spacing_s``, 15 min default) — reclaim worked,
+  give the disk room to breathe;
 * a NO-OP / FAILED / UNKNOWN lane increments the streak and DOUBLES the
   backoff deadline (``min(base * 2**(n-1), cap)``: 1 h, 2 h, 4 h, 8 h →
   capped at 6 h) — a lane that reclaims nothing must not re-dispatch
   every tick.
+
+THE KIND-OF-THING RULE (v0.33.21). The brake's definition of "nothing
+happened" must be the SAME KIND OF THING as what the brake measures.
+The brake measures RECLAIMED BYTES and REAL ACTIONS, so the void is
+defined in the same currency: a lane is a void only when it reclaimed
+NOTHING (no byte figure at all, or zero bytes) or when no real action
+ran. A lane that reclaimed a real but SUB-1 GiB figure is PRODUCTIVE —
+it freed space and removed paths.
+
+THE OLD RULE (removed). A lane was a void whenever its reclaim sat
+below ``noop_threshold_bytes`` (1 GiB). The measured lane (2,010 paths,
+657,358,848 B gross, 41,964 inodes) was booked ``no-op`` with
+``last_reclaimed_bytes=0`` under it: the void streak grew 3 → 4, the
+consecutive-void cap engaged, and the house's only automated reclaim
+lever locked ITSELF out for five hours over a lane that WORKED. A byte
+floor is not a measure of "did anything happen". The knob survives as a
+READABLE setting (``noop_threshold_bytes`` — its name, its managed key
+and its default are read by files outside this package); its ROLE
+changed: it is NO LONGER the productivity gate, it is inert for
+classification.
 
 The settle is IDEMPOTENT on ``last_lane_ref`` (the lane's job id): the
 service may observe the same terminal lane on several ticks and the
@@ -35,8 +55,8 @@ archived bytes are NEVER a reclaim. ``parse_reclaimed_bytes`` credits:
 
 ``bytes_reclaimed`` on its own is therefore uncorroborated: a lane that
 only moved files can still report a large ``bytes_reclaimed`` and pass
-the no-op threshold, so the split keys must be reported for the credit
-to be trustworthy.
+the productivity gate, so the split keys must be reported for the
+credit to be trustworthy.
 
 Credit SEMANTICS — the hazards this rule rests on:
 
@@ -162,8 +182,21 @@ def record_outcome(
 
     ``outcome`` is the closed vocabulary (an unknown value is recorded
     as ``"unknown"`` — fail-closed toward backoff). A ``"productive"``
-    claim that does not clear ``noop_threshold_bytes`` is DOWNGRADED to
-    ``"no-op"``: productive is a measured fact, not a caller's mood.
+    claim is recorded AS CLAIMED: the classifier
+    (:func:`classify_outcome`) is the measured-fact gate — it demands a
+    byte figure above zero AND a real action — so the settle does NOT
+    second-guess the label with a byte floor.
+
+    The old DOWNGRADE (a ``"productive"`` claim below
+    ``noop_threshold_bytes`` became ``"no-op"``) is GONE (v0.33.21): it
+    grew the streak over a lane that really reclaimed space, and the
+    streak is exactly what the consecutive-void cap reads — a working
+    lane could lock the house's only automated reclaim lever out.
+
+    ``noop_threshold_bytes`` is RETAINED in the signature (the managed
+    key is read by files outside this package and every call site
+    passes it) but it is INERT here: the productivity gate is the
+    MEASURED reclaim, never a byte floor.
 
     Idempotence: when the stored ``last_lane_ref`` already equals
     ``lane_ref`` the stored state is returned UNCHANGED (no write).
@@ -176,10 +209,9 @@ def record_outcome(
     stamp = now_dt.isoformat()
     normalized = outcome if outcome in OUTCOMES else "unknown"
     reclaimed = int(reclaimed_bytes or 0)
-    if normalized == "productive" and reclaimed < int(noop_threshold_bytes):
-        # A productive claim must clear the threshold (the measured fact
-        # wins over the label).
-        normalized = "no-op"
+    # The knob is retained for call compatibility only — it no longer
+    # gates anything here (see the docstring).
+    _ = noop_threshold_bytes
 
     if normalized == "productive":
         streak = 0
@@ -533,15 +565,37 @@ def classify_outcome(
     *,
     noop_threshold_bytes: int,
 ) -> str:
-    """``"productive"`` iff bytes clear the threshold AND a real action ran.
+    """``"productive"`` iff the lane ACTUALLY reclaimed something.
 
-    Anything else is ``"no-op"`` (a missing block, a below-threshold
-    reclaim, an empty action list, or the sentinel ``["none"]``).
+    THE KIND-OF-THING RULE (v0.33.21): the brake's definition of
+    "nothing happened" must be the SAME KIND OF THING as what it
+    measures. The brake measures RECLAIMED BYTES and REAL ACTIONS, so
+    the void is defined in the same currency:
+
+    * PRODUCTIVE — a byte figure is PRESENT, the figure is above ZERO,
+      AND a real action ran (a non-empty action list that is not the
+      sentinel ``["none"]``). A real but SUB-1 GiB reclaim IS
+      productive: the lane freed space and removed paths;
+    * ``"no-op"`` (the void) — the lane reclaimed NOTHING (no byte
+      figure at all, or zero bytes), or it ran no real action.
+
+    The old rule called every sub-``noop_threshold_bytes`` reclaim a
+    void; the measured lane that removed 2,010 paths and 657,358,848 B
+    was booked ``no-op`` that way, grew the consecutive-void streak and
+    engaged the cap — the house's only automated reclaim lever locked
+    itself out over a lane that WORKED.
+
+    ``noop_threshold_bytes`` is RETAINED (the managed key, its name and
+    its default are read by files outside this package) but it is INERT
+    here: the byte floor is NO LONGER the productivity gate.
     """
+    # The knob is retained for call compatibility only — it no longer
+    # gates anything here (see the docstring).
+    _ = noop_threshold_bytes
     actions = list(actions_taken or [])
     if reclaimed_bytes is None:
         return "no-op"
-    if int(reclaimed_bytes) < int(noop_threshold_bytes):
+    if int(reclaimed_bytes) <= 0:
         return "no-op"
     if not actions or actions == ["none"]:
         return "no-op"
