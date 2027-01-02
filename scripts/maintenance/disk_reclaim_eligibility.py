@@ -259,6 +259,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field, replace
 from typing import Callable, Mapping, Sequence
 
@@ -368,6 +369,13 @@ __all__ = [
     "read_manifest_table",
     "summarise_census",
     "manifest_vocabulary_ok",
+    # standing reclaim hold (durable home)
+    "_default_hold_dir",
+    "is_documentation_file",
+    "collect_hold_files",
+    "collect_hold_contents",
+    "extract_held_paths",
+    "is_held_by_name",
 ]
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -3328,6 +3336,15 @@ def decide_reclaim_eligibility(
     d4: D4Decision | None = None,
     clean: bool | None = None,
     protected: bool = False,
+    held: bool = False,
+    held_by_name: bool = False,
+    is_held: bool = False,
+    hold: bool = False,
+    held_by_marker: bool = False,
+    hold_contents: "Sequence[str] | None" = None,
+    hold_paths: "Sequence[str] | None" = None,
+    held_paths: "Sequence[str] | None" = None,
+    excluded_paths: "Sequence[str] | None" = None,
 ) -> ReclaimDecision:
     """Assemble the per-candidate reclaim verdict.
 
@@ -3366,6 +3383,31 @@ def decide_reclaim_eligibility(
 
     if protected:
         blockers.append("protected:path_is_in_the_protected_set")
+
+    # STANDING RECLAIM HOLD — a candidate named by a hold marker is never
+    # eligible.  Fail closed: any signal (explicit flag, hold contents, or a
+    # path set) blocks the candidate.
+    held_flag = bool(held or held_by_name or is_held or hold or held_by_marker)
+    _hc = hold_contents
+    if _hc is None and hold_paths is None and held_paths is None and excluded_paths is None and not held_flag:
+        try:
+            _hc = collect_hold_contents(collect_hold_files([], []))
+        except Exception:
+            _hc = []
+    if _hc is not None and not held_flag:
+        try:
+            if is_held_by_name(candidate, _hc):
+                held_flag = True
+        except Exception:
+            held_flag = True
+    for _set in (hold_paths, held_paths, excluded_paths):
+        if _set is not None and not held_flag:
+            for _p in _set:
+                if _p == candidate or str(_p).rstrip("/") == str(candidate).rstrip("/"):
+                    held_flag = True
+                    break
+    if held_flag:
+        blockers.append("held-by-name")
 
     if liveness is None:
         unknowns.append("liveness:not_evaluated")
@@ -4414,6 +4456,12 @@ def summarise_census(
     *,
     path_column: str = "path",
     bytes_column: str = "bytes_apparent",
+    held_paths = None,
+    excluded_paths = None,
+    hold_contents = None,
+    hold_files = None,
+    hold_dirs = None,
+    exclude_held: bool = True,
 ) -> CensusSummary:
     """Sum a census by path, counting each path ONCE.
 
@@ -4427,6 +4475,37 @@ def summarise_census(
     if path_idx is None or bytes_idx is None:
         return CensusSummary()
 
+    held_set: set[str] = set()
+    if held_paths is not None:
+        for _p in held_paths:
+            held_set.add(str(_p).rstrip("/"))
+    if excluded_paths is not None:
+        for _p in excluded_paths:
+            held_set.add(str(_p).rstrip("/"))
+    if hold_contents is not None:
+        for _c in (hold_contents if not isinstance(hold_contents, str) else [hold_contents]):
+            for _hp in extract_held_paths(_c):
+                held_set.add(str(_hp).rstrip("/"))
+    if hold_files is not None or hold_dirs is not None:
+        for _f in collect_hold_files(hold_files or [], hold_dirs or []):
+            try:
+                with open(_f, "r", encoding="utf-8", errors="replace") as _fh:
+                    for _hp in extract_held_paths(_fh.read()):
+                        held_set.add(str(_hp).rstrip("/"))
+            except OSError:
+                continue
+    if exclude_held and not held_set:
+        try:
+            for _f in collect_hold_files([], []):
+                try:
+                    with open(_f, "r", encoding="utf-8", errors="replace") as _fh:
+                        for _hp in extract_held_paths(_fh.read()):
+                            held_set.add(str(_hp).rstrip("/"))
+                except OSError:
+                    continue
+        except Exception:
+            pass
+
     per_path: dict[str, int] = {}
     unfiltered = 0
     for row in table.rows:
@@ -4436,6 +4515,8 @@ def summarise_census(
         try:
             size = int(row[bytes_idx] or 0)
         except ValueError:
+            continue
+        if str(path).rstrip("/") in held_set:
             continue
         unfiltered += size
         # Keep the FIRST row per path: that is the pre-removal row, and it
@@ -4464,3 +4545,85 @@ def manifest_vocabulary_ok(table: ManifestTable) -> bool:
     index is read from the header, never hard-coded.
     """
     return "path" in table.column_index and table.status_index is not None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# STANDING RECLAIM HOLD — durable home (.agents/shared/maintenance/holds/)
+# ─────────────────────────────────────────────────────────────────────────────
+# Mirrors scripts/maintenance/disk_class_tmp_unattended.py so the eligibility
+# core reads the same markers as a first-class input.  A candidate named by a
+# hold marker is never eligible and never reported as reclaimable.
+
+def _default_hold_dir() -> str:
+    return os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        ".agents", "shared", "maintenance", "holds",
+    )
+
+
+def is_documentation_file(path: str) -> bool:
+    base = os.path.basename(path)
+    if base.lower().startswith("readme"):
+        return True
+    if base.lower().endswith(".md"):
+        return True
+    return False
+
+
+def collect_hold_files(hold_files, hold_dirs) -> list[str]:
+    files: list[str] = list(hold_files or [])
+    for d in (hold_dirs or []):
+        if os.path.isdir(d):
+            for name in sorted(os.listdir(d)):
+                p = os.path.join(d, name)
+                if os.path.isfile(p) and not is_documentation_file(p):
+                    files.append(p)
+    dd = _default_hold_dir()
+    if os.path.isdir(dd):
+        for name in sorted(os.listdir(dd)):
+            p = os.path.join(dd, name)
+            if os.path.isfile(p) and not is_documentation_file(p):
+                files.append(p)
+    seen = set()
+    out = []
+    for f in files:
+        if f in seen:
+            continue
+        seen.add(f)
+        out.append(f)
+    return out
+
+
+def collect_hold_contents(hold_files_list) -> list[str]:
+    contents = []
+    for f in (hold_files_list or []):
+        try:
+            with open(f, "r", encoding="utf-8", errors="replace") as fh:
+                contents.append(fh.read())
+        except OSError:
+            continue
+    return contents
+
+
+_HELD_LINE_RE_ELIG = re.compile(r"^\s*(?:held\s+)?path\s*[:=]\s*(\S+)\s*$")
+
+
+def extract_held_paths(content: str) -> list[str]:
+    out = []
+    for line in (content or "").splitlines():
+        m = _HELD_LINE_RE_ELIG.match(line)
+        if not m:
+            continue
+        val = m.group(1).strip()
+        if val.startswith("/"):
+            out.append(val)
+    return out
+
+
+def is_held_by_name(cand_real: str, hold_contents) -> bool:
+    for content in (hold_contents or []):
+        for held in extract_held_paths(content):
+            if held == cand_real or held.rstrip("/") == (cand_real or "").rstrip("/"):
+                return True
+    return False
+

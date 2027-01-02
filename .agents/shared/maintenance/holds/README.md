@@ -51,3 +51,7 @@ cadence: weekly
 ```
 
 Dry-run output includes `BLOCK reason=held-by-name` for `/tmp/wt-base-c2` and the hold count increments by 1.
+
+## Durable home
+
+The standing reclaim hold lives in this directory as a marker file (the marker file is the only release); the sweeper reads it as a first-class input and a candidate named by it is never reclaimable.
