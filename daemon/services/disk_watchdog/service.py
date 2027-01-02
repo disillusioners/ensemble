@@ -43,7 +43,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
-from . import lane_state, liveness, storage
+from . import lane_state, liveness, stage_tree_leg, storage
 from .actuation import Actuator
 from .alerts import Alerter, STALE_GAP_FACTOR
 from .config import WatchdogConfig, resolve_watchdog_config
@@ -1110,7 +1110,7 @@ class DiskWatchdogService:
         return True
 
     def _settle_completed_lane(
-        self, lane_ref: str, *, anchor_id: int | None = None
+        self, lane_ref: str, *, anchor_id: int | None = None, kind: str = ""
     ) -> None:
         """Settle a TERMINAL COMPLETED lane from its own Task.result.
 
@@ -1167,6 +1167,27 @@ class DiskWatchdogService:
             return
         try:
             reclaimed, actions = lane_state.parse_reclaimed_bytes(content)
+            # FIX (settle-fix): caller-side, kind-aware settle. PD-4a
+            # stays FIRST and unchanged; only when it finds NOTHING and
+            # the lane is a stage-tree lane do we fall back to the
+            # stage-tree receipt (bytes_freed = deleted bytes).
+            if reclaimed is None and kind == "stage-tree":
+                try:
+                    receipt = stage_tree_leg.parse_stage_tree_receipt(content)
+                    rf = getattr(receipt, "bytes_freed", None)
+                    if rf is not None:
+                        reclaimed = rf
+                        actions = [
+                            getattr(v, "path", "") for v in getattr(receipt, "retired", ()) or ()
+                        ]
+                except Exception:  # noqa: BLE001 — never raise out of the tick
+                    logger.warning(
+                        "[disk-watchdog] stage-tree receipt parse FAILED for %s",
+                        lane_ref,
+                        exc_info=True,
+                    )
+                    reclaimed = None
+                    actions = []
             outcome = lane_state.classify_outcome(
                 reclaimed,
                 actions,
@@ -1528,7 +1549,9 @@ class DiskWatchdogService:
                 # RELEASES it (the anchor id rides along so the alert
                 # names what was voided).
                 self._settle_completed_lane(
-                    lane_ref, anchor_id=getattr(anchor, "id", None)
+                    lane_ref,
+                    anchor_id=getattr(anchor, "id", None),
+                    kind=str(getattr(anchor, "kind", "") or ""),
                 )
                 return
             # L3: a lane stuck queued/active beyond the bound will NEVER
@@ -3046,6 +3069,20 @@ class DiskWatchdogService:
                 exc_info=True,
             )
             reason, backoff_iso, spacing_iso = None, "", ""
+        try:
+            void_streak_cap = int(
+                getattr(self.fences._config, "void_streak_cap", 3) or 0
+            )
+            void_streak_cap_engaged = (
+                self.fences._void_streak_cap_reason(mode="auto") is not None
+            )
+        except Exception:  # noqa: BLE001 — the status view never raises
+            logger.warning(
+                "[disk-watchdog] void-streak cap view failed — defaults",
+                exc_info=True,
+            )
+            void_streak_cap = 3
+            void_streak_cap_engaged = False
         return {
             "consecutive_noop_lanes": int(state.consecutive_noop_lanes or 0),
             "last_outcome": str(state.last_outcome or "unknown"),
@@ -3057,6 +3094,8 @@ class DiskWatchdogService:
             "backoff_remaining_s": self._seconds_left(backoff_iso),
             "min_spacing_remaining_s": self._seconds_left(spacing_iso),
             "reason": reason or "",
+            "void_streak_cap": void_streak_cap,
+            "void_streak_cap_engaged": bool(void_streak_cap_engaged),
         }
 
     def _post_void_backoff_until(self, population: str) -> str | None:
