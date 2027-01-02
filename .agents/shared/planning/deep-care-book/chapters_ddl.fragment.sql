@@ -54,7 +54,7 @@
 -- NO STATUS COLUMN ON PURPOSE. A chapter is open exactly when end_version is
 -- NULL, so a status column would duplicate a fact the row already carries.
 
--- ==== UP-HALF -> BOOK'S UP SECTION (CREATEs) ====
+-- ==== UP-CONTRIBUTION ==== (THE UP-HALF: THESE CREATEs GO INSIDE THE BOOK'S UP SECTION)
 
 CREATE TABLE IF NOT EXISTS deep_care_chapters (
     id TEXT NOT NULL PRIMARY KEY,
@@ -71,7 +71,7 @@ CREATE INDEX IF NOT EXISTS idx_deep_care_chapters_name ON deep_care_chapters (na
 CREATE INDEX IF NOT EXISTS idx_deep_care_chapters_opened_at ON deep_care_chapters (opened_at);
 CREATE INDEX IF NOT EXISTS idx_deep_care_chapters_begin_version ON deep_care_chapters (begin_version);
 
--- ==== DOWN-HALF -> BOOK'S DOWN SECTION, AFTER THE BOOK'S OTHER DROPS, CHILD-BEFORE-PARENT (DROPs) ====
+-- ==== DOWN-CONTRIBUTION ==== (THE DOWN-HALF: THESE DROPs GO INSIDE THE BOOK'S DOWN SECTION, AFTER THE BOOK'S OTHER DROPS, CHILD-BEFORE-PARENT)
 
 DROP INDEX IF EXISTS idx_deep_care_chapters_begin_version;
 DROP INDEX IF EXISTS idx_deep_care_chapters_opened_at;

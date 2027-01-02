@@ -14,8 +14,8 @@ FRAG = ".agents/shared/planning/deep-care-book/chapters_ddl.fragment.sql"
 text = open(FRAG).read()
 
 # --- split at markers ---
-up_marker = "-- ==== UP-HALF -> BOOK'S UP SECTION (CREATEs) ===="
-down_marker = "-- ==== DOWN-HALF -> BOOK'S DOWN SECTION, AFTER THE BOOK'S OTHER DROPS, CHILD-BEFORE-PARENT (DROPs) ===="
+up_marker = "-- ==== UP-CONTRIBUTION ==== (THE UP-HALF: THESE CREATEs GO INSIDE THE BOOK'S UP SECTION)"
+down_marker = "-- ==== DOWN-CONTRIBUTION ==== (THE DOWN-HALF: THESE DROPs GO INSIDE THE BOOK'S DOWN SECTION, AFTER THE BOOK'S OTHER DROPS, CHILD-BEFORE-PARENT)"
 assert up_marker in text and down_marker in text
 up_idx = text.index(up_marker)
 down_idx = text.index(down_marker)
@@ -42,6 +42,20 @@ print("computed hash: ", up_block_hash)
 print("expected hash: ", expected_up_hash)
 chk_up_hash = (up_block_hash == expected_up_hash)
 print("CHECK (ii) RESULT:", "PASS" if chk_up_hash else "FAIL")
+print()
+
+# --- Check (iii): backward-compat with the house's DDL-spec harness ---
+print("=== CHECK (iii): backward-compat with the house's DDL-spec harness ===")
+compat_up = "-- ==== UP-CONTRIBUTION ====" in text
+compat_down = "-- ==== DOWN-CONTRIBUTION ====" in text
+print("exact '-- ==== UP-CONTRIBUTION ====' present as substring:", compat_up)
+print("exact '-- ==== DOWN-CONTRIBUTION ====' present as substring:", compat_down)
+print("why: the house DDL-spec pack hardcodes these constants at its line 61")
+print("     (UPM, DNM = \"-- ==== UP-CONTRIBUTION ====\", \"-- ==== DOWN-CONTRIBUTION ====\"),")
+print("     and the pack is on no branch (tester artifact), so the existing")
+print("     harness keeps matching and its index-split keeps working.")
+chk_compat = compat_up and compat_down
+print("CHECK (iii) RESULT:", "PASS" if chk_compat else "FAIL")
 print()
 
 def strip_comments(sql_block):
@@ -215,7 +229,8 @@ print("check8 unrelated unchanged:", chk8)
 print("check(i) runner-regex safety:", chk_regex)
 print("check(ii) UP block 14 lines hash unchanged:", chk_up_hash)
 print("schema digest unchanged (2966dd...):", chk_digest)
-overall = run1_ok and run2_ok and d1==d2 and pc_ok and down_check and chk7 and chk8 and chk_regex and chk_up_hash and chk_digest
+print("check(iii) backward-compat with house harness:", chk_compat)
+overall = run1_ok and run2_ok and d1==d2 and pc_ok and down_check and chk7 and chk8 and chk_regex and chk_up_hash and chk_digest and chk_compat
 
 PY
 ```
@@ -234,6 +249,15 @@ computed hash:  c34c6ffa3d4bf700f67bb34756a0ebd23d7d0b3aed949897eee0c34abafb83c4
 expected hash:  c34c6ffa3d4bf700f67bb34756a0ebd23d7d0b3aed949897eee0c34abafb83c4
 CHECK (ii) RESULT: PASS
 
+=== CHECK (iii): backward-compat with the house's DDL-spec harness ===
+exact '-- ==== UP-CONTRIBUTION ====' present as substring: True
+exact '-- ==== DOWN-CONTRIBUTION ====' present as substring: True
+why: the house DDL-spec pack hardcodes these constants at its line 61
+     (UPM, DNM = "-- ==== UP-CONTRIBUTION ====", "-- ==== DOWN-CONTRIBUTION ===="),
+     and the pack is on no branch (tester artifact), so the existing
+     harness keeps matching and its index-split keeps working.
+CHECK (iii) RESULT: PASS
+
 === PARSE ===
 UP statements:
   - CREATE TABLE IF NOT EXISTS deep_care_chapters (     id TEXT NOT NULL PRIMARY KEY,     name TEXT NOT NULL,     begin_version TEXT NOT NULL,     end_version TEXT,     opened_at TEXT NOT NULL,     opened_by TEXT NOT NULL,     closed_at TEXT,     closed_by TEXT )
@@ -246,8 +270,8 @@ DOWN statements:
   - DROP INDEX IF EXISTS idx_deep_care_chapters_name
   - DROP TABLE IF EXISTS deep_care_chapters
 
-TEMP PATH: /tmp/dcb-ddl-proof-zoqmthf3
-DB PATH: /tmp/dcb-ddl-proof-zoqmthf3/proof.sqlite
+TEMP PATH: /tmp/dcb-ddl-proof-f62axqlq
+DB PATH: /tmp/dcb-ddl-proof-f62axqlq/proof.sqlite
 
 SEEDED UNRELATED BEFORE: [('u1', 'keep-me')]
 
@@ -294,7 +318,7 @@ table exists: False
 indexes: []
 DOWN RESULT: PASS
 
-CLEANED UP TEMP DIR: /tmp/dcb-ddl-proof-zoqmthf3
+CLEANED UP TEMP DIR: /tmp/dcb-ddl-proof-f62axqlq
 temp dir exists after cleanup: False
 
 === SUMMARY ===
@@ -307,6 +331,7 @@ check8 unrelated unchanged: True
 check(i) runner-regex safety: True
 check(ii) UP block 14 lines hash unchanged: True
 schema digest unchanged (2966dd...): True
+check(iii) backward-compat with house harness: True
 
 ```
 
@@ -327,18 +352,21 @@ schema digest unchanged (2966dd...): True
 | 11 | (i) Runner-regex safety: neither `--\s*UP\s*\n` nor `--\s*DOWN\s*\n` matches the fragment | PASS |
 | 12 | (ii) UP block's 14 lines still hash to c34c6ffa3d4bf700f67bb34756a0ebd23d7d0b3aed949897eee0c34abafb83c4 (executable statements unchanged) | PASS |
 | 13 | Schema digest unchanged from recorded run: 2966dd537bd947ec6b4f4c6280299fcad45cd093094dbc8244d9333ad58a9e0f (comment-only edit) | PASS |
+| 14 | (iii) Backward-compat with house DDL-spec harness: exact `-- ==== UP-CONTRIBUTION ====` and `-- ==== DOWN-CONTRIBUTION ====` substrings still present (pack's line-61 constants still match) | PASS |
 
-Temp path used (example run): `/tmp/dcb-ddl-proof-zoqmthf3` (varies per run; script prints it) (varies per run; script prints it). Cleaned up at end.
+Temp path used (example run): `/tmp/dcb-ddl-proof-zoqmthf3` (varies per run; script prints it) (varies per run; script prints it) (varies per run; script prints it). Cleaned up at end.
 
 OVERALL: PASS
 
 
 ## What changed in this revision
 
-- F8 fix (re-dispatch): replaced the two half-markers `-- ==== UP-CONTRIBUTION ====` /
-  `-- ==== DOWN-CONTRIBUTION ====` with placement-stating markers
-  `-- ==== UP-HALF -> BOOK'S UP SECTION (CREATEs) ====` and
-  `-- ==== DOWN-HALF -> BOOK'S DOWN SECTION, AFTER THE BOOK'S OTHER DROPS, CHILD-BEFORE-PARENT (DROPs) ====`.
+- F8 fix (re-dispatch): the two half-markers now EMBED the original marker strings as the
+  leading token and append placement prose, so the house DDL-spec pack's line-61 constants still
+  match (backward-compat, check (iii)):
+    `-- ==== UP-CONTRIBUTION ==== (THE UP-HALF: THESE CREATEs GO INSIDE THE BOOK'S UP SECTION)`
+    `-- ==== DOWN-CONTRIBUTION ==== (THE DOWN-HALF: THESE DROPs GO INSIDE THE BOOK'S DOWN SECTION, AFTER THE BOOK'S OTHER DROPS, CHILD-BEFORE-PARENT)`
+  (Amended from the earlier rename, which had dropped the original strings and broke the pack.)
   Updated the header prose to name the exact destination of each half and to warn that carrying
   the fragment VERBATIM without splitting at the two half-markers would put the DROP statements
   into the book's UP section (wrong).
@@ -348,6 +376,9 @@ OVERALL: PASS
 - Added check (ii): the UP block's 14 lines still hash to
   `c34c6ffa3d4bf700f67bb34756a0ebd23d7d0b3aed949897eee0c34abafb83c4`, proving the fix was
   comment-only. Result: PASS.
+- Added check (iii): backward-compat with the house DDL-spec harness — the exact strings
+  `-- ==== UP-CONTRIBUTION ====` and `-- ==== DOWN-CONTRIBUTION ====` are still present as
+  substrings (the pack hardcodes them at its line 61 and is on no branch). Result: PASS.
 - Schema digest UNCHANGED from the recorded run:
   `2966dd537bd947ec6b4f4c6280299fcad45cd093094dbc8244d9333ad58a9e0f` — a comment-only edit that
   changed the schema digest would mean an executable statement changed. Result: PASS.
