@@ -312,6 +312,106 @@ _INTERNAL_AGENT_SOURCE = "internal_agent:"
 _JOB_EVENT_SOURCE = "internal_agent:job_event:"
 
 
+#: ── THE HOUSE'S APPROVED OWNER LEG (mirrored, NOT derived) ────────────────
+#:
+#: THE POPULATION: "a TERMINAL job row whose owner is still engaged" — the
+#: IDENTICAL population this module's liveness-extended census leg reads.
+#: The house's APPROVED rule 3 for it is
+#: ``scripts/maintenance/disk_inflight_detector.py``: its implemented
+#: TERMINAL leg (A) evaluates the OWNER PROBE (``_owner_liveness``, :1288)
+#: and then counts the row IFF the probe says the owner is LIVE:
+#:
+#:   * ``paused``                -> LIVE WHATEVER THE STAMP SAYS (house A1:
+#:                                 "paused holds the claim"; its
+#:                                 ``last_activity_at`` freezes at pause
+#:                                 time, so a long pause is the NORMAL
+#:                                 shape, not a dead lane);
+#:   * ``running`` / ``waiting_children`` / ``idle`` AND a fresh stamp
+#:     (``age(last_activity_at) <= DEFAULT_IDLE_GRACE_S``) -> LIVE;
+#:   * a stale ``running`` owner -> DEAD (house A2, the wedge tell);
+#:   * a stale ``waiting_children`` / ``idle`` owner -> UNKNOWN (house A3);
+#:   * an engaged owner with NO ``last_activity_at`` -> UNKNOWN;
+#:   * ``waiting`` / ``queued`` -> DEAD (does not count);
+#:   * a TERMINAL owner status -> DEAD (does not count).
+#:
+#: On the TERMINAL leg an UNKNOWN owner does NOT resurrect the row (leg A:
+#: "an unreadable owner does not resurrect a TERMINAL row"), so UNKNOWN and
+#: DEAD collapse to the SAME verdict here: the row does NOT count.  The
+#: census therefore counts a terminal receipt IFF the owner is ``paused``
+#: OR the owner is engaged and FRESH.
+#:
+#: WHY THESE CONSTANTS ARE MIRRORED AND NOT DERIVED: the v0.33.18 shape
+#: derived the owner set from the daemon's own canonical mission vocabulary
+#: (``daemon.services.work_status._STATUS_CANONICAL_MAP`` — the map keys
+#: whose canonical value is ``"processing"``).  The v0.33.20 review ruled
+#: that shape DIVERGED from the house's approved leg for the very SAME
+#: population: the derived map COUNTED the waiting/queued owners (they
+#: canonicalise to ``"processing"``), DROPPED the paused owner (it
+#: canonicalises to ``"paused"``) and carried NO freshness bound AT ALL —
+#: so a wedged or abandoned owner held the census forever.  The house's
+#: APPROVED leg governs THIS population, so the house's constants are
+#: mirrored here verbatim and a PARITY PIN
+#: (``tests/unit/services/disk_watchdog/test_census_carriers.py``) goes RED
+#: if the house leg ever moves.  The daemon package must NOT import from
+#: ``scripts/`` — there is no precedent for it and the daemon wheel does
+#: not ship ``scripts/`` — hence the MIRROR plus the PIN.
+#:
+#: MEASURED CONTEXT (read-only on the live DB by the integrator,
+#: 2027-01-02 11:04Z, ensemble_prod — NOT re-measured here): the OLD
+#: v0.33.18 population and the NEW house-aligned population are BOTH 225
+#: rows today (3 distinct owner instances; owner ages 0.05-0.08 h; all 225
+#: are ``job_type='message'`` mirror rows) and ZERO engaged owners are
+#: stale today.  So this fix changes NOTHING in today's count — it BOUNDS
+#: the population in TIME.  The divergence the review found is a FORWARD
+#: hazard: a wedged running owner, a stale idle/queued owner, or a paused
+#: owner.
+
+#: The house's ENGAGED owner set — mirrors ``ENGAGED_INSTANCE_STATES`` at
+#: ``scripts/maintenance/disk_inflight_detector.py:578``.
+CENSUS_ENGAGED_INSTANCE_STATES: tuple[str, ...] = (
+    "running",
+    "waiting_children",
+    "idle",
+    "paused",
+)
+
+#: The house's ``paused`` special case — mirrors ``INSTANCE_STATUS_PAUSED``
+#: at ``scripts/maintenance/disk_inflight_detector.py:581``.
+CENSUS_PAUSED_INSTANCE_STATE: str = "paused"
+
+#: The house's KNOWN NON-ENGAGED owner states — mirrors
+#: ``KNOWN_NON_ENGAGED_INSTANCE_STATES`` at
+#: ``scripts/maintenance/disk_inflight_detector.py:588``.  A waiting/queued
+#: owner is NOT engaged and NEVER counts.  This constant carries NO
+#: negative SQL clause on purpose: a ``NOT IN`` clause would MASK the very
+#: widening of the owner set that the pins must catch.
+CENSUS_NON_ENGAGED_INSTANCE_STATES: tuple[str, ...] = ("waiting", "queued")
+
+#: The house's idle grace — mirrors ``DEFAULT_IDLE_GRACE_S`` at
+#: ``scripts/maintenance/disk_inflight_detector.py:632``.  It is the ONLY
+#: age ceiling on the owner leg (the house's never-started husk ceiling
+#: applies to rows with NO owner at all and has no census counterpart).
+CENSUS_OWNER_IDLE_GRACE_S: int = 6 * 3600
+
+#: DERIVED from the mirrored ENGAGED set: the states whose liveness the
+#: house BOUNDS by the idle grace (the house's A2/A3 branch — the ENGAGED
+#: set minus ``paused``).  Derived so the ENGAGED set stays the SINGLE
+#: SOURCE of truth: dropping ``paused`` from it empties the A1 branch too.
+CENSUS_FRESH_ENGAGED_INSTANCE_STATES: tuple[str, ...] = tuple(
+    s
+    for s in CENSUS_ENGAGED_INSTANCE_STATES
+    if s != CENSUS_PAUSED_INSTANCE_STATE
+)
+
+#: DERIVED from the mirrored ENGAGED set: the house's A1 branch — ``paused``
+#: holds the claim WHATEVER the stamp says.
+CENSUS_PAUSED_INSTANCE_STATES: tuple[str, ...] = tuple(
+    s
+    for s in CENSUS_ENGAGED_INSTANCE_STATES
+    if s == CENSUS_PAUSED_INSTANCE_STATE
+)
+
+
 @dataclass(frozen=True)
 class CensusCarrier:
     """ONE dispatch carrier the census read saw.
@@ -361,32 +461,6 @@ def _parent_instance_from_source(source: Any) -> str | None:
     return None
 
 
-def _live_instance_statuses() -> tuple[str, ...]:
-    """The raw ``instances.status`` spellings that mean "the mission is LIVE".
-
-    DERIVED — NEVER HAND-WRITTEN — from the daemon's own canonical
-    mission vocabulary (``daemon.services.work_status._STATUS_CANONICAL_MAP``):
-    the map keys whose canonical value is ``"processing"``. A new alias
-    added to that map flows into the census automatically; the public
-    entry point over the same map is ``canonicalize_status()``.
-
-    "Instance liveness IS mission liveness": ``idle`` / ``waiting`` /
-    ``waiting_children`` / ``queued`` / ``running`` all canonicalise to
-    ``processing`` (the work is happening); ``paused`` canonicalises to
-    ``paused`` and ``completed`` / ``failed`` / ``cancelled`` are
-    terminal — none of them is a live lane.
-    """
-    from daemon.services.work_status import _STATUS_CANONICAL_MAP
-
-    return tuple(
-        sorted(
-            raw
-            for raw, canonical in _STATUS_CANONICAL_MAP.items()
-            if canonical == "processing"
-        )
-    )
-
-
 def _lane_id_from_child_source(source: Any, lane_ids: set[str]) -> str | None:
     """The lane instance id a CONSUMED child dispatch belongs to.
 
@@ -431,17 +505,25 @@ def census_live_kind_rows(engine: Any, limit: int = 500) -> list[Any]:
     2. the LIVENESS-EXTENDED population — ``job_queue_items`` rows whose
        ``admission_state`` is ALREADY TERMINAL ('done'/'dead'), that are
        not soft-deleted and that name an instance, INNER JOINED to
-       ``instances`` and filtered to the LIVE status set. A receipt is
-       bookkeeping; the MISSION is the truth — a job row whose receipt
+       ``instances`` and filtered by THE HOUSE'S APPROVED OWNER LEG
+       (the mirrored constants at the top of this module): the row counts
+       IFF the owner is ``paused`` (house A1 — it holds the claim whatever
+       its stamp says) OR the owner is ENGAGED and FRESH (house A2/A3 —
+       ``age(last_activity_at) <= CENSUS_OWNER_IDLE_GRACE_S``, the house's
+       6 h idle grace). A waiting/queued owner NEVER counts, a TERMINAL
+       owner never counts, a STALE engaged owner never counts and an
+       engaged owner with NO ``last_activity_at`` never counts. A receipt
+       is bookkeeping; the MISSION is the truth — a job row whose receipt
        closed while its instance keeps working is STILL a live lane (the
-       census counted "no lanes" while a mission was running). The LIVE
-       status set is DERIVED from the daemon's own canonical mission
-       vocabulary (``daemon.services.work_status._STATUS_CANONICAL_MAP``
-       — the map keys whose canonical value is "processing"), so a new
-       alias flows in automatically; NO status list is hand-written here.
-       THE BOUND IS APPLIED AFTER THE LIVENESS FILTER: the bounded set
-       is "live lanes", NEVER "the N most recent terminal rows" (a busy
-       queue could otherwise push a live lane out of the window).
+       census counted "no lanes" while a mission was running). THE OWNER
+       SET IS THE HOUSE'S, NOT A DERIVED MAP: the v0.33.18 shape derived
+       it from the daemon's canonical mission vocabulary and the review
+       ruled that it DIVERGED from the house's approved leg for this very
+       population (it counted waiting/queued owners, dropped paused, and
+       carried no freshness bound). THE BOUND IS APPLIED AFTER THE
+       LIVENESS FILTER: the bounded set is "live lanes", NEVER "the N
+       most recent terminal rows" (a busy queue could otherwise push a
+       live lane out of the window).
     3. the LIVE ``message_queue`` rows — status in ``MQ_LIVE_STATUSES``
        (pending/ready/processing/retrying), newest first.
 
@@ -473,7 +555,9 @@ def census_live_kind_rows(engine: Any, limit: int = 500) -> list[Any]:
     the grammar — a row whose token is mid-text/backticked/amended
     resolves to None and is skipped).
     """
-    from sqlmodel import Session, or_, select
+    from datetime import datetime, timedelta
+
+    from sqlmodel import Session, and_, or_, select
 
     from daemon.repositories.instance.models import Instance
     from daemon.repositories.job_queue.models import (
@@ -510,10 +594,34 @@ def census_live_kind_rows(engine: Any, limit: int = 500) -> list[Any]:
                 )
             )
         # (2) the LIVENESS-EXTENDED population — a TERMINAL receipt whose
-        # instance is still LIVE is still a live lane. The liveness
-        # filter lives in the SAME query (INNER JOIN + status predicate),
+        # instance is still LIVE is still a live lane. The liveness filter
+        # lives in the SAME query (INNER JOIN + the owner predicate),
         # never as a Python-side post-filter, and the bound is applied
         # AFTER it.
+        #
+        # THE OWNER PREDICATE IS THE HOUSE'S APPROVED LEG (the mirrored
+        # constants above): the row counts IFF the owner is ``paused``
+        # (house A1 — it holds the claim whatever its stamp says) OR the
+        # owner is ENGAGED and FRESH (house A2/A3 — ``age(
+        # last_activity_at) <= CENSUS_OWNER_IDLE_GRACE_S``).  A waiting or
+        # queued owner NEVER counts; a TERMINAL owner never counts; a stale
+        # engaged owner never counts; an engaged owner with NO
+        # ``last_activity_at`` never counts.
+        #
+        # THE CUTOFF uses the SAME idiom as ``latest_reclaim_lane_anchor``
+        # in THIS file: a NAIVE-UTC ISO-8601 stamp (``now_iso()`` minus the
+        # grace).  It is bound back as the naive datetime it encodes
+        # because ``instances.last_activity_at`` is a TIMESTAMP column and
+        # NOT the TEXT ``created_at`` of the job row: bound as TEXT, its
+        # "T" separator sorts AFTER every stored row on SQLite (the
+        # storage format is "YYYY-MM-DD HH:MM:SS.ffffff") and the
+        # comparison would silently match NOTHING — the opposite of the
+        # house's rule, and invisible on PostgreSQL.
+        owner_cutoff_iso = (
+            datetime.fromisoformat(now_iso())
+            - timedelta(seconds=int(CENSUS_OWNER_IDLE_GRACE_S))
+        ).isoformat()
+        owner_cutoff = datetime.fromisoformat(owner_cutoff_iso)
         live_stmt = (
             select(JobItem)
             .join(Instance, Instance.instance_id == JobItem.instance_id)
@@ -526,7 +634,18 @@ def census_live_kind_rows(engine: Any, limit: int = 500) -> list[Any]:
                 ),
                 JobItem.deleted_at.is_(None),  # type: ignore[attr-defined]
                 JobItem.instance_id.is_not(None),  # type: ignore[attr-defined]
-                Instance.status.in_(_live_instance_statuses()),
+                or_(
+                    # house A1 — paused holds the claim, whatever the stamp
+                    Instance.status.in_(CENSUS_PAUSED_INSTANCE_STATES),
+                    # house A2/A3 — engaged AND fresh
+                    and_(
+                        Instance.status.in_(
+                            CENSUS_FRESH_ENGAGED_INSTANCE_STATES
+                        ),
+                        Instance.last_activity_at.is_not(None),
+                        Instance.last_activity_at >= owner_cutoff,
+                    ),
+                ),
             )
             .order_by(JobItem.created_at.desc())
             .limit(int(limit))

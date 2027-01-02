@@ -34,6 +34,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -60,6 +61,28 @@ CLI_DETECTOR = REPO_ROOT / "scripts" / "maintenance" / "disk_inflight_detector.p
 PARENT_INSTANCE = "45fad377-0bd8-4a8d-a290-0972be921ff0"
 CHILD_INSTANCE = "384d868a-6c83-4142-a06c-1c32202a62ae"
 CHILD_SOURCE = f"internal_agent:{PARENT_INSTANCE}"
+
+#: The house's idle grace — the census's owner freshness bound.  The house's
+#: own constant: ``DEFAULT_IDLE_GRACE_S`` at
+#: ``scripts/maintenance/disk_inflight_detector.py:632``.
+HOUSE_IDLE_GRACE_S = 6 * 3600
+
+
+def _fresh_stamp() -> datetime:
+    """A FRESH naive-UTC ``last_activity_at`` — NOW minus 1 minute.
+
+    RELATIVE to the real now: the clock is NEVER frozen, so the census's
+    own now-based cutoff and the test's cutoff agree without a seam.
+    """
+    return datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1)
+
+
+def _stale_stamp() -> datetime:
+    """A STALE naive-UTC ``last_activity_at`` — NOW minus 7 hours.
+
+    Older than the house's 6 h idle grace, so the owner is NOT fresh.
+    """
+    return datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=7)
 
 
 def _cfg():
@@ -899,6 +922,7 @@ def test_terminal_receipt_live_instance_counted_as_inflight(engine):
             agent_id="maintenancer",
             agent_dir="/agents/maintenancer",
             status="running",
+            last_activity_at=_fresh_stamp(),  # the house's owner leg is FRESHNESS-BOUNDED
         ))
         session.commit()
 
@@ -943,6 +967,7 @@ def test_terminal_receipt_dead_instance_not_counted(engine, dead_status):
             agent_id="maintenancer",
             agent_dir="/agents/maintenancer",
             status=dead_status,
+            last_activity_at=_fresh_stamp(),  # FRESH: the owner STATUS is what excludes the row
         ))
         session.commit()
 
@@ -1126,6 +1151,7 @@ def test_measured_case_terminal_live_carryforward(engine):
             agent_id="maintenancer",
             agent_dir="/agents/maintenancer",
             status="running",
+            last_activity_at=_fresh_stamp(),  # the house's owner leg is FRESHNESS-BOUNDED
         ))
         session.add(MessageQueue(
             message_id=msg_id,
@@ -1174,6 +1200,7 @@ def test_measured_case_terminal_dead_not_counted(engine):
             agent_id="maintenancer",
             agent_dir="/agents/maintenancer",
             status="completed",
+            last_activity_at=_fresh_stamp(),  # FRESH: the owner STATUS is what excludes the row
         ))
         session.add(MessageQueue(
             message_id=msg_id,
@@ -1239,6 +1266,7 @@ def test_backstop_shape_a_consumed_receipt_lane_is_still_named(engine):
             agent_id="maintenancer",
             agent_dir="/agents/maintenancer",
             status="running",
+            last_activity_at=_fresh_stamp(),  # the house's owner leg is FRESHNESS-BOUNDED
         ))
         session.add(MessageQueue(
             message_id=msg_id,
@@ -1291,6 +1319,7 @@ def test_backstop_shape_a_same_lane_with_dead_instance_is_not_counted(engine):
             agent_id="maintenancer",
             agent_dir="/agents/maintenancer",
             status="completed",
+            last_activity_at=_fresh_stamp(),  # FRESH: the owner STATUS is what excludes the row
         ))
         session.add(MessageQueue(
             message_id=msg_id,
@@ -1354,6 +1383,7 @@ def test_consumed_child_nonfinal_token_does_not_name_lane(engine, bad_text):
             agent_id="maintenancer",
             agent_dir="/agents/maintenancer",
             status="running",
+            last_activity_at=_fresh_stamp(),  # the house's owner leg is FRESHNESS-BOUNDED
         ))
         session.add(MessageQueue(
             message_id=msg_id,
@@ -1372,3 +1402,330 @@ def test_consumed_child_nonfinal_token_does_not_name_lane(engine, bad_text):
     fences = Fences(engine, _cfg())
     ok, view = fences.check_census("disk-cleanup")
     assert ok is True
+
+
+# ════════════════════════════════════════════════════════════════════════
+# v0.33.20 — THE CENSUS OWNER LEG, RE-ALIGNED WITH THE HOUSE'S APPROVED
+# RULE 3.
+#
+# THE REVIEW'S BLOCKING FINDING: the v0.33.18 liveness-extended population
+# used an owner-liveness rule that was UNBOUNDED IN TIME and DIVERGED from
+# the house's approved leg for the IDENTICAL population ("a TERMINAL job row
+# whose owner is still engaged").  The house's leg is
+# ``scripts/maintenance/disk_inflight_detector.py`` (rule 3): the owner set is
+# the house's ENGAGED set {running, waiting_children, idle, paused} and the
+# owner's freshness is BOUNDED by the house's 6 h idle grace.
+#
+# THE PINS BELOW make that bound and the ENGAGED / non-engaged split
+# MUTATION-SENSITIVE: a waiting/queued owner MUST NOT count, a paused owner
+# MUST count (house A1 — even with a STALE stamp), a stale
+# ``last_activity_at`` MUST NOT count, and an engaged owner with NO
+# ``last_activity_at`` MUST NOT count (house UNKNOWN -> leg A does not
+# resurrect a TERMINAL row).
+# ════════════════════════════════════════════════════════════════════════
+
+
+def _seed_terminal_receipt(
+    engine,
+    *,
+    instance_id,
+    owner_status,
+    last_activity_at,
+    message,
+):
+    """Seed ONE TERMINAL job receipt whose owner instance carries
+    ``owner_status`` and ``last_activity_at``.
+
+    The receipt is ``admission_state='done'`` (a TERMINAL receipt) — the
+    liveness-extended population's own shape.
+    """
+    from daemon.repositories.instance.models import Instance
+
+    with Session(engine) as session:
+        session.add(JobItem(
+            job_id=instance_id,
+            agent_id="maintenancer",
+            agent_dir="/agents/maintenancer",
+            instance_id=instance_id,
+            message=message,
+            admission_state="done",
+        ))
+        session.add(Instance(
+            instance_id=instance_id,
+            agent_id="maintenancer",
+            agent_dir="/agents/maintenancer",
+            status=owner_status,
+            last_activity_at=last_activity_at,
+        ))
+        session.commit()
+    return instance_id
+
+
+#: THE CENSUS LANE'S DOCUMENTED COUNT INSTRUMENT — the shape published in
+#: ``.agents/shared/planning/sonic-team/watchdog-census-liveness/HANDOFF.md``
+#: ("``SELECT job_type, count(*) FROM job_queue_items j JOIN instances i ON
+#: i.instance_id = j.instance_id WHERE ...``"), UPDATED to the house-aligned
+#: population and expressed PORTABLY: the freshness bound is a BOUND
+#: PARAMETER (the test engine is SQLite, so NOT ``now() - interval``).
+#:
+#: THE STATUS LISTS AND THE GRACE ARE WRITTEN OUT INDEPENDENTLY of the
+#: production constants on purpose: an instrument that READ ``storage``'s
+#: mirrored constants would agree with a broken census and would prove
+#: NOTHING.
+CENSUS_COUNT_INSTRUMENT_SQL = """
+SELECT count(*)
+  FROM job_queue_items j
+  JOIN instances i ON i.instance_id = j.instance_id
+ WHERE j.admission_state IN ('done', 'dead')
+   AND j.deleted_at IS NULL
+   AND (
+         i.status IN ('paused')
+      OR (   i.status IN ('running', 'waiting_children', 'idle')
+          AND i.last_activity_at IS NOT NULL
+          AND i.last_activity_at >= :cutoff )
+       )
+"""
+
+
+def test_census_owner_constants_match_the_house_leg():
+    """THE PARITY PIN — the daemon's mirrored owner constants EQUAL the
+    house's own constants.
+
+    The house script is IMPORTABLE (stdlib-only imports, an
+    ``if __name__ == "__main__"`` guard), so the pin loads it from the path
+    RELATIVE TO THIS FILE (it works from any cwd) and compares.  If the
+    house's approved leg ever moves — a status added to the ENGAGED set, the
+    idle grace changed, a state moved between the engaged and the
+    non-engaged set — this pin goes RED.  THAT IS THE POINT.
+    """
+    spec = importlib.util.spec_from_file_location(
+        "disk_inflight_detector_owner_leg_pin", CLI_DETECTOR
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+
+    from daemon.services.disk_watchdog import storage
+
+    # the ENGAGED set
+    assert set(storage.CENSUS_ENGAGED_INSTANCE_STATES) == set(
+        module.ENGAGED_INSTANCE_STATES
+    )
+    # the idle grace
+    assert storage.CENSUS_OWNER_IDLE_GRACE_S == module.DEFAULT_IDLE_GRACE_S
+    # the known NON-ENGAGED states
+    assert set(storage.CENSUS_NON_ENGAGED_INSTANCE_STATES) == set(
+        module.KNOWN_NON_ENGAGED_INSTANCE_STATES
+    )
+    # the house's non-engaged set is DISJOINT from the mirrored engaged set
+    assert not (
+        set(module.KNOWN_NON_ENGAGED_INSTANCE_STATES)
+        & set(storage.CENSUS_ENGAGED_INSTANCE_STATES)
+    )
+    # the paused special case
+    assert storage.CENSUS_PAUSED_INSTANCE_STATE == module.INSTANCE_STATUS_PAUSED
+    # the DERIVED split covers the ENGAGED set exactly: the freshness-bound
+    # states plus the A1 (paused) branch, with no overlap between them.
+    assert (
+        set(storage.CENSUS_FRESH_ENGAGED_INSTANCE_STATES)
+        | set(storage.CENSUS_PAUSED_INSTANCE_STATES)
+        == set(storage.CENSUS_ENGAGED_INSTANCE_STATES)
+    )
+    assert not (
+        set(storage.CENSUS_FRESH_ENGAGED_INSTANCE_STATES)
+        & set(storage.CENSUS_PAUSED_INSTANCE_STATES)
+    )
+
+
+@pytest.mark.parametrize("engaged_status", ["running", "waiting_children", "idle"])
+def test_census_fresh_engaged_owner_counts(engine, engaged_status):
+    """A FRESH engaged owner (running / waiting_children / idle) COUNTS."""
+    import uuid
+
+    from daemon.services.disk_watchdog import storage
+
+    lane_id = _seed_terminal_receipt(
+        engine,
+        instance_id=str(uuid.uuid4()),
+        owner_status=engaged_status,
+        last_activity_at=_fresh_stamp(),
+        message="run the lane\nkind=disk-cleanup",
+    )
+
+    carriers = storage.census_live_kind_rows(engine)
+    assert [c.instance_id for c in carriers] == [lane_id]
+
+
+@pytest.mark.parametrize("non_engaged_status", ["waiting", "queued"])
+def test_census_non_engaged_owner_never_counts(engine, non_engaged_status):
+    """A waiting / queued owner NEVER counts (the house's KNOWN NON-ENGAGED
+    states — not engaged, so not a live lane)."""
+    import uuid
+
+    from daemon.services.disk_watchdog import storage
+
+    _seed_terminal_receipt(
+        engine,
+        instance_id=str(uuid.uuid4()),
+        owner_status=non_engaged_status,
+        last_activity_at=_fresh_stamp(),
+        message="run the lane\nkind=disk-cleanup",
+    )
+
+    carriers = storage.census_live_kind_rows(engine)
+    assert carriers == []
+
+
+@pytest.mark.parametrize("stamp", ["fresh", "stale"])
+def test_census_paused_owner_counts_whatever_the_stamp(engine, stamp):
+    """House A1: a PAUSED owner holds the claim WHATEVER the stamp says.
+
+    A paused instance's ``last_activity_at`` FREEZES at pause time (no
+    turns run while paused), so a pause longer than the idle grace is the
+    NORMAL shape — the census must still read the lane as live.
+    """
+    import uuid
+
+    from daemon.services.disk_watchdog import storage
+
+    last_activity = _fresh_stamp() if stamp == "fresh" else _stale_stamp()
+    lane_id = _seed_terminal_receipt(
+        engine,
+        instance_id=str(uuid.uuid4()),
+        owner_status="paused",
+        last_activity_at=last_activity,
+        message="run the lane\nkind=disk-cleanup",
+    )
+
+    carriers = storage.census_live_kind_rows(engine)
+    assert [c.instance_id for c in carriers] == [lane_id]
+
+
+@pytest.mark.parametrize("engaged_status", ["running", "waiting_children", "idle"])
+def test_census_stale_engaged_owner_never_counts(engine, engaged_status):
+    """A STALE engaged owner NEVER counts (the house's 6 h idle grace)."""
+    import uuid
+
+    from daemon.services.disk_watchdog import storage
+
+    _seed_terminal_receipt(
+        engine,
+        instance_id=str(uuid.uuid4()),
+        owner_status=engaged_status,
+        last_activity_at=_stale_stamp(),
+        message="run the lane\nkind=disk-cleanup",
+    )
+
+    carriers = storage.census_live_kind_rows(engine)
+    assert carriers == []
+
+
+def test_census_null_last_activity_owner_never_counts(engine):
+    """An engaged owner with NO ``last_activity_at`` NEVER counts.
+
+    The house's probe returns UNKNOWN for that shape, and an UNKNOWN owner
+    does NOT resurrect a TERMINAL row (house leg A) — so the row does not
+    count.
+    """
+    import uuid
+
+    from daemon.services.disk_watchdog import storage
+
+    _seed_terminal_receipt(
+        engine,
+        instance_id=str(uuid.uuid4()),
+        owner_status="running",
+        last_activity_at=None,
+        message="run the lane\nkind=disk-cleanup",
+    )
+
+    carriers = storage.census_live_kind_rows(engine)
+    assert carriers == []
+
+
+def test_census_count_equals_the_handoff_count_instrument(engine):
+    """THE BINDING ACCEPTANCE TEST (operator-ruled, v0.33.20).
+
+    THE CENSUS'S COUNT MUST BE RE-DERIVED FROM THE SAME CARRIERS IT READS:
+    the expectation comes from the census lane's OWN count instrument (the
+    HANDOFF's ``SELECT ... count(*)`` shape, updated to the house-aligned
+    population), run over the SAME seeded rows — NOT from a hand-computed
+    constant and NOT from a Python re-implementation of the predicate.
+
+    The fixture is a MIXED population: a FRESH engaged owner, a STALE
+    owner, a PAUSED owner (fresh AND stale — house A1), a waiting owner and
+    a queued owner, each with its own TERMINAL job-receipt row.  The
+    stamps are RELATIVE to the real now (fresh = now - 1 minute, stale =
+    now - 7 hours), so the census's own now-based cutoff and the test's
+    cutoff agree; the clock is NEVER frozen.
+    """
+    import uuid
+
+    from sqlalchemy import DateTime, bindparam, text
+
+    from daemon.services.disk_watchdog import storage
+
+    fresh = _fresh_stamp()
+    stale = _stale_stamp()
+
+    owners = [
+        # (marker, owner status, last_activity_at, counts?)
+        ("fresh-running", "running", fresh, True),
+        ("stale-running", "running", stale, False),
+        ("paused-fresh", "paused", fresh, True),
+        ("paused-stale", "paused", stale, True),
+        ("waiting", "waiting", fresh, False),
+        ("queued", "queued", fresh, False),
+    ]
+    for marker, owner_status, stamp, _counts in owners:
+        _seed_terminal_receipt(
+            engine,
+            instance_id=str(uuid.uuid4()),
+            owner_status=owner_status,
+            last_activity_at=stamp,
+            message=f"owner={marker}\nrun the lane\nkind=disk-cleanup",
+        )
+
+    # the census — the carriers it returns over the seeded rows
+    carriers = storage.census_live_kind_rows(engine)
+    # every carrier here is a TERMINAL-receipt carrier (the fixture seeds
+    # no receipt-alive job row and no live message_queue row), so the
+    # census's COUNT is directly comparable with the instrument's.
+    assert all(c.source_table == "job_queue_items" for c in carriers)
+    present = {c.message.splitlines()[0] for c in carriers}
+
+    # the INSTRUMENT — the census lane's own count SQL, over the SAME rows.
+    # The cutoff is a BOUND PARAMETER (portable: the test engine is SQLite,
+    # so NOT ``now() - interval``).
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(
+        seconds=HOUSE_IDLE_GRACE_S
+    )
+    with Session(engine) as session:
+        # the cutoff is bound as a TYPED timestamp parameter: the raw text
+        # of the instrument is the HANDOFF's SQL shape, and the typed bind
+        # keeps the SQLite engine on SQLAlchemy's own datetime formatter
+        # (an untyped datetime parameter would fall back to sqlite3's
+        # deprecated default adapter).
+        instrument_count = session.exec(
+            text(CENSUS_COUNT_INSTRUMENT_SQL).bindparams(
+                bindparam("cutoff", type_=DateTime)
+            ),
+            params={"cutoff": cutoff},
+        ).one()[0]
+
+    # the census's COUNT EQUALS the count the instrument returns
+    assert len(carriers) == instrument_count
+    # ... and the instrument is not vacuous (a broken JOIN would make both
+    # sides zero and the equality above would hold trivially)
+    assert instrument_count > 0
+
+    # ... and the bound's COMPOSITION, THROUGH THE SAME INSTRUMENT: the
+    # STALE carrier is ABSENT, the paused owner IS present, and the
+    # waiting / queued owners are NEVER present.
+    assert "owner=fresh-running" in present
+    assert "owner=stale-running" not in present
+    assert "owner=paused-fresh" in present
+    assert "owner=paused-stale" in present
+    assert "owner=waiting" not in present
+    assert "owner=queued" not in present
