@@ -157,6 +157,20 @@ V_RETIRE = "RETIRE"
 V_BLOCK = "BLOCK"
 V_REPORT = "REPORT"
 
+#: THE HOUSE HOLD MARKERS — a marker directory under the canonical repo, the
+#: STRUCTURED marker line, and the reason token.  A marker is an explicit,
+#: NON-documentation file (not ``README*``, not ``*.md``) whose structured
+#: line is ``path: <absolute path>`` (``path=<abs>``; a leading ``held `` is
+#: accepted).  A bare path in prose is NOT a hold.
+#:
+#: THE REGEX IS COPIED, NOT IMPORTED: the house reference implementation is
+#: scripts/maintenance/disk_class_tmp_unattended.py and the modules of one
+#: commission are file-disjoint by contract — a shared import would couple
+#: two files that must merge separately.
+HOLD_DIR_RELATIVE = (".agents", "shared", "maintenance", "holds")
+HELD_LINE_RE = re.compile(r"^\s*(?:held\s+)?path\s*[:=]\s*(\S+)\s*$")
+REASON_HELD_BY_NAME = "held-by-name"
+
 #: Abandoned window, in days.
 ABANDONED_DAYS = 7.0
 REPORT_WINDOW_DAYS = 5.0
@@ -511,6 +525,69 @@ def census_summary(records: list[dict], raw: dict, canonical: str) -> dict:
 
 def registry_fingerprint(raw: dict) -> tuple:
     return tuple(sorted((name, record.get("content", "")) for name, record in raw.items()))
+
+
+def default_hold_dir(repo: str) -> str:
+    """The house hold-marker directory: ``<repo>/.agents/shared/maintenance/holds``."""
+    return os.path.join(repo, *HOLD_DIR_RELATIVE)
+
+
+def is_documentation_file(path: str) -> bool:
+    """A README/``.md`` documents the convention; it never asserts a hold."""
+    base = os.path.basename(path)
+    if base.lower().startswith("readme"):
+        return True
+    return base.lower().endswith(".md")
+
+
+def extract_held_paths(content: str) -> list[str]:
+    """The absolute paths a marker names — STRUCTURED lines only.
+
+    ``path: <abs>`` / ``path=<abs>`` (a leading ``held `` is accepted).  A
+    bare path mentioned in PROSE is not a hold.
+    """
+    out: list[str] = []
+    for line in (content or "").splitlines():
+        match = HELD_LINE_RE.match(line)
+        if not match:
+            continue
+        value = match.group(1).strip()
+        if value.startswith("/"):
+            out.append(value)
+    return out
+
+
+def read_hold_markers(repo: str) -> tuple[set[str], list[str]]:
+    """``(held_paths, marker_files)`` — the paths the house hold markers name.
+
+    An ABSENT directory means ZERO holds (not an error) — the house
+    convention.  A marker that cannot be read asserts nothing; a marker that
+    names no absolute path asserts nothing; a README/``.md`` file is
+    documentation, never a marker.  Both the literal path and its
+    realpath-normalised form are held, so a symlinked registration still
+    matches.
+    """
+    held: set[str] = set()
+    files: list[str] = []
+    directory = default_hold_dir(repo)
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError:
+        return held, files
+    for name in names:
+        path = os.path.join(directory, name)
+        try:
+            if not os.path.isfile(path) or is_documentation_file(path):
+                continue
+            with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                content = handle.read()
+        except OSError:
+            continue
+        files.append(path)
+        for held_path in extract_held_paths(content):
+            held.add(held_path)
+            held.add(os.path.realpath(held_path))
+    return held, files
 
 
 def registry_gate(candidate_real: str, raw: dict) -> str | None:
@@ -1463,6 +1540,19 @@ def _evaluate_inner(record: dict, ctx: dict) -> dict | None:
         candidate["_gated"] = False
         return candidate
 
+    # ── THE HOUSE HOLD MARKERS ─────────────────────────────────────────────
+    # A marker that names this tree is an EXPLICIT operator assertion: the
+    # tree is held and is NEVER proposed for retirement (the house reason
+    # token is "held-by-name", the same token the tmp sweeper uses).  The
+    # check sits BEFORE the registry gate and the rule ladder because a hold
+    # is a statement about THIS tree, not about its class.
+    if ctx.get("held_paths") and real in ctx["held_paths"]:
+        candidate["class"] = "stage" if is_stage else ("base" if is_base else "worktree")
+        candidate["verdict"] = V_REPORT
+        candidate["reasons"] = [REASON_HELD_BY_NAME]
+        candidate["_gated"] = False  # a hold is a KEEP: never gated, never retired
+        return candidate
+
     # ── REGISTRY GATE: before anything else. ────────────────────────────────
     gate = registry_gate(real, ctx["raw"])
     if gate is not None:
@@ -2283,6 +2373,7 @@ def make_context(args) -> dict:
         parsed for parsed in staged_journal.values() if parsed is not None
     }
     census, raw, _store = build_census(repo)
+    held_paths, hold_markers = read_hold_markers(repo)
     return {
         "repo": repo,
         "canonical": repo,
@@ -2300,6 +2391,8 @@ def make_context(args) -> dict:
         "staged_journal_versions": journal_versions,
         "promoted_versions": promoted,
         "pin_paths": scripts_pin_paths(state, repo),
+        "held_paths": held_paths,
+        "hold_markers": hold_markers,
         "protect": [os.path.realpath(path) for path in (args.protect or [])],
         "raw": raw,
         "fingerprint": registry_fingerprint(raw),

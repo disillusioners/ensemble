@@ -1199,6 +1199,61 @@ def successor_gate(tag, state_present, promoted, promote_events=None):
     return False, f"successor-unproven(no-promoted-release-newer-than:{tag or 'untagged'})", None
 
 
+#: THE HOUSE HOLD MARKERS — the marker directory (relative to the canonical
+#: repo), the STRUCTURED marker line, and the reason token.  A marker is an
+#: EXPLICIT, non-documentation file (not ``README*``, not ``*.md``) whose
+#: structured line is ``path: <absolute path>`` (``path=<abs>``; a leading
+#: ``held `` is accepted).  A bare path in PROSE is not a hold.
+#:
+#: THE PATTERN IS COPIED, NOT IMPORTED: the house reference implementation is
+#: scripts/maintenance/disk_class_tmp_unattended.py and the modules of one
+#: commission are file-disjoint by contract — a shared import would couple
+#: two files that must merge separately.
+_HOLD_DIR_RELATIVE = (".agents", "shared", "maintenance", "holds")
+_HELD_LINE_RE = re.compile(r"^\s*(?:held\s+)?path\s*[:=]\s*(\S+)\s*$")
+REASON_HELD_BY_NAME = "held-by-name"
+
+
+def read_hold_markers(repo_path):
+    """(held_paths, marker_files) — the paths the house hold markers name.
+
+    An ABSENT directory means ZERO holds (not an error).  A marker that
+    cannot be read asserts nothing; a marker that names no absolute path
+    asserts nothing; a README/``.md`` file is documentation, never a marker.
+    Both the literal path and its realpath-normalised form are held, so a
+    symlinked tree still matches.
+    """
+    held, files = set(), []
+    directory = os.path.join(repo_path, *_HOLD_DIR_RELATIVE)
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError:
+        return held, files
+    for name in names:
+        path = os.path.join(directory, name)
+        base = os.path.basename(path).lower()
+        if base.startswith("readme") or base.endswith(".md"):
+            continue  # documentation, never a marker
+        try:
+            if not os.path.isfile(path):
+                continue
+            with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                content = handle.read()
+        except OSError:
+            continue
+        files.append(path)
+        for line in content.splitlines():
+            match = _HELD_LINE_RE.match(line)
+            if not match:
+                continue
+            value = match.group(1).strip()
+            if not value.startswith("/"):
+                continue
+            held.add(value)
+            held.add(os.path.realpath(value))
+    return held, files
+
+
 def read_census(census_path):
     """Load the `wt.active.*` / `wt.claim.*` census rows (JSON object).
 
@@ -1360,6 +1415,10 @@ class Ctx:
         else:
             self.staged_source = "none"
         self.instance_liveness, self.instance_status_info, self.instance_status_err = read_instance_status(instance_status_arg)
+        # THE HOUSE HOLD MARKERS — a marker that names a tree KEEPS it.  The
+        # marker directory lives under the canonical repo; an absent directory
+        # means ZERO holds (not an error).
+        self.held_paths, self.hold_markers = read_hold_markers(repo)
         # apply-mode hard refuse for explicitly passed but unreadable
         # (the SINGLE-TREE CLOSE path is an ACTION path too: it removes).
         if ((apply_mode or close_path) and instance_status_arg
@@ -1873,6 +1932,16 @@ class Ctx:
                 out.append(row.pid)
         return sorted(out)
 
+    def is_held_by_name(self, real_path):
+        """True when a HOUSE HOLD MARKER names this tree (exact path).
+
+        The marker is an EXPLICIT operator assertion: the tree is held and is
+        never proposed for retirement, whatever its hygiene says.  The
+        marker directory lives under the canonical repo; an absent directory
+        means ZERO holds (not an error).
+        """
+        return bool(self.held_paths) and real_path in self.held_paths
+
     def proc_unavailable_reason(self):
         """The named refusal for an UNAVAILABLE proc census (nothing read).
 
@@ -2383,6 +2452,13 @@ def evaluate_tree(block, ctx):
         # the identity was resolved through a foreign gitdir — NO keep role
         # (the pointer-copy refusal below is absolute)
         pass
+    elif ctx.is_held_by_name(real):
+        # ── THE HOUSE HOLD MARKERS — an EXPLICIT operator assertion: the
+        #    marker names THIS tree, so it is HELD and never proposed for
+        #    retirement.  The check sits BEFORE the role ladder (a hold is a
+        #    statement about this tree, not about its role) and AFTER the
+        #    pointer-copy guard (that refusal is absolute).
+        role = REASON_HELD_BY_NAME
     elif current and tag and tag == current:
         role = "current-release"
     elif rollback and tag and tag == rollback:
