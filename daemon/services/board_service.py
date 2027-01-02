@@ -43,12 +43,34 @@ touching it.
 The item shape (canonical, all four tools)::
 
     {id, title, body_md, status, tags[], project_id, due_at, priority,
-     linked_job_ids[], created_by_instance, created_at, updated_at}
+     linked_job_ids[], quick_ref_job_id, quick_ref_instance_id,
+     created_by_instance, created_at, updated_at}
 
 The create-only field set is ``{title, project_id, tags, priority}``:
 ``tags`` is IMMUTABLE post-create (the junction rows are written only
 by ``create_item``) and ``board_update`` carries no tag, title,
 project_id or priority parameter at all.
+
+The quick-reference pointers
+----------------------------
+``quick_ref_job_id`` and ``quick_ref_instance_id`` are OPAQUE pointers
+to the RUNNING job / instance the item describes. They are NOT a second
+linked-job list: ``linked_job_ids`` (and the update-only ``add_job_id``)
+remain the grow-only, append-only linked-job list, and the quick-ref
+fields never touch it.
+
+The two fields carry a THREE-WAY update semantics:
+
+* ``None`` (omitted OR an explicit null) means UNCHANGED;
+* an explicit EMPTY STRING ``""`` means CLEARED (stored NULL);
+* a non-empty string means SET.
+
+An empty or omitted value NEVER blocks a create or an update — empty
+always means "no running item is attached". On create an empty value is
+stored as NULL. A value that is not a string, or whose stripped form is
+longer than 128 characters, is a ``BoardValidationError``. The stored
+value is assigned only when it actually changes, and ``updated_at`` is
+bumped only then — exactly like every other mutable field.
 
 The deadline path
 -----------------
@@ -102,6 +124,9 @@ MAX_TITLE_LENGTH = 512
 MIN_PRIORITY = 1
 MAX_PRIORITY = 5
 
+#: Maximum length of ONE opaque quick-reference pointer (the bound).
+MAX_QUICK_REF_LENGTH = 128
+
 #: ``board_list`` page-size bounds.
 MIN_LIMIT = 1
 MAX_LIMIT = 200
@@ -142,6 +167,8 @@ class BoardService:
         tags: list[str] | None = None,
         due_at: str | None = None,
         priority: int | None = None,
+        quick_ref_job_id: str | None = None,
+        quick_ref_instance_id: str | None = None,
         created_by_instance: str,
     ) -> dict:
         """Create one board item (and its tag rows) in a single transaction.
@@ -156,6 +183,13 @@ class BoardService:
             due_at: Optional tz-aware ISO-8601 deadline. Normalised to
                 fixed-width UTC by ``_to_utc_iso``.
             priority: Optional 1-5. NULL means unset.
+            quick_ref_job_id: Optional OPAQUE quick-reference pointer to
+                the RUNNING job the item describes. NOT a second
+                linked-job list. An empty value is legal and means "no
+                running item is attached" (stored NULL); a non-empty
+                value is stored stripped.
+            quick_ref_instance_id: Same, for the RUNNING instance the
+                item describes.
             created_by_instance: The authoring instance id. Stamped by
                 the caller (the tool closure) — an agent can never
                 supply this value.
@@ -164,8 +198,8 @@ class BoardService:
             The created item in the canonical item shape.
 
         Raises:
-            BoardValidationError: an invalid title, priority, or
-                deadline.
+            BoardValidationError: an invalid title, priority, deadline,
+                or quick-reference pointer.
             BoardError: an unexpected persistence failure.
         """
         clean_title = self._validate_title(title)
@@ -174,6 +208,14 @@ class BoardService:
         clean_priority = self._validate_priority(priority)
         clean_due = self._normalize_due(due_at, "due_at")
         clean_tags = self._normalize_tags(tags)
+        # An empty quick-ref pointer is NEVER an error — it means "no
+        # running item is attached" and is stored as NULL.
+        clean_qr_job = self._normalize_quick_ref(
+            quick_ref_job_id, "quick_ref_job_id"
+        )
+        clean_qr_instance = self._normalize_quick_ref(
+            quick_ref_instance_id, "quick_ref_instance_id"
+        )
 
         with self._write_lock:
             for attempt in (1, 2):
@@ -191,6 +233,8 @@ class BoardService:
                                 due_at=clean_due,
                                 priority=clean_priority,
                                 linked_job_ids=[],
+                                quick_ref_job_id=clean_qr_job,
+                                quick_ref_instance_id=clean_qr_instance,
                                 created_by_instance=created_by_instance,
                                 created_at=now,
                                 updated_at=now,
@@ -225,6 +269,8 @@ class BoardService:
         add_job_id: str | None = None,
         body_md: str | None = None,
         due_at: str | None = None,
+        quick_ref_job_id: str | None = None,
+        quick_ref_instance_id: str | None = None,
         author_instance: str,
     ) -> dict:
         """Update one board item and optionally append a note.
@@ -247,6 +293,16 @@ class BoardService:
             due_at: Optional replacement deadline (tz-aware ISO-8601).
                 REPLACEABLE but not clearable — ``due_at=None`` means
                 "no change".
+            quick_ref_job_id: Optional OPAQUE quick-reference pointer to
+                the RUNNING job the item describes. THREE-WAY:
+                ``None`` (omitted or an explicit null) means UNCHANGED,
+                an explicit EMPTY STRING means CLEARED (stored NULL), a
+                non-empty string means SET. Empty is always legal — it
+                means "no running item is attached". NOT a second
+                linked-job list: ``add_job_id`` / ``linked_job_ids``
+                stay the grow-only linked-job list.
+            quick_ref_instance_id: Same, for the RUNNING instance the
+                item describes.
             author_instance: The authoring instance id, stamped by the
                 caller (the tool closure).
 
@@ -265,6 +321,13 @@ class BoardService:
         clean_due = self._normalize_due(due_at, "due_at") if due_at is not None else None
         note_text = note.strip() if isinstance(note, str) else ""
         job_id = add_job_id.strip() if isinstance(add_job_id, str) else ""
+        # The quick-ref pointers carry THREE-WAY semantics — ``None`` is
+        # UNCHANGED (never a validation target), an empty string is
+        # CLEARED, a non-empty string is SET.
+        qf_job = self._validate_quick_ref(quick_ref_job_id, "quick_ref_job_id")
+        qf_instance = self._validate_quick_ref(
+            quick_ref_instance_id, "quick_ref_instance_id"
+        )
 
         with self._write_lock:
             with Session(self._engine) as session:
@@ -290,6 +353,18 @@ class BoardService:
                         if job_id not in linked:
                             linked.append(job_id)
                             row.linked_job_ids = linked
+                            changed = True
+                    # The quick-ref pointers NEVER touch the linked-job
+                    # list — they are a SEPARATE, single-valued pointer.
+                    if qf_job is not None:
+                        target = qf_job or None
+                        if target != row.quick_ref_job_id:
+                            row.quick_ref_job_id = target
+                            changed = True
+                    if qf_instance is not None:
+                        target = qf_instance or None
+                        if target != row.quick_ref_instance_id:
+                            row.quick_ref_instance_id = target
                             changed = True
 
                     note_appended = False
@@ -515,6 +590,45 @@ class BoardService:
         return _to_utc_iso(value, field=field)
 
     @staticmethod
+    def _validate_quick_ref(value: str | None, field: str) -> str | None:
+        """Validate ONE opaque quick-reference pointer.
+
+        Returns ``None`` for a ``None`` input — on the UPDATE path
+        ``None`` means UNCHANGED (there is nothing to validate and
+        nothing to write), and on the CREATE path it means "unset".
+
+        A non-``str`` value, or a stripped value longer than
+        :data:`MAX_QUICK_REF_LENGTH`, is a ``BoardValidationError``.
+
+        The returned value is the STRIPPED string — possibly empty. The
+        empty string is legal: it means "no running item is attached".
+        """
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise BoardValidationError(
+                f"{field} must be a string of at most "
+                f"{MAX_QUICK_REF_LENGTH} characters"
+            )
+        clean = value.strip()
+        if len(clean) > MAX_QUICK_REF_LENGTH:
+            raise BoardValidationError(
+                f"{field} must be a string of at most "
+                f"{MAX_QUICK_REF_LENGTH} characters"
+            )
+        return clean
+
+    @classmethod
+    def _normalize_quick_ref(cls, value: str | None, field: str) -> str | None:
+        """Normalise ONE opaque quick-reference pointer for the CREATE path.
+
+        Empty is NEVER an error here: an empty value means "no running
+        item is attached" and is stored as NULL.
+        """
+        clean = cls._validate_quick_ref(value, field)
+        return clean or None
+
+    @staticmethod
     def _normalize_tags(tags: Sequence[str] | None) -> list[str]:
         """De-duplicate the incoming tag list — order-preserving, first wins.
 
@@ -695,6 +809,10 @@ class BoardService:
             "due_at": row.due_at,
             "priority": row.priority,
             "linked_job_ids": list(row.linked_job_ids or []),
+            # BOTH quick-ref keys are emitted on EVERY item (None when
+            # unset) — board_list and board_get return them for free.
+            "quick_ref_job_id": row.quick_ref_job_id,
+            "quick_ref_instance_id": row.quick_ref_instance_id,
             "created_by_instance": row.created_by_instance,
             "created_at": row.created_at,
             "updated_at": row.updated_at,
@@ -712,6 +830,7 @@ __all__ = [
     "DEFAULT_LIMIT",
     "MAX_LIMIT",
     "MAX_PRIORITY",
+    "MAX_QUICK_REF_LENGTH",
     "MAX_TITLE_LENGTH",
     "MIN_LIMIT",
     "MIN_PRIORITY",
