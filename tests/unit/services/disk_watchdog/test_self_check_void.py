@@ -795,3 +795,70 @@ def test_no_regression_failed_lane_keeps_the_15min_backoff(engine):
     left = (parsed - datetime.fromisoformat(storage.now_iso())).total_seconds()
     assert 0 < left <= POST_VOID_BACKOFF_S + 5
     assert len(_settle_warnings(svc.alerter.emissions)) == 0
+
+
+# ── settle-fix-v03317: stage-tree caller-side settle ────────────────────────
+
+
+def test_stage_tree_lane_settles_productive_and_lifts_cap(engine):
+    """A successful stage-tree close (wt-stage-close … bytes_freed=…)
+    settles productive, resets the streak, and lifts the cap."""
+    content = (
+        "wt-stage-close: path=/home/nea/ensemble-src-wt-stage-v0.33.15 "
+        "bytes_freed=1662836736\nregistry: before=61 after=60\n"
+    )
+    svc = _svc(engine, result=_task_result(content))
+    population = svc.fences.population()
+    _arm_cap(engine, population, streak=3)
+    anchor_id = _anchor(engine, lane_ref="job-lane", kind="stage-tree")
+
+    svc._check_lane_outcome()
+
+    state = lane_state.read_state(engine, population)
+    assert state.last_outcome == "productive"
+    assert state.consecutive_noop_lanes == 0
+    assert state.last_reclaimed_bytes == 1662836736
+
+    # cap lifts (move the anchor out of the 24h window so rule 6
+    # does not shadow the cap assertion)
+    from sqlmodel import Session, select
+    from daemon.models.disk_watchdog import DiskWatchdogLaneAnchor
+    with Session(engine) as session:
+        for a in session.exec(
+            select(DiskWatchdogLaneAnchor).where(
+                DiskWatchdogLaneAnchor.lane_ref == "job-lane"
+            )
+        ):
+            a.dispatched_at = _past_naive_iso(hours=48.0)
+            session.add(a)
+        session.commit()
+    state.next_auto_dispatch_at = _past_naive_iso()
+    storage.write_lane_state(engine, state)
+    decision = svc.fences.pre_dispatch(KIND, mode="auto", live_probe=lambda: [])
+    assert decision.admissible is True, decision.reasons
+    assert decision.void_streak_cap_engaged is False
+
+
+def test_stage_tree_unknown_result_lane_still_settles_unknown(engine):
+    """UNREADABLE result stays unknown even for a stage-tree-kind anchor."""
+    svc = _svc(engine, result=None)
+    anchor_id = _anchor(engine, lane_ref="job-lane", kind="stage-tree")
+    svc._check_lane_outcome()
+    state = lane_state.read_state(engine, svc.fences.population())
+    assert state.last_outcome == "unknown"
+    assert [r.id for r in _anchors_for(engine, "job-lane")] == [anchor_id]
+
+
+def test_spacing_view_carries_void_streak_cap_fields(engine):
+    svc = _svc(engine, result=None)
+    population = svc.fences.population()
+    view = svc._spacing_view(population)
+    assert "void_streak_cap" in view
+    assert "void_streak_cap_engaged" in view
+    assert view["void_streak_cap"] == 3
+    assert view["void_streak_cap_engaged"] is False
+
+    _arm_cap(engine, population, streak=3)
+    view2 = svc._spacing_view(population)
+    assert view2["void_streak_cap"] == 3
+    assert view2["void_streak_cap_engaged"] is True
