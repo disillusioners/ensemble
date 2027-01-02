@@ -83,7 +83,11 @@ The kind that NAMES a lane is resolved in exactly this order:
    ``kind=<token>`` + the ``<meta>`` trailer);
 3. the CARRIED-FORWARD kind (``kind_hint`` on the lane's carrier) — the
    LOWEST precedence, consulted ONLY when rules 1 and 2 both came up
-   empty.
+   empty. It is ACCEPTED ONLY as a bare kind token per the SAME frozen
+   grammar (the captured group of ``^kind=[a-z][a-z-]*$`` — no lstrip, no
+   whitespace, no prefix): a census key IS the suppression key, so a key
+   the frozen grammar could not have produced is refused and the lane
+   stays UNNAMED (the pre-fix behaviour).
 
 The carried-forward kind exists because a kinded child can be CONSUMED
 (terminal) BEFORE the census runs: the lane's own row then carries no
@@ -588,23 +592,30 @@ class CensusClassification:
 def _carried_kind_hint(carrier: Any) -> str | None:
     """The CARRIED-FORWARD lane kind carried by a carrier (or None).
 
+    The hint is ACCEPTED ONLY IF it IS a bare kind token per the FROZEN
+    grammar — ``_KIND_TOKEN_RE.fullmatch("kind=" + hint)`` must match,
+    which is exactly that grammar's captured group (``^[a-z][a-z-]*$``:
+    NO lstrip, NO whitespace, NO prefix).  The hint is used UNMODIFIED.
+
+    Everything else is REJECTED (None): a ``kind=<x>``-prefixed form, an
+    upper-case or otherwise invalid token, a value carrying ANY
+    whitespace, a non-string, an empty value.  A rejected hint leaves the
+    lane UNNAMED — the pre-fix behaviour and the SAFE direction: a lane
+    the census cannot name is the very defect the carried-forward kind
+    exists to close, while a lane named by a key the frozen grammar
+    could not have produced would suppress NOTHING (a census key IS the
+    suppression key) and would be a second, looser vocabulary beside the
+    frozen one.
+
     Read with ``getattr`` so a carrier built BEFORE the field existed
     classifies EXACTLY as before — the hint is simply absent and never
-    raises.  A ``kind=``-prefixed form is reduced to the bare kind (the
-    SAME frozen grammar the token line uses, never a new one); anything
-    else non-empty is taken as the kind verbatim — NAMING the lane is
-    the safe direction here: a lane the census cannot name is the very
-    defect the carried-forward kind exists to close.
+    raises.
     """
     hint = getattr(carrier, "kind_hint", None)
     if not isinstance(hint, str):
         return None
-    hint = hint.strip()
-    if not hint:
+    if not _KIND_TOKEN_RE.fullmatch("kind=" + hint):
         return None
-    match = _KIND_TOKEN_RE.fullmatch(hint)
-    if match:
-        return match.group(1)
     return hint
 
 
@@ -631,9 +642,12 @@ def classify_census_carriers(carriers: list[Any]) -> CensusClassification:
     5. The CARRIED-FORWARD kind (``kind_hint`` on the lane's carrier) is
        the LOWEST-precedence fallback for the LANE kind — consulted only
        when the lane's own token (1) and its live kinded child (2) both
-       came up empty. It NAMES the lane: it never introduces a new lane,
-       never creates an extra count, and never touches ``inherited_from``
-       (the consumed child it came from is not a carrier, so there is no
+       came up empty. It is accepted ONLY as a bare kind token per the
+       SAME frozen grammar (a census key IS the suppression key): a hint
+       the frozen grammar could not have produced leaves the lane
+       UNNAMED. It NAMES the lane: it never introduces a new lane, never
+       creates an extra count, and never touches ``inherited_from`` (the
+       consumed child it came from is not a carrier, so there is no
        carrier id to point at).
     """
     job_carriers = [
@@ -704,8 +718,11 @@ def classify_census_carriers(carriers: list[Any]) -> CensusClassification:
         # NEITHER rule 1 nor rule 2: the census would count the live lane
         # as NOTHING.  The storage read resolves the lane's kind from its
         # consumed children and carries it forward on the lane's carrier
-        # (``kind_hint``) — read with getattr, so a carrier built before
-        # the field existed classifies EXACTLY as before (never raises).
+        # (``kind_hint``) — a BARE kind token per the SAME frozen grammar
+        # (the helper refuses anything the grammar could not produce, and
+        # a refused hint leaves the lane UNNAMED).  It is read with
+        # getattr, so a carrier built before the field existed classifies
+        # EXACTLY as before (never raises).
         if not lane_kind:
             carried = _carried_kind_hint(job)
             if carried:
