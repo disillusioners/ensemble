@@ -18,6 +18,20 @@
 #   (iv)  manifest absent (old blind-reuse path) → refuses (provenance-missing)
 #   (v)   non-tip staging tree → refuses (non-tip-tree)
 #   (vi)  --allow-stale-stage override unlocks + journals the override
+#   (xiii) override-row ORDERING: a refused write QUEUES the row (it is
+#          not lost), the post-lock flush LANDS it, and a write that
+#          lands directly is never doubled
+#
+# PRE-EXISTING REDNESS (measured 2027-01-02 on origin/latest @ 19b4d7c6,
+# UNMODIFIED tree): this pack scores 92 passed / 26 failed. The FIXTURE
+# drifted from stage.sh's payload preconditions — it carries no
+# docs/guidelines/ tree, no qa-app bundle and no
+# daemon/tools/upgrade_tools.py floor pin, so every scenario that needs a
+# SUCCESSFUL stage refuses with exit 78 (before it journals anything) and
+# the override rows are never written. Refreshing that fixture is a
+# project of its own; scenario (xiii) is therefore deliberately HERMETIC
+# (it sources the real lib.sh and stubs the journal append), so the
+# queue/flush contract is pinned regardless of that drift.
 #
 # SANDBOX discipline (test-strategy.md §5.5 / upgrade-drills.md §1): zero
 # side effects outside mktemp dirs. The test builds a throwaway git repo
@@ -533,6 +547,31 @@ for h in d.get("history",[]):
 assert_contains "(vi) override event reason=non-tip-tree" "reason=non-tip-tree" "$JREF2"
 assert_contains "(vi) override event operator_accepted=true" \
     "operator_accepted=true" "$JREF2"
+# EXACTLY ONCE. The post-lock flush (stage.sh) writes only what the
+# override helper QUEUED — a row that landed DIRECTLY (the sandbox case:
+# the write is not fenced) is never queued, so the flush has nothing to
+# add. A double-write here would mean the audit trail counted the same
+# operator acceptance twice.
+#
+# CONDITIONAL on the scenario's stage having COMPLETED. This pack's
+# successful-stage scenarios are PRE-EXISTING RED on this tree: the
+# FIXTURE drifted from stage.sh's payload preconditions (the fixture
+# carries no docs/guidelines/ tree, no qa-app bundle and no
+# daemon/tools/upgrade_tools.py floor pin, and stage.sh refuses each of
+# those with exit 78), so the stage refuses BEFORE it journals and the
+# exactly-once property is not observable here. When that is the case the
+# assertion is SKIPPED with a NOTE (never reported as a new failure);
+# the property itself is pinned HERMETICALLY in scenario (xiii) case (c).
+if [ "$rc" = "0" ]; then
+    OVR_COUNT="$(python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+print(sum(1 for h in d.get("history",[]) if h.get("event")=="stage_freshness_override"))' \
+        "$TIP_SBX2/releases/state.json" 2>/dev/null || echo "ERR")"
+    assert_eq "(vi) override event journaled EXACTLY ONCE (no double-write)" \
+        "1" "$OVR_COUNT"
+else
+    printf 'NOTE: (vi) exactly-once assertion SKIPPED — the stage did not complete (rc=%s; pre-existing fixture drift, see the comment above)\n' "$rc"
+fi
 
 # (b) Override on the missing-provenance case: the flag unlocks provenance-
 #     missing refusal. Stamp the sidecar as MISSING, pass the override.
@@ -556,6 +595,18 @@ for h in d.get("history",[]):
     "$PROV_SBX/releases/state.json" 2>/dev/null || true)"
 assert_contains "(vi) override reason=provenance-missing journaled" \
     "reason=provenance-missing" "$JREF3"
+# EXACTLY ONCE on the provenance case too (same contract, other gate).
+# CONDITIONAL for the same reason as the tip-identity case above.
+if [ "$rc" = "0" ]; then
+    OVR_COUNT_B="$(python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+print(sum(1 for h in d.get("history",[]) if h.get("event")=="stage_freshness_override"))' \
+        "$PROV_SBX/releases/state.json" 2>/dev/null || echo "ERR")"
+    assert_eq "(vi) override event journaled EXACTLY ONCE on the provenance case" \
+        "1" "$OVR_COUNT_B"
+else
+    printf 'NOTE: (vi) exactly-once assertion (provenance case) SKIPPED — the stage did not complete (rc=%s; pre-existing fixture drift)\n' "$rc"
+fi
 
 # (c) Without the override flag, the same invocation REFUSES. This pins
 #     the override's necessity — no silent bypasses.
@@ -1095,6 +1146,134 @@ else
     _pass
 fi
 _stamp_fresh
+
+# ─── 14. scenario (xiii): override-row ORDERING — a refused write QUEUES,
+#        the post-lock flush LANDS it (the v0.33.20 defect) ────────────────
+section "(xiii) override row ordering: refused write QUEUES, post-lock flush LANDS"
+# THE DEFECT (the v0.33.20 stage, 2027-01-02): the live install's journal
+# fence (journal_splice.py) REFUSES a write to the live journal unless the
+# pipeline lock is held, and the freshness gates run BEFORE stage.sh takes
+# the lock — so the --allow-stale-stage override row was REFUSED and LOST
+# (the v0.33.20 install journal carries ZERO stage_freshness_override rows;
+# the override survives only as a stage-log WARN). THE FIX: the helper
+# QUEUES what it cannot write, and stage.sh FLUSHES the queue right after
+# lock_acquire — the fence itself is NOT relaxed.
+#
+# HERMETIC: the REAL lib.sh is sourced in a subshell and
+# journal_history_append is STUBBED AFTER the source (the later definition
+# wins — the same subshell technique this file already uses for
+# _prod_write). The stub REFUSES while the "lock" marker is absent (the
+# live-install fence's behaviour) and ACCEPTS once the marker exists; every
+# call is LOGGED so the test can assert what was attempted and what landed.
+# INSTALL_DIR points at a path that does NOT exist, so the helper's
+# journal_init guard is skipped and the stub is the ONLY journal
+# interaction: nothing is written anywhere, inside or outside the mktemp
+# fixture, and no real install is contacted.
+Q_LOG="$FIXTURE/queue-append.log"
+Q_LOCK="$FIXTURE/queue-lock.marker"
+rm -f "$Q_LOG" "$Q_LOCK"
+
+# (a) the journal write is REFUSED (the lock is NOT held): the row is
+#     QUEUED (not lost) and the existing WARN is still emitted at the
+#     override point; (b) after the flush (the lock IS held now) the row
+#     LANDS with the right reason + operator_accepted=true, and the queue
+#     is drained.
+Q_OUT="$(HOME="$FAKE_HOME" INSTALL_DIR="$FIXTURE/queue-install-absent" \
+    REPO_ROOT="$FAKE_REPO" bash -c '
+    rr="$1"; log="$2"; lock="$3"
+    . "$rr/scripts/upgrade/lib.sh"
+    # Stub AFTER the source: the later definition wins. Refuses while the
+    # lock marker is absent (the live-install fence behaviour), accepts
+    # once the lock is held. Every call is logged.
+    journal_history_append() {
+        if [ -f "$lock" ]; then
+            printf "ACCEPTED\t%s\t%s\n" "$1" "$2" >> "$log"
+            return 0
+        fi
+        printf "REFUSED\t%s\t%s\n" "$1" "$2" >> "$log"
+        return 1
+    }
+    # (a) the override point: the journal write is REFUSED.
+    _stage_freshness_journal_override provenance-missing \
+        "override: stub-prod has no .build-provenance.json sidecar"
+    printf "HELPER_RC=%s\n" "$?"
+    printf "QUEUE_N_AFTER_REFUSAL=%s\n" "$_STAGE_FRESHNESS_OVERRIDE_QUEUE_N"
+    printf "QUEUE_ENTRY_AFTER_REFUSAL=%s\n" "${_STAGE_FRESHNESS_OVERRIDE_QUEUE[0]}"
+    # the lock is acquired now (stage.sh calls the flush here).
+    : > "$lock"
+    _stage_freshness_journal_override_flush
+    printf "FLUSH_RC=%s\n" "$?"
+    printf "QUEUE_N_AFTER_FLUSH=%s\n" "$_STAGE_FRESHNESS_OVERRIDE_QUEUE_N"
+' _ "$FAKE_REPO" "$Q_LOG" "$Q_LOCK" 2>&1)"
+assert_eq "(xiii) the helper's return status stays 0 on a refused write" \
+    "0" "$(printf '%s' "$Q_OUT" | sed -n 's/^HELPER_RC=//p')"
+assert_eq "(xiii) a refused write QUEUES exactly one row (not lost)" \
+    "1" "$(printf '%s' "$Q_OUT" | sed -n 's/^QUEUE_N_AFTER_REFUSAL=//p')"
+assert_contains "(xiii) the queued row carries the reason token" \
+    "provenance-missing" \
+    "$(printf '%s' "$Q_OUT" | sed -n 's/^QUEUE_ENTRY_AFTER_REFUSAL=//p')"
+assert_contains "(xiii) the WARN is still emitted at the override point" \
+    "freshness-override journal append FAILED" "$Q_OUT"
+assert_contains "(xiii) the WARN names the reason token" \
+    "reason=provenance-missing" "$Q_OUT"
+assert_eq "(xiii) the flush returns 0" \
+    "0" "$(printf '%s' "$Q_OUT" | sed -n 's/^FLUSH_RC=//p')"
+assert_eq "(xiii) the flush DRAINS the queue" \
+    "0" "$(printf '%s' "$Q_OUT" | sed -n 's/^QUEUE_N_AFTER_FLUSH=//p')"
+# The stub log: line 1 = the refused attempt at the override point,
+# line 2 = the flush's write (accepted — the lock is held now).
+assert_eq "(xiii) exactly TWO appends attempted (the refused one + the flush)" \
+    "2" "$(wc -l < "$Q_LOG" | tr -d ' ')"
+assert_contains "(xiii) the override point's append was REFUSED (the live fence)" \
+    "REFUSED" "$(sed -n '1p' "$Q_LOG")"
+assert_contains "(xiii) the refused append WAS the override row" \
+    "stage_freshness_override" "$(sed -n '1p' "$Q_LOG")"
+assert_contains "(xiii) the flush's append was ACCEPTED" \
+    "ACCEPTED" "$(sed -n '2p' "$Q_LOG")"
+assert_contains "(xiii) the flushed row carries the reason token" \
+    "reason=provenance-missing" "$(sed -n '2p' "$Q_LOG")"
+assert_contains "(xiii) the flushed row carries operator_accepted=true" \
+    "operator_accepted=true" "$(sed -n '2p' "$Q_LOG")"
+
+# (c) the journal write SUCCEEDS at the override point (the lock IS held
+#     there — the sandbox case): the row lands DIRECTLY, the queue stays
+#     EMPTY, and the flush adds NOTHING (NO double-write).
+C_LOG="$FIXTURE/queue-append-direct.log"
+C_LOCK="$FIXTURE/queue-lock-direct.marker"
+rm -f "$C_LOG" "$C_LOCK"
+: > "$C_LOCK"     # the lock IS held at the override point
+C_OUT="$(HOME="$FAKE_HOME" INSTALL_DIR="$FIXTURE/queue-install-absent-2" \
+    REPO_ROOT="$FAKE_REPO" bash -c '
+    rr="$1"; log="$2"; lock="$3"
+    . "$rr/scripts/upgrade/lib.sh"
+    journal_history_append() {
+        if [ -f "$lock" ]; then
+            printf "ACCEPTED\t%s\t%s\n" "$1" "$2" >> "$log"
+            return 0
+        fi
+        printf "REFUSED\t%s\t%s\n" "$1" "$2" >> "$log"
+        return 1
+    }
+    _stage_freshness_journal_override dirty-build \
+        "override: stub-prod was built on a dirty tree (HEAD=deadbee)"
+    printf "QUEUE_N_AFTER_DIRECT=%s\n" "$_STAGE_FRESHNESS_OVERRIDE_QUEUE_N"
+    _stage_freshness_journal_override_flush
+    printf "QUEUE_N_AFTER_FLUSH=%s\n" "$_STAGE_FRESHNESS_OVERRIDE_QUEUE_N"
+' _ "$FAKE_REPO" "$C_LOG" "$C_LOCK" 2>&1)"
+assert_eq "(xiii) a successful write QUEUES nothing (the queue stays empty)" \
+    "0" "$(printf '%s' "$C_OUT" | sed -n 's/^QUEUE_N_AFTER_DIRECT=//p')"
+assert_eq "(xiii) the flush leaves the queue empty" \
+    "0" "$(printf '%s' "$C_OUT" | sed -n 's/^QUEUE_N_AFTER_FLUSH=//p')"
+assert_eq "(xiii) exactly ONE append — the direct write, NO double-write" \
+    "1" "$(wc -l < "$C_LOG" | tr -d ' ')"
+assert_contains "(xiii) the direct write was ACCEPTED" \
+    "ACCEPTED" "$(sed -n '1p' "$C_LOG")"
+assert_contains "(xiii) the direct row carries the reason token" \
+    "reason=dirty-build" "$(sed -n '1p' "$C_LOG")"
+assert_contains "(xiii) the direct row carries operator_accepted=true" \
+    "operator_accepted=true" "$(sed -n '1p' "$C_LOG")"
+assert_not_contains "(xiii) no WARN when the write succeeds" \
+    "freshness-override journal append FAILED" "$C_OUT"
 
 # ─── summary ────────────────────────────────────────────────────────────────
 echo

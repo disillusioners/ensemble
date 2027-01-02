@@ -6187,6 +6187,32 @@ _tip_sha() {
     return 1
 }
 
+# _STAGE_FRESHNESS_OVERRIDE_QUEUE — the PENDING freshness-override rows,
+# each entry "reason<TAB>detail" (the same two fields the direct append
+# takes). The row IS the audit trail for an operator override
+# (--allow-stale-stage): the operator's acceptance MUST be recorded in
+# the install dir's journal, or the override is invisible to the ledger.
+#
+# WHY A QUEUE EXISTS (the v0.33.20 stage, 2027-01-02): the journal splice
+# helper (journal_splice.py) REFUSES a write to the LIVE install's
+# journal unless the pipeline lock (<install>/releases/rollback.lock.d) is
+# held by a live owner — refusal token `live-install`. The freshness gates
+# run BEFORE stage.sh acquires that lock (the gates at stage.sh:263 /
+# :352 / :450, the lock at :506), so on the live install the override
+# append was REFUSED, the helper swallowed the failure, and the row was
+# LOST — the v0.33.20 install journal carries ZERO stage_freshness_override
+# rows and the override survives only as a stage-log WARN. The FENCE IS
+# NOT RELAXED (it is fail-closed by design): the row is QUEUED at the
+# override point and FLUSHED right after the lock is acquired, so it
+# lands while the lock is held.
+#
+# The COUNT lives in a companion scalar on purpose: expanding "${arr[@]}"
+# on an EMPTY array is an unbound-variable error under `set -u` on bash
+# < 4.4 (stage.sh runs `set -u`), so the array is only ever expanded
+# when the count says it is non-empty.
+_STAGE_FRESHNESS_OVERRIDE_QUEUE=()
+_STAGE_FRESHNESS_OVERRIDE_QUEUE_N=0
+
 # _stage_freshness_journal_override <reason_token> <detail> — best-effort
 # journal append for a freshness-guard override. Idempotent and unlocked
 # (the override event is informational; the lock is for serialization with
@@ -6198,15 +6224,69 @@ _tip_sha() {
 # pipeline op having initialized the journal. The init is gated on the
 # install dir ALREADY existing: a refusal/override never bootstraps an
 # install path that stage itself has not created yet.
+#
+# QUEUE-ON-REFUSAL (the v0.33.20 defect): the append can be REFUSED —
+# the live install's journal is fenced until the pipeline lock is held,
+# and this helper runs BEFORE the lock exists. A refusal used to LOSE
+# the row; now the row is QUEUED (the WARN stays exactly where the
+# override was raised) and _stage_freshness_journal_override_flush lands
+# it once the lock is held. The RETURN STATUS STAYS 0: every call site
+# is a BARE call and the helper returns 0 today — the queue, not the
+# exit code, is the signal.
 _stage_freshness_journal_override() {
     local reason="$1" detail="$2"
     if [ -d "${INSTALL_DIR:-}" ]; then
         journal_init >/dev/null 2>&1 || true
     fi
-    journal_history_append "stage_freshness_override" \
+    if journal_history_append "stage_freshness_override" \
         "$detail (reason=$reason operator_accepted=true)" \
-        >/dev/null 2>&1 \
-        || _warn "freshness-override journal append FAILED (best-effort) — override is taken but the audit trail is incomplete; reason=$reason"
+        >/dev/null 2>&1; then
+        return 0
+    fi
+    _warn "freshness-override journal append FAILED (best-effort) — override is taken but the audit trail is incomplete; reason=$reason"
+    _STAGE_FRESHNESS_OVERRIDE_QUEUE+=("${reason}"$'\t'"${detail}")
+    _STAGE_FRESHNESS_OVERRIDE_QUEUE_N=$((_STAGE_FRESHNESS_OVERRIDE_QUEUE_N + 1))
+    return 0
+}
+
+# _stage_freshness_journal_override_flush — write the QUEUED override
+# rows, in the order they were queued, and drain the queue. stage.sh
+# calls this IMMEDIATELY AFTER the pipeline lock is acquired: that is the
+# first moment the live install's journal fence permits the write.
+#
+# The row shape is IDENTICAL to the direct append ("<detail>
+# (reason=<token> operator_accepted=true)"), so a flushed row is
+# indistinguishable from a directly-written one. A row that STILL cannot
+# be written is WARNed loudly (the audit trail stays visibly incomplete —
+# a silent loss is exactly the defect this queue exists to kill) and the
+# queue is drained anyway (a drained row is not retried; the WARN is the
+# visible signal).
+#
+# Returns 0 UNCONDITIONALLY: the flush must not change the stage's exit
+# class — a journal write failure is loud through _warn, never through
+# an exit code (the stage's own later appends are best-effort in the
+# same way, and a refusal that exits 78 today still exits 78).
+_stage_freshness_journal_override_flush() {
+    local entry reason detail
+    if [ "$_STAGE_FRESHNESS_OVERRIDE_QUEUE_N" -le 0 ]; then
+        return 0
+    fi
+    if [ -d "${INSTALL_DIR:-}" ]; then
+        journal_init >/dev/null 2>&1 || true
+    fi
+    for entry in "${_STAGE_FRESHNESS_OVERRIDE_QUEUE[@]}"; do
+        reason="${entry%%$'\t'*}"
+        detail="${entry#*$'\t'}"
+        if journal_history_append "stage_freshness_override" \
+            "$detail (reason=$reason operator_accepted=true)" \
+            >/dev/null 2>&1; then
+            continue
+        fi
+        _warn "freshness-override journal append FAILED on flush (the audit trail for this override is STILL INCOMPLETE — the row is missing from the install journal); reason=$reason"
+    done
+    _STAGE_FRESHNESS_OVERRIDE_QUEUE=()
+    _STAGE_FRESHNESS_OVERRIDE_QUEUE_N=0
+    return 0
 }
 
 # _freshness_refuse <token> <msg...> — the freshness guard's refusal

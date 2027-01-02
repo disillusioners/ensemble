@@ -506,6 +506,15 @@ BINARY_VERSION="${ENSEMBLE_BINARY_VERSION:-${VERSION#v}}"
 if ! lock_acquire; then
     exit 78   # pipeline-busy already logged (structured, not an error)
 fi
+# WHY HERE: the freshness gates (and the --allow-stale-stage override rows
+# they journal) run BEFORE this lock is acquired, and the live install's
+# journal fence (journal_splice.py) refuses a write there unless the
+# pipeline lock is held — so the pre-lock override append was REFUSED and
+# the audit row was LOST (the v0.33.20 stage journaled ZERO
+# stage_freshness_override rows; the override survived only as a stage-log
+# WARN). The helper QUEUED the row; flush it NOW, while the lock is held.
+# The fence itself is NOT relaxed — only the WRITE moves.
+_stage_freshness_journal_override_flush
 # Signal trap discipline (component 2 of r-20260928-005506-f82e): see
 # lib.sh _trap_install_signal_handlers. Installs TERM/HUP/INT handlers
 # that journal halt + release the lock; EXIT trap is swapped to the
