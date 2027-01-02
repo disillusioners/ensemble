@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [Unreleased] — 2027-01-02 — the v0.33.20 stage override fact: the release was staged with `--allow-stale-stage` (reason `non-tip-tree`) and the install journal refused to record the override
+
+- **THE OVERRIDE FACT.** The v0.33.20 stage ran `ENSEMBLE_UPGRADE_LIVE=1 ENSEMBLE_ROLLBACK_SAFE=1 VERSION=v0.33.20 bash scripts/upgrade/stage.sh live --allow-stale-stage` — the override reason is **`non-tip-tree`**: the staging tree stood at the tag peel `ed72aea4bcd51cfee631e48b882ca71348f6d0c8` while `origin/latest` had advanced to `b095937e` (a DOCS-ONLY commit touching ZERO release-payload paths). **The override's receipt is the stage log's WARN at lines 3-4** of `/tmp/v03320-stage-override.log` and `/tmp/v03320-stage-override2.log` — the install JOURNAL refused to carry the row (the defect and its fix are below).
+
+- **THE CLOSURE DIFF OVER THE SHIPPED SET WAS EMPTY AT STAGE TIME.**
+
+  ```
+
+  git diff --name-only v0.33.20 origin/latest
+
+  git diff --name-only v0.33.20 origin/latest -- daemon/ agents/ frontend/ plugins/ scripts/ docs/guidelines/ config.yaml launcher.sh pyproject.toml .agents/shared/metrics/ .agents/shared/planning/tool-usage-metrics-p1/
+
+  ```
+
+  → the full drift is 4 files (`.agents/tester/PACKS.md`, `.agents/tester/RESULTS/sonic-board-quick-ref-ids-results.md`, `test/packs/sonic_board_quick_ref_mutation_sensitivity_unit_test.sh`, `test/packs/sonic_board_quick_ref_probe_unit_test.py`) and **the closure diff is EMPTY (0 paths)** ⇒ **identical SOURCE CLOSURE** (this is NOT a payload byte-equality claim: PyInstaller embeds source mtimes, and the binary sha moved across the rebuild).
+
+- **THE RELEASE ROW.** `manifest.source_commit = ed72aea4bcd51cfee631e48b882ca71348f6d0c8`; `staged_at` 2027-01-02T13:01:38Z; `rollback_safe=true source=explicit=true`; `known_schema_gen=20270102_120000_add_board_quick_ref_columns.sql`; `contains_contract_phase=true`.
+
+- **THE JOURNAL DEFECT + ITS FIX.** The freshness-override row is raised PRE-LOCK (`scripts/upgrade/lib.sh`'s `_stage_freshness_journal_override`, called from `_verify_tip_identity` at `stage.sh:263` and from `_verify_artifact_provenance` for the BE at `:352` and the FE at `:450`), while `lock_acquire` is only at `stage.sh:506` — and `scripts/upgrade/journal_splice.py` refuses a write to a LIVE install's journal unless the pipeline lock is held (token `live-install`). The override was therefore taken and the row LOST: the v0.33.20 stage journaled ZERO `stage_freshness_override` rows, and the override survived only as the stage-log WARN. **Anomaly `973dc056` (PROVEN) supersedes `e7cc11dc` (provisional).** THE FIX — commit **`78fa1d1535edc4b49aab0ef4f7c72bc00643debb`** on `origin/latest`: `scripts/upgrade/lib.sh:6213` the queue, `:6236` the override now QUEUES a refused write (the WARN stays at the override point; the return status stays 0), `:6269` the flush (writes the queued rows with the identical row shape and drains the queue), and `scripts/upgrade/stage.sh:517` the flush call immediately after `lock_acquire` succeeds. **`journal_splice.py` is untouched — the fence is NOT relaxed, only the WRITE moves.**
+
+- **THE FIX'S TEST.** `bash tests/test_stage_freshness_guard.sh` → **112 passed / 26 failed** — 92 on the unmodified tree plus the **20 new `(xiii)` assertions, ZERO failures on the new ones** (a refused write QUEUES the row and still emits the WARN; the post-lock flush LANDS it with the right reason + `operator_accepted=true` and drains the queue; a direct write lands directly with an empty queue — no double-write). The 26 failures are PRE-EXISTING: the fixture carries no `docs/guidelines/` tree, no qa-app bundle and no `daemon/tools/upgrade_tools.py` floor pin, so every scenario needing a successful stage refuses exit 78 before journaling, plus the stale `stage.sh --help` window. **THE HONEST GAP: the LIVE-INSTALL path is proven HERMETICALLY only — the next real stage exercises it end to end.**
+
+- **THE v0.33.20 RELEASE ROW ITSELF CANNOT CARRY THIS FACT** — the tag `v0.33.20` is pushed and a pushed tag is NEVER re-cut, so its CHANGELOG entry is frozen. **THE FACT LIVES HERE AND IN THE HANDOFF ADDENDUM**: `.agents/shared/planning/sonic-team/v03320-census-liveness-revision/HANDOFF.md` on `refs/heads/release/v0.33.20-cut`.
+
 ## [v0.33.20] — 2027-01-02 — the disk-watchdog rule-3 in-flight census's OWNER leg is re-aligned with the house's APPROVED rule 3: the house's ENGAGED owner set {running, waiting_children, idle, paused} and the house's 6 h idle grace, so a wedged or abandoned owner can NO LONGER hold the census (stage-only, NO promote)
 
 - **THE RELEASE VEHICLE — a PATCH bump on the 0.33 line (0.33.19 -> 0.33.20).** Version resolves to **0.33.20** at the four version sites (`daemon/__init__.py:3`, `pyproject.toml:3`, `uv.lock:482`, `tests/test_api.py:231` — all four agree). **THE FLOOR PAIR TRAVELS WITH THE BUMP:** `daemon/tools/upgrade_tools.py:5600` `PIPELINE_SCRIPTS_FLOOR_COMMIT` and `scripts/upgrade/lib.sh:108` `PIPELINE_SCRIPTS_REV` are re-pinned TOGETHER to the SAME sha — `227b3792d623456148a0a6adc0e688a6f3584168`, the merge commit that INTRODUCED this content — the two are EQUAL to each other, exactly as `scripts/upgrade/lib.sh`'s own D6-8 gate compares them, and that sha IS an ancestor of the release commit. **The floor names the MERGE, never the bump: a commit cannot contain its own sha.** (Both constants were moved by the project's SINGLE WRITER, `scripts/bump-pipeline-floor.sh`, so a half-applied pair was IMPOSSIBLE by construction.)
