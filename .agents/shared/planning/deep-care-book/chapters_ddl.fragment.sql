@@ -1,13 +1,20 @@
 -- SPEC FRAGMENT - NOT A MIGRATION - NEVER APPLIED STANDALONE
 --
 -- WHAT THIS FILE IS. The chapter table half of the Deep Care Book's SINGLE
--- migration file. The implementation lane carries this block VERBATIM into
---   daemon/migrations/versions/<prefix>_create_deep_care_tables.sql
+-- migration file, split into TWO halves by the two half-markers below.
+-- The UP-HALF statements go INSIDE the book's UP section, and the
+-- DOWN-HALF statements go INSIDE the book's DOWN section (after the book's
+-- other drops, child-before-parent). The implementation lane carries each
+-- half into daemon/migrations/versions/<prefix>_create_deep_care_tables.sql
 -- which is the book's ONE file and already carries deep_care_entries,
 -- deep_care_decisions and deep_care_problems. The prefix is chosen by the
 -- implementer at cut time and must be lexicographically after the
 -- then-current maximum. Measured at the tip, the maximum migration prefix is
 -- 20270102_120000_add_board_quick_ref_columns.sql
+--
+-- CARRY WARNING. Carrying this fragment VERBATIM without splitting at the
+-- two half-markers WOULD put the DROP statements into the book's UP section,
+-- which is wrong. Split at the markers and place each half per the rule above.
 --
 -- WHY IT IS A FRAGMENT AND NOT A FILE. The book has no live tables yet, so
 -- the chapter table must exist in the book's FIRST migration. A second
@@ -47,7 +54,7 @@
 -- NO STATUS COLUMN ON PURPOSE. A chapter is open exactly when end_version is
 -- NULL, so a status column would duplicate a fact the row already carries.
 
--- ==== UP-CONTRIBUTION ====
+-- ==== UP-HALF -> BOOK'S UP SECTION (CREATEs) ====
 
 CREATE TABLE IF NOT EXISTS deep_care_chapters (
     id TEXT NOT NULL PRIMARY KEY,
@@ -64,7 +71,7 @@ CREATE INDEX IF NOT EXISTS idx_deep_care_chapters_name ON deep_care_chapters (na
 CREATE INDEX IF NOT EXISTS idx_deep_care_chapters_opened_at ON deep_care_chapters (opened_at);
 CREATE INDEX IF NOT EXISTS idx_deep_care_chapters_begin_version ON deep_care_chapters (begin_version);
 
--- ==== DOWN-CONTRIBUTION ====
+-- ==== DOWN-HALF -> BOOK'S DOWN SECTION, AFTER THE BOOK'S OTHER DROPS, CHILD-BEFORE-PARENT (DROPs) ====
 
 DROP INDEX IF EXISTS idx_deep_care_chapters_begin_version;
 DROP INDEX IF EXISTS idx_deep_care_chapters_opened_at;
