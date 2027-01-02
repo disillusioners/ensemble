@@ -46,12 +46,14 @@ Five pins, in order of strength:
   compared with ``json.dumps`` equality at the EXACT key order (no
   ``sort_keys``).  The agent-visible schema must not move.  The BASE
   fixture is the original PRE-HOIST capture (``base_commit``
-  ``670b4e6ba``), deliberately RE-BASELINED on 2026-11-26 for
-  exactly ONE leaf — ``create_scheduling_tools`` →
-  ``task_schedule_cancel`` → ``label.description``, now carrying the
-  post-``f3ffcf6bb`` wording; the fixture's ``meta.rebaseline`` block
-  records that change and the five factories that stayed
-  byte-identical.
+  ``670b4e6ba``), RE-BASELINED since: the fixture's CURRENT
+  ``meta.rebaseline`` block records the 2027-01-02 board quick-ref
+  re-bless (the board tools' input schemas carry the two quick-ref
+  fields), and the SUPERSEDED 2026-11-26 scheduling re-baseline —
+  exactly ONE leaf, ``create_scheduling_tools`` →
+  ``task_schedule_cancel`` → ``label.description``, carrying the
+  post-``f3ffcf6bb`` wording — is PRESERVED as
+  ``meta.rebaseline_2026_11_26``.
 * **(d) THE FIXTURE ITSELF** — the BASE fixture carries the expected
   tool-name roster for all six factories, so a fixture that lost a tool
   (or a factory that grew one) is caught.
@@ -369,11 +371,13 @@ def test_warm_payloads_are_byte_identical_to_the_base_fixture(factory_name: str)
     """The second build's OpenAI payloads must equal the BASE fixture.
 
     The BASE fixture is the original PRE-HOIST capture (``base_commit``
-    ``670b4e6ba``) as deliberately RE-BASELINED on 2026-11-26 for
-    exactly ONE leaf — ``create_scheduling_tools`` →
-    ``task_schedule_cancel`` → ``label.description``, now carrying the
-    post-``f3ffcf6bb`` wording; every other leaf is still the PRE-HOIST
-    capture.  See the fixture's ``meta.rebaseline`` block.
+    ``670b4e6ba``), RE-BASELINED since: the fixture's CURRENT
+    ``meta.rebaseline`` block records the 2027-01-02 board quick-ref
+    re-bless, and the SUPERSEDED 2026-11-26 scheduling re-baseline —
+    exactly ONE leaf, ``create_scheduling_tools`` →
+    ``task_schedule_cancel`` → ``label.description``, carrying the
+    post-``f3ffcf6bb`` wording — is PRESERVED as
+    ``meta.rebaseline_2026_11_26``.
 
     Compared with ``json.dumps`` equality at the EXACT key order — no
     ``sort_keys`` — so a re-ordered or mutated schema is caught, not just
