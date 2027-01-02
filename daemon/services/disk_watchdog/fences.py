@@ -72,6 +72,33 @@ the child-facing ``message_queue`` row. The census reads BOTH:
   instance + identical text) is the SAME dispatch recorded twice and is
   DE-DUPLICATED (never counted twice).
 
+Rule 3 — the LANE KIND, in PRECEDENCE order
+===========================================
+The kind that NAMES a lane is resolved in exactly this order:
+
+1. the LANE's OWN token — the typed ``kind=`` line on the lane carrier's
+   own commission (its final non-empty line);
+2. a LIVE kinded CHILD's token — the FIRST kinded child dispatch of the
+   lane (the load_skill dispatch shape: the child's text ends
+   ``kind=<token>`` + the ``<meta>`` trailer);
+3. the CARRIED-FORWARD kind (``kind_hint`` on the lane's carrier) — the
+   LOWEST precedence, consulted ONLY when rules 1 and 2 both came up
+   empty.
+
+The carried-forward kind exists because a kinded child can be CONSUMED
+(terminal) BEFORE the census runs: the lane's own row then carries no
+token of its own AND no LIVE child supplies one, so the census would
+count the lane as NOTHING while a live lane was running. The storage
+read resolves the lane's kind from its CONSUMED children and carries it
+forward on the LANE's carrier (``kind_hint``). A CONSUMED child is a
+NAME source only — it is NEVER a countable carrier.
+
+The carried-forward kind NAMES the lane and nothing more: it never
+introduces a new lane, never creates an extra count (the lane is
+counted once by the job counting loop), and never touches
+``inherited_from`` (a consumed child is not a carrier, so there is no
+carrier id to point at).
+
 A census that cannot be read AT ALL is **UNKNOWN — never "none"**:
 UNKNOWN ⇒ REFUSE to dispatch and SAY SO (alert). Silence is not
 evidence of absence.
@@ -558,6 +585,29 @@ class CensusClassification:
     inherited_from: dict[str, str]
 
 
+def _carried_kind_hint(carrier: Any) -> str | None:
+    """The CARRIED-FORWARD lane kind carried by a carrier (or None).
+
+    Read with ``getattr`` so a carrier built BEFORE the field existed
+    classifies EXACTLY as before — the hint is simply absent and never
+    raises.  A ``kind=``-prefixed form is reduced to the bare kind (the
+    SAME frozen grammar the token line uses, never a new one); anything
+    else non-empty is taken as the kind verbatim — NAMING the lane is
+    the safe direction here: a lane the census cannot name is the very
+    defect the carried-forward kind exists to close.
+    """
+    hint = getattr(carrier, "kind_hint", None)
+    if not isinstance(hint, str):
+        return None
+    hint = hint.strip()
+    if not hint:
+        return None
+    match = _KIND_TOKEN_RE.fullmatch(hint)
+    if match:
+        return match.group(1)
+    return hint
+
+
 def classify_census_carriers(carriers: list[Any]) -> CensusClassification:
     """Pair the two dispatch ledgers and count the typed kinds.
 
@@ -578,6 +628,13 @@ def classify_census_carriers(carriers: list[Any]) -> CensusClassification:
        kind.
     4. A message_queue row with no live job-row parent (a direct
        send_message dispatch) counts on its own.
+    5. The CARRIED-FORWARD kind (``kind_hint`` on the lane's carrier) is
+       the LOWEST-precedence fallback for the LANE kind — consulted only
+       when the lane's own token (1) and its live kinded child (2) both
+       came up empty. It NAMES the lane: it never introduces a new lane,
+       never creates an extra count, and never touches ``inherited_from``
+       (the consumed child it came from is not a carrier, so there is no
+       carrier id to point at).
     """
     job_carriers = [
         c for c in carriers or []
@@ -641,6 +698,25 @@ def classify_census_carriers(carriers: list[Any]) -> CensusClassification:
                 consumed.add(child_id)
         # children of OTHER kinds stay counted separately (they are a
         # genuinely different destructive pass of this lane)
+        # (5) the CARRIED-FORWARD kind — the LOWEST precedence.  A lane
+        # whose own message carries no token and whose kinded child was
+        # CONSUMED (terminal) before the census ran can be named by
+        # NEITHER rule 1 nor rule 2: the census would count the live lane
+        # as NOTHING.  The storage read resolves the lane's kind from its
+        # consumed children and carries it forward on the lane's carrier
+        # (``kind_hint``) — read with getattr, so a carrier built before
+        # the field existed classifies EXACTLY as before (never raises).
+        if not lane_kind:
+            carried = _carried_kind_hint(job)
+            if carried:
+                kind_by_carrier[job_id] = carried
+                lane_kind = carried
+                # ``inherited_from`` is DELIBERATELY untouched: the
+                # carried kind came from a CONSUMED child, which is NOT a
+                # carrier — there is no carrier id to point at.  The lane
+                # is counted ONCE by the job counting loop below; the
+                # carried kind never introduces a new lane nor an extra
+                # count.
 
     for m in mq_carriers:
         m_id = _carrier_id(m)
