@@ -635,7 +635,7 @@ Sidecar rules:
 
 For any non-sandbox stage (demo, live, or a real-payoff sandbox):
 
-1. **Confirm the tree is at the tip.** `git rev-parse HEAD` must equal `git rev-parse refs/remotes/origin/latest` (or `refs/heads/latest` if the remote-tracking ref is missing). A non-tip tree MUST either merge into latest and re-tag, or pass `--allow-stale-stage` (which is journaled on the install dir). If NO tip ref resolves, L1 runs in WARN+SKIP mode (§A.1) — acceptable only for CI/fixture trees, never for a release stage.
+1. **Confirm the tree is at the tip.** `git rev-parse HEAD` must equal `git rev-parse refs/remotes/origin/latest` (or `refs/heads/latest` if the remote-tracking ref is missing). A non-tip tree MUST either merge into latest and re-tag, or pass `--allow-stale-stage` (which is journaled on the install dir) — and the override is permitted ONLY under the three measurements in §A.5 (empty closure diff over the shipped set; review+test wave green on a descendant of the tag via `git merge-base --is-ancestor <tag> <wave-sha>`; exactly one `stage_freshness_override` row with `reason=non-tip-tree`). If NO tip ref resolves, L1 runs in WARN+SKIP mode (§A.1) — acceptable only for CI/fixture trees, never for a release stage.
 2. **Rebuild from the current tree.** `rm -rf dist/ frontend/dist/` then run the build (PyInstaller: `cd <repo> && uv run python -m PyInstaller ensemble.spec`; FE: `bash scripts/upgrade/_build_frontend.sh`). The build path writes the sidecar immediately after a successful build.
 3. **Verify the sidecar exists and is well-formed.** For each artifact, `ls -l <artifact>.build-provenance.json` should show a recent mtime and `git_head` matching the current `HEAD`.
 4. **Run stage.** `VERSION=<v> bash scripts/upgrade/stage.sh <target>`. If L1 fires, the tip is wrong; if L2 fires, the build is stale or malformed.
@@ -653,7 +653,7 @@ Every refusal and every override lands a journal event on the install dir's `rel
 | `stale-provenance` | The artifact's sidecar records a different `git_head` than the current `HEAD` | Rebuild from the current tree (the existing binary is from an older commit; staging it would silently ship the older code) |
 | `dirty-build` | The artifact's sidecar records a dirty build (`git_dirty` in {`true`,`True`,`1`}) | Commit the working-tree changes, rebuild, re-run stage — staging a dirty build is unsafe because an idempotent re-stage would re-build with different outputs |
 | `provenance-hash-mismatch` | The artifact was modified after its build (the sidecar's `artifact_sha256` doesn't match the file's current sha256) | Rebuild from the current tree (the sidecar is now lying about an artifact that no longer matches it) |
-| `non-tip-tree` | The staging tree is not at `refs/remotes/origin/latest` (or `refs/heads/latest`) | Merge your work into the integration branch and re-tag at the tip, then re-run stage — this catches the v0.16.13 payload case (tag on a non-tip commit, fixes landing on the tip later). If the local branch is ahead of `origin/latest`, `git fetch origin` first to refresh the stale remote-tracking ref, or `git push origin <branch>:latest` to publish the tip before re-checking |
+| `non-tip-tree` | The staging tree is not at `refs/remotes/origin/latest` (or `refs/heads/latest`) | Merge your work into the integration branch and re-tag at the tip, then re-run stage — this catches the v0.16.13 payload case (tag on a non-tip commit, fixes landing on the tip later). If the local branch is ahead of `origin/latest`, `git fetch origin` first to refresh the stale remote-tracking ref, or `git push origin <branch>:latest` to publish the tip before re-checking. The override (`--allow-stale-stage`) is permitted ONLY when all three measurements in §A.5 hold: empty closure diff over the shipped set; review+test wave green on a descendant of the tag (`git merge-base --is-ancestor <tag> <wave-sha>` exits 0); exactly one `stage_freshness_override` row with `reason=non-tip-tree` in the install journal. Standing claim: "identical SOURCE CLOSURE" — NEVER "byte-identical" (PyInstaller embeds source mtimes). The override is never the normal path. |
 | `disk-headroom` | The stage-entry headroom gate (2026-12-15 incident — the gate is a MECHANISM, not procedure) measured the filesystem that will hold `releases/<ver>` (deepest existing ancestor of `<install>/releases`, `uname -s`-dispatched: GNU `df -B1 --output`, Darwin/*BSD `df -kP`) and it holds LESS than the minimum avail — default 12 GiB (12884901888 B, mirroring `DISK_WATCHDOG_CAUTION_BYTES`) | Free at least the printed threshold on that fs and re-run — or set `ENSEMBLE_STAGE_ALLOW_LOW_DISK=1` explicitly to bypass (LOUD; the bypass is journaled: the `staged` row carries the additive `headroom_bypassed:true` alongside `root_avail_bytes` — `root_avail_bytes` is ABSENT on measurement-failure bypass rows, since nothing was measured). Tests/scratch stages set `ENSEMBLE_STAGE_MIN_AVAIL_BYTES=<bytes>` — unset/empty/non-numeric/`<1` values fall back to the default, never a zero-gate |
 
 ### A.5 The override flag — `--allow-stale-stage`
@@ -668,6 +668,16 @@ VERSION=v0.16.13 bash scripts/upgrade/stage.sh sandbox --allow-stale-stage --ski
 
 The override is **NEVER silent** — every accept shows up in the install dir's journal history. The override is **NEVER** a substitute for a real build — a CI pipeline that reuses a cached binary with `--allow-stale-stage` is not actually testing the staged code, and the journal event is the operator's receipt for that decision.
 
+**Amended semantics (measurement, not category).** The categorical "never `--allow-stale-stage`" rule was generalised from ONE case (v0.33.17) where the drift DID carry code; its load-bearing reason is a content invariant — A RELEASE IS THE TIP — and that content is measured ABSENT in the v0.33.20 stage, which carried an identical SOURCE CLOSURE. The override is therefore PERMITTED iff ALL THREE of the following hold (each is a measurement, not a promise):
+
+(a) **Empty closure diff over the shipped set.** The closure diff over the SHIPPED SET is EMPTY — the shipped set is `daemon/ agents/ frontend/ plugins/ scripts/ docs/guidelines/ config.yaml launcher.sh pyproject.toml .agents/shared/metrics/ .agents/shared/planning/tool-usage-metrics-p1/`. (Standing claim: "identical SOURCE CLOSURE" — NEVER "byte-identical"; PyInstaller embeds source mtimes, so two builds of identical content differ in sha256.)
+
+(b) **Review + test wave green on a descendant of the tag.** The review+test wave is green on a DESCENDANT of the tag: `git merge-base --is-ancestor <tag> <wave-sha>` exits 0.
+
+(c) **Exactly one journal row.** The install journal shows EXACTLY ONE `stage_freshness_override` row with `reason=non-tip-tree`.
+
+If any of (a)/(b)/(c) fails, the override is NOT permitted and the stage must merge into latest and re-tag. The override remains **never the normal path** — the normal path is a tip tree with no override at all.
+
 ### A.6 Drill interaction (DR-4 leg (a))
 
 DR-4's clean-promote leg runs `stage.sh demo` then `promote.sh demo` on the same release. The freshness guard requires:
@@ -675,7 +685,7 @@ DR-4's clean-promote leg runs `stage.sh demo` then `promote.sh demo` on the same
 - The drill's `dist/ensemble-prod` was rebuilt from the drill branch's tip (the standard `make pyinstaller` or `cd <repo> && uv run python -m PyInstaller ensemble.spec`).
 - The drill's `frontend/dist` was rebuilt from the drill branch's tip (the standard `bash scripts/upgrade/_build_frontend.sh`).
 
-If any of these is stale (e.g. a developer ran `make build` on `latest` then switched to a drill branch and ran the drill), L1 OR L2 will refuse. The drill's clean-promote leg is **expected** to pass through the guard without an override — the override is reserved for explicit v0.16.13-payload-class cases (a one-off, journaled, audited).
+If any of these is stale (e.g. a developer ran `make build` on `latest` then switched to a drill branch and ran the drill), L1 OR L2 will refuse. The drill's clean-promote leg is **expected** to pass through the guard without an override — the override is reserved for explicit v0.16.13-payload-class cases (a one-off, journaled, audited) AND only when the three measurements in §A.5 hold (empty closure diff over the shipped set; review+test wave green on a descendant of the tag; exactly one `stage_freshness_override` row with `reason=non-tip-tree`). It is never the normal path.
 
 ### A.7 Cross-references
 

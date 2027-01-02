@@ -662,7 +662,7 @@ class UnitReceipt:
     notes: tuple = ()
 
 
-def evaluate_unit_legs(cand: UnitCandidate, gate: CensusGate, probes: Probes, *, now: float) -> tuple[Any, UnitReceipt]:
+def evaluate_unit_legs(cand: UnitCandidate, gate: CensusGate, probes: Probes, *, now: float, hold_contents=None) -> tuple[Any, UnitReceipt]:
     """Run the FIVE legs for one unit and let the sibling decide.
 
     Returns ``(ReclaimDecision, UnitReceipt)``.  The sibling's
@@ -741,6 +741,7 @@ def evaluate_unit_legs(cand: UnitCandidate, gate: CensusGate, probes: Probes, *,
         unpushed=unpushed,
         d4=d4,
         clean=clean,
+        hold_contents=hold_contents,
     )
 
     receipt = UnitReceipt(
@@ -786,6 +787,7 @@ def evaluate_unit_legs(cand: UnitCandidate, gate: CensusGate, probes: Probes, *,
             unpushed=unpushed,
             d4=d4,
             clean=clean,
+            hold_contents=hold_contents,
         )
         receipt.override_applied = decision.reclaimable
         receipt.override_reason = REGISTRATION_OVERRIDE_REASON
@@ -1040,9 +1042,11 @@ def run_pass(
                 )
             )
 
+    hold_contents = _elig.collect_hold_contents(_elig.collect_hold_files([], []))
+
     decisions: dict[str, Any] = {}
     for cand in candidates:
-        decision, receipt = evaluate_unit_legs(cand, gate, probes, now=now)
+        decision, receipt = evaluate_unit_legs(cand, gate, probes, now=now, hold_contents=hold_contents)
         decisions[cand.path] = (decision, receipt)
         report["candidates"].append(_receipt_to_dict(receipt))
 

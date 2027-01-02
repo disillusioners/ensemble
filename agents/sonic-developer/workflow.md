@@ -94,7 +94,7 @@ up — no re-dispatch loop of your own.
 
 ## 5.1 Release cycle — push, tag, stage
 
-`stage.sh live` runs WITHOUT `--allow-stale-stage` once the tip and the tag are pushed: the L1 tip-identity guard then validates the tree against the pushed tip (`HEAD == origin/latest` and the exact tag at `HEAD`). The override flag is for the stale case only — it is never the normal path.
+`stage.sh live` runs WITHOUT `--allow-stale-stage` once the tip and the tag are pushed: the L1 tip-identity guard then validates the tree against the pushed tip (`HEAD == origin/latest` and the exact tag at `HEAD`). The override flag is for the stale case only — permitted only when (a) the closure diff over the shipped set (`daemon/ agents/ frontend/ plugins/ scripts/ docs/guidelines/ config.yaml launcher.sh pyproject.toml .agents/shared/metrics/ .agents/shared/planning/tool-usage-metrics-p1/`) is EMPTY, (b) the review+test wave is green on a descendant of the tag (`git merge-base --is-ancestor <tag> <wave-sha>` exits 0), and (c) the install journal shows exactly ONE `stage_freshness_override` row with `reason=non-tip-tree`. The standing claim is "identical SOURCE CLOSURE" — never "byte-identical" (PyInstaller embeds source mtimes). The override is never the normal path.
 
 The stage happens from an isolated clean worktree detached at the tag, with `dist/` and `frontend/dist/` removed first, so the staged artifact's provenance sidecar binds to the pushed tip.
 
