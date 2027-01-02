@@ -458,6 +458,20 @@ def census_live_kind_rows(engine: Any, limit: int = 500) -> list[Any]:
     kinded child supplies the lane's kind) and considers at most
     ``limit`` lane instance ids — the ones actually present as job
     carriers in this read.
+
+    THE GRAMMAR IS THE SOLE RESOLVER: the carried kind is resolved ONLY
+    by ``extract_kind_token`` applied to the CHILD CARRIER'S OWN FINAL
+    NON-EMPTY LINE — the SAME frozen grammar used everywhere else (no
+    lstrip, full match ``^kind=[a-z][a-z-]*$``). A ``kind=`` mention
+    that is MID-TEXT, BACKTICKED, or an AMENDMENT final line is NOT a
+    token and names nothing. The DB-side ``content LIKE '%kind=%'`` is a
+    NARROWING PRE-FILTER, NOT A RESOLVER (the same house pattern
+    ``latest_reclaim_lane_anchor`` uses): it can never EXCLUDE a
+    grammar-valid carrier (a valid carrier's final line IS
+    ``kind=<token>``, so its text contains the literal ``kind=``), and it
+    can never ADMIT a wrong kind (every admitted row is still resolved by
+    the grammar — a row whose token is mid-text/backticked/amended
+    resolves to None and is skipped).
     """
     from sqlmodel import Session, or_, select
 
@@ -584,6 +598,12 @@ def census_live_kind_rows(engine: Any, limit: int = 500) -> list[Any]:
                         MessageQueue.status.is_(None),
                         MessageQueue.status.not_in(MQ_LIVE_STATUSES),
                     ),
+                    # NARROWING PRE-FILTER, NOT A RESOLVER: the grammar
+                    # (``extract_kind_token`` on the child's own final
+                    # non-empty line) decides every admitted row — a
+                    # valid carrier's final line IS ``kind=<token>``, so
+                    # this pre-filter can never exclude one, and it can
+                    # never admit a wrong kind.
                     MessageQueue.content.like("%kind=%"),
                 )
                 .order_by(MessageQueue.enqueued_at.asc())
