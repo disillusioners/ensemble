@@ -18,6 +18,15 @@ the split failure posture the commission pins:
 Semantic validation on top of the registry ladder (the schema cannot
 express cross-key ordering): ``cap_ratio < relay_ratio`` MUST hold.
 A violated ordering is an INVALID config → the same NEUTRAL posture.
+
+ONE KEY'S ROLE IS INERT (v0.33.21): ``limits.disk_watchdog_noop_threshold_bytes``
+is resolved and carried here exactly as before (the daemon's own
+config chain parses the key, its name and its default), but it is NO
+LONGER the watchdog's productivity gate. The lane state classifies a
+lane as productive from the MEASURED reclaim (a byte figure above zero
+AND a real action) — a real but sub-1 GiB reclaim is productive, and a
+lane that reclaimed NOTHING is the void. See
+:attr:`WatchdogConfig.noop_threshold_bytes`.
 """
 
 from __future__ import annotations
@@ -72,6 +81,21 @@ class WatchdogConfig:
     min_spacing_s: int = 900
     backoff_base_s: int = 3600
     backoff_cap_s: int = 21600
+    # The reclaim byte floor (managed key
+    # ``limits.disk_watchdog_noop_threshold_bytes``, default 1 GiB).
+    #
+    # ROLE CHANGED (v0.33.21): it is NO LONGER the productivity gate.
+    # The knob, its name, its managed key and its default are KEPT
+    # EXACTLY AS THEY ARE — the daemon's own config chain reads them
+    # (daemon/config.py, daemon/services/settings_service.py,
+    # daemon/services/system_locked_settings.py, daemon/constants.py),
+    # so the resolution below stays intact. What changed is what the
+    # watchdog DOES with the figure: the lane state classifies a lane
+    # as productive from the MEASURED reclaim (a byte figure above
+    # zero AND a real action) — never from a byte floor. A real but
+    # sub-1 GiB reclaim is productive; a lane that reclaimed NOTHING is
+    # the void. The knob is inert for classification and remains
+    # available as a reporting floor.
     noop_threshold_bytes: int = 1073741824
     owner_notice_enabled: bool = True
     owner_size_floor_bytes: int = 314572800
