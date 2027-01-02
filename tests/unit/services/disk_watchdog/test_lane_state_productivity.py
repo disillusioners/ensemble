@@ -25,6 +25,17 @@ unchanged — ``"productive"`` / ``"no-op"`` / ``"unknown"`` (plus the
 house's ``failed`` / ``self-check-stop`` / ``removed-nothing``) — and
 ``noop_threshold_bytes`` stays readable with its default (1 GiB) because
 the daemon's own config chain parses it.
+
+THE HOUSE ACTIVITY VOCABULARY (the S1-S6 alignment). The settle and the
+reclaim-side instrument (``scripts/maintenance/worktree_retire.py``)
+must mean the SAME thing by "productive". The instrument's RETIRE
+reasons are written from four activity tokens — ``merged-into-latest``,
+``porcelain-empty``, ``pushed`` and ``abandoned`` (aged out at 7 d; a
+5-7 d tree is REPORT-only, a <5 d tree is BLOCKED) — and the classifier
+RECOGNISES them as real actions. The recognition is an ALIGNMENT, NOT a
+narrowing: any other real action id stays a real action, so a lane that
+removed 2,010 paths under an id this module has never seen cannot book
+a void again and re-engage the cap.
 """
 
 from __future__ import annotations
@@ -325,3 +336,148 @@ def test_a_productive_lane_lifts_the_void_streak_cap(engine):
         "disk-cleanup", mode="auto", live_probe=lambda: []
     )
     assert after.void_streak_cap_engaged is False
+
+
+# ── the house ACTIVITY vocabulary (the S1-S6 alignment) ──────────────────
+
+
+def test_the_house_activity_tokens_are_recognised_as_real_actions():
+    """THE HOUSE VOCABULARY, named and RECOGNISED.
+
+    The reclaim-side instrument (``scripts/maintenance/worktree_retire.py``)
+    writes its RETIRE reasons from four activity tokens. A lane that
+    closed or removed a tree under one of them means the same thing to
+    the settle and to the instrument — so each token must classify
+    PRODUCTIVE against a real byte figure.
+    """
+    from daemon.services.disk_watchdog.lane_state import (
+        HOUSE_ACTIVITY_TOKENS,
+        classify_action_list,
+        classify_outcome,
+    )
+
+    assert HOUSE_ACTIVITY_TOKENS == (
+        "merged-into-latest",
+        "porcelain-empty",
+        "pushed",
+        "abandoned",
+    )
+    for token in HOUSE_ACTIVITY_TOKENS:
+        assert classify_action_list([token]) == "house", token
+        assert (
+            classify_outcome(
+                MEASURED_RECLAIMED_BYTES,
+                [token],
+                noop_threshold_bytes=NOOP_THRESHOLD,
+            )
+            == "productive"
+        ), token
+
+
+def test_the_aged_abandoned_token_is_recognised():
+    """The instrument writes the age INTO the abandoned token
+    (``abandoned(age=8.3d>=7d)``) — the bare prefix is the token."""
+    from daemon.services.disk_watchdog.lane_state import (
+        classify_action_list,
+        classify_outcome,
+        is_house_activity,
+    )
+
+    aged = "abandoned(age=8.3d>=7d)"
+    assert is_house_activity(aged) is True
+    assert classify_action_list([aged]) == "house"
+    assert (
+        classify_outcome(
+            MEASURED_RECLAIMED_BYTES,
+            [aged],
+            noop_threshold_bytes=NOOP_THRESHOLD,
+        )
+        == "productive"
+    )
+
+
+def test_the_permissive_rule_still_holds_for_an_unknown_action_id():
+    """THE CURE MUST NOT BE NARROWED. The lane's action ids are its own
+    idempotent ids — a lane that removed 2,010 paths under an id this
+    module has never seen must NOT book a void again (that would
+    re-engage the void cap)."""
+    from daemon.services.disk_watchdog.lane_state import (
+        classify_action_list,
+        classify_outcome,
+        is_house_activity,
+    )
+
+    unknown = "lane-sweep-2010-paths"
+    assert is_house_activity(unknown) is False
+    assert classify_action_list([unknown]) == "other"
+    assert (
+        classify_outcome(
+            MEASURED_RECLAIMED_BYTES,
+            [unknown],
+            noop_threshold_bytes=NOOP_THRESHOLD,
+        )
+        == "productive"
+    )
+
+
+def test_the_empty_action_list_and_the_sentinel_are_still_a_void():
+    """No action at all, or the ``["none"]`` sentinel — nothing ran."""
+    from daemon.services.disk_watchdog.lane_state import (
+        classify_action_list,
+        classify_outcome,
+    )
+
+    assert classify_action_list([]) == "none"
+    assert classify_action_list(None) == "none"
+    assert classify_action_list(["none"]) == "none"
+    for actions in ([], None, ["none"]):
+        assert (
+            classify_outcome(
+                MEASURED_RECLAIMED_BYTES,
+                actions,
+                noop_threshold_bytes=NOOP_THRESHOLD,
+            )
+            == "no-op"
+        ), actions
+
+
+def test_a_house_token_does_not_rescue_a_lane_that_reclaimed_nothing():
+    """The byte evidence still governs: a house token with ZERO bytes is
+    a void (the action did not free anything)."""
+    from daemon.services.disk_watchdog.lane_state import classify_outcome
+
+    assert (
+        classify_outcome(
+            0,
+            ["merged-into-latest"],
+            noop_threshold_bytes=NOOP_THRESHOLD,
+        )
+        == "no-op"
+    )
+
+
+def test_the_house_vocabulary_matches_the_s1s6_instrument_source():
+    """THE ALIGNMENT PIN: the tokens this module names are the tokens
+    the reclaim-side instrument actually writes (and the age windows
+    are the instrument's). A rename on either side goes RED here."""
+    from pathlib import Path
+
+    from daemon.services.disk_watchdog.lane_state import (
+        HOUSE_ACTIVITY_TOKENS,
+    )
+
+    source = (
+        Path(__file__).resolve().parents[4]
+        / "scripts"
+        / "maintenance"
+        / "worktree_retire.py"
+    ).read_text(encoding="utf-8")
+    for token in ("merged-into-latest", "porcelain-empty", "pushed"):
+        assert f'"{token}"' in source, token
+    # The abandoned token carries its age: f"abandoned(age=...)".
+    assert '"abandoned(age=' in source
+    # The age windows the instrument uses.
+    assert "ABANDONED_DAYS = 7.0" in source
+    assert "REPORT_WINDOW_DAYS = 5.0" in source
+    # Every named token is one the instrument can write.
+    assert len(HOUSE_ACTIVITY_TOKENS) == 4

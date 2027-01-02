@@ -34,6 +34,18 @@ and its default are read by files outside this package); its ROLE
 changed: it is NO LONGER the productivity gate, it is inert for
 classification.
 
+THE HOUSE ACTIVITY VOCABULARY (the S1-S6 alignment). The settle and the
+reclaim-side instrument (``scripts/maintenance/worktree_retire.py``)
+must mean the SAME thing by "productive". The instrument's RETIRE
+reasons are written from four activity tokens — ``merged-into-latest``,
+``porcelain-empty``, ``pushed`` and ``abandoned`` (aged out: 7 d; a
+5-7 d tree is REPORT-only, a <5 d tree is BLOCKED) — and the classifier
+RECOGNISES them as real actions (:data:`HOUSE_ACTIVITY_TOKENS`,
+:func:`is_house_activity`). The recognition is an ALIGNMENT, NOT a
+narrowing: any OTHER real action id is still a real action, so a lane
+that removed 2,010 paths under an id this module has never seen cannot
+book a void again and re-engage the cap.
+
 The settle is IDEMPOTENT on ``last_lane_ref`` (the lane's job id): the
 service may observe the same terminal lane on several ticks and the
 state machine must record it once.
@@ -108,6 +120,40 @@ OUTCOMES: tuple[str, ...] = (
     "unknown",
     "self-check-stop",
     "removed-nothing",
+)
+
+#: The sentinel the lane reports when it ran NOTHING (``actions_taken``
+#: is "idempotent action ids or ``none``" — the lane skill's own
+#: grammar, ``agents/maintenancer/skills-template/lane-disk-sweep.md``).
+NO_ACTION_SENTINEL = "none"
+
+#: THE HOUSE ACTIVITY VOCABULARY (v0.33.21 — the S1-S6 alignment).
+#:
+#: The reclaim-side instrument (``scripts/maintenance/worktree_retire.py``)
+#: writes its RETIRE reasons from exactly four activity tokens — the
+#: settle and the S1-S6 instrument must mean the SAME thing by
+#: "productive", so the vocabulary is named HERE and recognised by the
+#: classifier:
+#:
+#: * ``merged-into-latest`` — the tree's HEAD is an ancestor of latest
+#:   (the RETIRE reason lists of ``worktree_retire.py`` — rule (a)
+#:   MERGED+PUSHED, and the base-class variant);
+#: * ``porcelain-empty`` — the tree is clean (same reason lists);
+#: * ``pushed`` — the branch is PUSHED, never assumed (same reasons);
+#: * ``abandoned`` — the tree is abandoned AND aged out (rule (b)): the
+#:   window constants are ``worktree_retire.ABANDONED_DAYS`` (7.0) and
+#:   ``worktree_retire.REPORT_WINDOW_DAYS`` (5.0) — a 5-7 d tree is
+#:   REPORT-only, a <5 d tree is BLOCKED. The instrument writes the age
+#:   INTO the token (``abandoned(age=8.3d>=7d)``), so the bare prefix
+#:   is the token.
+#:
+#: This is an ALIGNMENT, NOT a narrowing: the classifier accepts ANY
+#: other real action id too (see :func:`classify_action_list`).
+HOUSE_ACTIVITY_TOKENS: tuple[str, ...] = (
+    "merged-into-latest",
+    "porcelain-empty",
+    "pushed",
+    "abandoned",
 )
 
 
@@ -559,6 +605,52 @@ def parse_reclaimed_bytes(content: object) -> tuple[int | None, list]:
     return None, []
 
 
+def is_house_activity(action: object) -> bool:
+    """Is this action one of the S1-S6 ACTIVITY tokens?
+
+    The house vocabulary (:data:`HOUSE_ACTIVITY_TOKENS`) is the
+    reclaim-side instrument's own — a lane that closed or removed a tree
+    under one of those ids means the same thing to the settle and to
+    the instrument. The instrument writes the age INTO the abandoned
+    token (``abandoned(age=8.3d>=7d)``), so the bare prefix counts.
+
+    Never raises; a non-string action is compared by its text form.
+    """
+    token = str(action if action is not None else "").strip()
+    if not token:
+        return False
+    if token in HOUSE_ACTIVITY_TOKENS:
+        return True
+    return any(
+        token.startswith(f"{known}(") for known in HOUSE_ACTIVITY_TOKENS
+    )
+
+
+def classify_action_list(actions: list | None) -> str:
+    """``"house"`` | ``"other"`` | ``"none"`` — what the action list proves.
+
+    * ``"house"`` — the list carries at least one S1-S6 activity token
+      (the reclaim-side instrument's vocabulary — the settle and the
+      instrument mean the SAME thing by "productive");
+    * ``"other"`` — a real but UNKNOWN action id. The PERMISSIVE case:
+      the lane's own action ids are idempotent ids of its own choosing
+      (``agents/maintenancer/skills-template/lane-disk-sweep.md``), so a
+      lane that removed 2,010 paths under an id this module has never
+      seen must NOT book a void — narrowing the rule to the four house
+      tokens would re-break the cure and re-engage the void cap;
+    * ``"none"`` — no action at all, or the ``["none"]`` sentinel (the
+      lane ran nothing).
+    """
+    items = list(actions or [])
+    if not items:
+        return "none"
+    if items == [NO_ACTION_SENTINEL]:
+        return "none"
+    if any(is_house_activity(item) for item in items):
+        return "house"
+    return "other"
+
+
 def classify_outcome(
     reclaimed_bytes: int | None,
     actions_taken: list | None,
@@ -573,11 +665,17 @@ def classify_outcome(
     the void is defined in the same currency:
 
     * PRODUCTIVE — a byte figure is PRESENT, the figure is above ZERO,
-      AND a real action ran (a non-empty action list that is not the
-      sentinel ``["none"]``). A real but SUB-1 GiB reclaim IS
+      AND a real action ran. A real but SUB-1 GiB reclaim IS
       productive: the lane freed space and removed paths;
     * ``"no-op"`` (the void) — the lane reclaimed NOTHING (no byte
       figure at all, or zero bytes), or it ran no real action.
+
+    The real action is judged by :func:`classify_action_list`: the S1-S6
+    house activity vocabulary is RECOGNISED (the settle and the
+    reclaim-side instrument mean the same thing by "productive"), and
+    the rule stays PERMISSIVE — any other real action id counts too, so
+    a lane that removed 2,010 paths under its own action id cannot book
+    a void again.
 
     The old rule called every sub-``noop_threshold_bytes`` reclaim a
     void; the measured lane that removed 2,010 paths and 657,358,848 B
@@ -592,12 +690,11 @@ def classify_outcome(
     # The knob is retained for call compatibility only — it no longer
     # gates anything here (see the docstring).
     _ = noop_threshold_bytes
-    actions = list(actions_taken or [])
     if reclaimed_bytes is None:
         return "no-op"
     if int(reclaimed_bytes) <= 0:
         return "no-op"
-    if not actions or actions == ["none"]:
+    if classify_action_list(actions_taken) == "none":
         return "no-op"
     return "productive"
 
