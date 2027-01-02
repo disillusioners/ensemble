@@ -77,11 +77,6 @@ ITEM_FIELDS = {
     "quick_ref_instance_id",
 }
 
-#: The quick-ref fields are the ONLY permitted addition to the create /
-#: update input schemas: they are OPTIONAL pointers, not a new
-#: create-only or update-only field class.
-QUICK_REF_FIELDS = ("quick_ref_job_id", "quick_ref_instance_id")
-
 TOOL_NAMES = {"board_create", "board_update", "board_list", "board_get"}
 
 
@@ -169,24 +164,26 @@ class TestInputSchemas:
     def test_create_schema_is_the_create_only_field_set(self, tool_env):
         by_name, _service = tool_env
         fields = by_name["board_create"].args_schema.model_fields
-        core = {
+        assert set(fields) == {
             "title",
             "body",
             "project_id",
             "tags",
             "due_at",
             "priority",
+            "quick_ref_job_id",
+            "quick_ref_instance_id",
         }
-        assert core <= set(fields), (
-            f"the create schema lost a core field: {sorted(core - set(fields))}"
-        )
-        # The ONLY permitted addition is the quick-ref pair (two OPTIONAL
-        # pointers) — no other field may creep into the create shape.
-        assert all(
-            name.startswith("quick_ref") for name in set(fields) - core
-        ), f"unexpected create field(s): {sorted(set(fields) - core)}"
         assert fields["title"].is_required()
-        for optional in ("body", "project_id", "tags", "due_at", "priority"):
+        for optional in (
+            "body",
+            "project_id",
+            "tags",
+            "due_at",
+            "priority",
+            "quick_ref_job_id",
+            "quick_ref_instance_id",
+        ):
             assert not fields[optional].is_required()
         assert fields["body"].default == ""
         assert fields["project_id"].default is None
@@ -205,24 +202,26 @@ class TestInputSchemas:
         assert "tags" not in fields
         for create_only in ("title", "project_id", "priority"):
             assert create_only not in fields
-        core = {
+        assert set(fields) == {
             "id",
             "status",
             "note",
             "add_job_id",
             "body",
             "due_at",
+            "quick_ref_job_id",
+            "quick_ref_instance_id",
         }
-        assert core <= set(fields), (
-            f"the update schema lost a core field: {sorted(core - set(fields))}"
-        )
-        # The ONLY permitted addition is the quick-ref pair (two OPTIONAL
-        # pointers) — the update shape stays free of any other field.
-        assert all(
-            name.startswith("quick_ref") for name in set(fields) - core
-        ), f"unexpected update field(s): {sorted(set(fields) - core)}"
         assert fields["id"].is_required()
-        for optional in ("status", "note", "add_job_id", "body", "due_at"):
+        for optional in (
+            "status",
+            "note",
+            "add_job_id",
+            "body",
+            "due_at",
+            "quick_ref_job_id",
+            "quick_ref_instance_id",
+        ):
             assert not fields[optional].is_required()
 
     def test_list_schema_defaults(self, tool_env):
