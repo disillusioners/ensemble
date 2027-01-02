@@ -82,10 +82,15 @@ effective anchor, in order:
    `bytes_freed` and the retired paths. Unchanged by the ledger
    fallback — it keys on the kind, which the ledger view carries.
 7. **The classify.** `lane_state.classify_outcome(reclaimed, actions,
-   noop_threshold_bytes=…)`: `productive` iff the credited bytes clear
-   the no-op threshold AND `actions_taken` is a non-empty list other
-   than `["none"]`; anything else (missing block, below-threshold
-   figure, empty action list) is `no-op`.
+   noop_threshold_bytes=…)` — **the no-op threshold is RETAINED but INERT:**
+   its name, its managed key and its default are read by files outside
+   this package, but since v0.33.21 the byte floor is NOT the
+   productivity gate — the old downgrade of a sub-1 GiB reclaim is GONE,
+   and a real reclaim of any size above zero IS productive. **THE KNOB
+   BEING READABLE DOES NOT MEAN IT GATES.** The rule itself:
+   `productive` iff the credited bytes are PRESENT and ABOVE ZERO and
+   `actions_taken` is a non-empty list other than `["none"]`; anything
+   else (missing block, zero figure, empty action list) is `no-op`.
 8. **The record.** `lane_state.record_outcome(...)` upserts the
    population's `disk_watchdog_lane_state` row: a productive lane
    resets the streak and arms the minimum-spacing deadline; a no-op /
