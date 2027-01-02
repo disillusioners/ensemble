@@ -14,8 +14,8 @@ FRAG = ".agents/shared/planning/deep-care-book/chapters_ddl.fragment.sql"
 text = open(FRAG).read()
 
 # --- split at markers ---
-up_marker = "-- ==== UP-CONTRIBUTION ==== (THE UP-HALF: THESE CREATEs GO INSIDE THE BOOK'S UP SECTION)"
-down_marker = "-- ==== DOWN-CONTRIBUTION ==== (THE DOWN-HALF: THESE DROPs GO INSIDE THE BOOK'S DOWN SECTION, AFTER THE BOOK'S OTHER DROPS, CHILD-BEFORE-PARENT)"
+up_marker = "-- ==== UP-CONTRIBUTION ===="
+down_marker = "-- ==== DOWN-CONTRIBUTION ===="
 assert up_marker in text and down_marker in text
 up_idx = text.index(up_marker)
 down_idx = text.index(down_marker)
@@ -56,6 +56,66 @@ print("     and the pack is on no branch (tester artifact), so the existing")
 print("     harness keeps matching and its index-split keeps working.")
 chk_compat = compat_up and compat_down
 print("CHECK (iii) RESULT:", "PASS" if chk_compat else "FAIL")
+print()
+
+# --- Check (iv): house harness (pack) exact logic against the fragment ---
+# Pack file: .agents/shared/planning/deep-care-book/evidence/tester/deep_care_chapters_ddl_spec_pack.sh
+# (line 61 constants UPM/DNM; up_part/down_part slicing; stmts() comment-strip; fl blank-trim + frag_block).
+print("=== CHECK (iv): house harness (pack) exact logic ===")
+PACK = ".agents/shared/planning/deep-care-book/evidence/tester/deep_care_chapters_ddl_spec_pack.sh"
+UPM = "-- ==== UP-CONTRIBUTION ===="
+DNM = "-- ==== DOWN-CONTRIBUTION ===="
+assert UPM in text and DNM in text
+up_part_p = text[text.index(UPM) + len(UPM):text.index(DNM)]
+down_part_p = text[text.index(DNM) + len(DNM):]
+
+def stmts_p(block):
+    clean = "\n".join(l for l in block.splitlines() if not l.lstrip().startswith("--"))
+    return [s.strip() for s in clean.split(";") if s.strip()]
+
+up_p = stmts_p(up_part_p)
+down_p = stmts_p(down_part_p)
+print("pack UP statements count:", len(up_p))
+print("pack DOWN statements count:", len(down_p))
+chk_iv_a = (len(up_p) == 4)
+chk_iv_b = up_p[0].startswith("CREATE TABLE IF NOT EXISTS deep_care_chapters")
+chk_iv_e = (len(down_p) == 4) and down_p[0].startswith("DROP INDEX IF EXISTS")
+
+# pack-style frag_block: blank-line-trim only, NOT comment-stripped
+fl = [l for l in up_part_p.splitlines()]
+while fl and not fl[0].strip():
+    fl.pop(0)
+while fl and not fl[-1].strip():
+    fl.pop()
+frag_block_p = "\n".join(fl) + "\n"
+hf_p = hashlib.sha256(frag_block_p.encode()).hexdigest()
+expected_block_hash = "c34c6ffa3d4bf700f67bb34756a0ebd23d7d0b3aed949897eee0c34abafb83c4"
+chk_iv_c = (hf_p == expected_block_hash)
+
+# (d) pack-style UP-statement hash == same c34c6ffa... (recomputed via up_part.strip())
+up_stmt_hash = hashlib.sha256((up_part_p.strip() + "\n").encode()).hexdigest()
+chk_iv_d = (up_stmt_hash == expected_block_hash)
+
+# (f) runner-regex safety (re-check)
+chk_iv_f = (re.search(r"--\s*UP\s*\n", text) is None) and (re.search(r"--\s*DOWN\s*\n", text) is None)
+# (g) original marker substrings present (check (iii))
+chk_iv_g = ("-- ==== UP-CONTRIBUTION ====" in text) and ("-- ==== DOWN-CONTRIBUTION ====" in text)
+
+print("frag_block hash (pack style):", hf_p)
+print("up_part.strip() hash:        ", up_stmt_hash)
+print("expected:                    ", expected_block_hash)
+print("(a) UP yields exactly 4 statements:", chk_iv_a)
+print("(b) first UP stmt starts CREATE TABLE IF NOT EXISTS deep_care_chapters:", chk_iv_b)
+print("(c) frag_block (blank-trim, not comment-stripped) hash == c34c6ffa...:", chk_iv_c)
+print("(d) pack-style UP-statement hash == c34c6ffa...:", chk_iv_d)
+print("(e) DOWN yields exactly 4 statements, first starts DROP INDEX IF EXISTS:", chk_iv_e)
+print("(f) runner-regex safety (neither --\\s*UP\\s*\\n nor --\\s*DOWN\\s*\\n matches):", chk_iv_f)
+print("(g) original marker substrings present (check (iii)):", chk_iv_g)
+chk_iv = chk_iv_a and chk_iv_b and chk_iv_c and chk_iv_d and chk_iv_e and chk_iv_f and chk_iv_g
+print("CHECK (iv) RESULT:", "PASS" if chk_iv else "FAIL")
+print("note: doc side (amendment section 2.2a sql block == fragment) is exercised by the")
+print("      separate end-to-end run against the merged tip; this worktree's amendment.md is")
+print("      the pre-fix copy, so the doc hash is NOT asserted locally.")
 print()
 
 def strip_comments(sql_block):
@@ -230,7 +290,8 @@ print("check(i) runner-regex safety:", chk_regex)
 print("check(ii) UP block 14 lines hash unchanged:", chk_up_hash)
 print("schema digest unchanged (2966dd...):", chk_digest)
 print("check(iii) backward-compat with house harness:", chk_compat)
-overall = run1_ok and run2_ok and d1==d2 and pc_ok and down_check and chk7 and chk8 and chk_regex and chk_up_hash and chk_digest and chk_compat
+print("check(iv) house harness (pack) exact logic:", chk_iv)
+overall = run1_ok and run2_ok and d1==d2 and pc_ok and down_check and chk7 and chk8 and chk_regex and chk_up_hash and chk_digest and chk_compat and chk_iv
 
 PY
 ```
@@ -258,6 +319,24 @@ why: the house DDL-spec pack hardcodes these constants at its line 61
      harness keeps matching and its index-split keeps working.
 CHECK (iii) RESULT: PASS
 
+=== CHECK (iv): house harness (pack) exact logic ===
+pack UP statements count: 4
+pack DOWN statements count: 4
+frag_block hash (pack style): c34c6ffa3d4bf700f67bb34756a0ebd23d7d0b3aed949897eee0c34abafb83c4
+up_part.strip() hash:         c34c6ffa3d4bf700f67bb34756a0ebd23d7d0b3aed949897eee0c34abafb83c4
+expected:                     c34c6ffa3d4bf700f67bb34756a0ebd23d7d0b3aed949897eee0c34abafb83c4
+(a) UP yields exactly 4 statements: True
+(b) first UP stmt starts CREATE TABLE IF NOT EXISTS deep_care_chapters: True
+(c) frag_block (blank-trim, not comment-stripped) hash == c34c6ffa...: True
+(d) pack-style UP-statement hash == c34c6ffa...: True
+(e) DOWN yields exactly 4 statements, first starts DROP INDEX IF EXISTS: True
+(f) runner-regex safety (neither --\s*UP\s*\n nor --\s*DOWN\s*\n matches): True
+(g) original marker substrings present (check (iii)): True
+CHECK (iv) RESULT: PASS
+note: doc side (amendment section 2.2a sql block == fragment) is exercised by the
+      separate end-to-end run against the merged tip; this worktree's amendment.md is
+      the pre-fix copy, so the doc hash is NOT asserted locally.
+
 === PARSE ===
 UP statements:
   - CREATE TABLE IF NOT EXISTS deep_care_chapters (     id TEXT NOT NULL PRIMARY KEY,     name TEXT NOT NULL,     begin_version TEXT NOT NULL,     end_version TEXT,     opened_at TEXT NOT NULL,     opened_by TEXT NOT NULL,     closed_at TEXT,     closed_by TEXT )
@@ -270,8 +349,8 @@ DOWN statements:
   - DROP INDEX IF EXISTS idx_deep_care_chapters_name
   - DROP TABLE IF EXISTS deep_care_chapters
 
-TEMP PATH: /tmp/dcb-ddl-proof-f62axqlq
-DB PATH: /tmp/dcb-ddl-proof-f62axqlq/proof.sqlite
+TEMP PATH: /tmp/dcb-ddl-proof-yblja4q1
+DB PATH: /tmp/dcb-ddl-proof-yblja4q1/proof.sqlite
 
 SEEDED UNRELATED BEFORE: [('u1', 'keep-me')]
 
@@ -318,7 +397,7 @@ table exists: False
 indexes: []
 DOWN RESULT: PASS
 
-CLEANED UP TEMP DIR: /tmp/dcb-ddl-proof-f62axqlq
+CLEANED UP TEMP DIR: /tmp/dcb-ddl-proof-yblja4q1
 temp dir exists after cleanup: False
 
 === SUMMARY ===
@@ -332,6 +411,7 @@ check(i) runner-regex safety: True
 check(ii) UP block 14 lines hash unchanged: True
 schema digest unchanged (2966dd...): True
 check(iii) backward-compat with house harness: True
+check(iv) house harness (pack) exact logic: True
 
 ```
 
@@ -353,6 +433,7 @@ check(iii) backward-compat with house harness: True
 | 12 | (ii) UP block's 14 lines still hash to c34c6ffa3d4bf700f67bb34756a0ebd23d7d0b3aed949897eee0c34abafb83c4 (executable statements unchanged) | PASS |
 | 13 | Schema digest unchanged from recorded run: 2966dd537bd947ec6b4f4c6280299fcad45cd093094dbc8244d9333ad58a9e0f (comment-only edit) | PASS |
 | 14 | (iii) Backward-compat with house DDL-spec harness: exact `-- ==== UP-CONTRIBUTION ====` and `-- ==== DOWN-CONTRIBUTION ====` substrings still present (pack's line-61 constants still match) | PASS |
+| 15 | (iv) House harness (pack) exact logic: UPM/DNM constants, up_part/down_part slicing, stmts() comment-strip, fl blank-trim + frag_block; (a) 4 UP stmts, (b) first starts CREATE TABLE IF NOT EXISTS, (c) frag_block hash c34c6ffa..., (d) UP-statement hash c34c6ffa..., (e) 4 DOWN stmts first DROP INDEX IF EXISTS, (f) runner-regex safety, (g) check (iii) | PASS |
 
 Temp path used (example run): `/tmp/dcb-ddl-proof-zoqmthf3` (varies per run; script prints it) (varies per run; script prints it) (varies per run; script prints it). Cleaned up at end.
 
@@ -385,3 +466,26 @@ OVERALL: PASS
 - Re-run date: 2027-01-02. Temp path used: `/tmp/dcb-ddl-proof-zoqmthf3` (cleaned up).
 - Executable statements (8 columns, 3 CREATE INDEX statements, table name, 4 DROP statements)
   are byte-identical to the prior revision; no executable line was touched.
+
+## What changed in this revision (second marker amendment)
+
+- The placement prose was moved OFF the marker lines and INTO the header (MARKER DESTINATIONS block),
+  because the house harness builds `frag_block` from `up_part` WITHOUT comment-stripping (it only
+  trims leading/trailing blank lines). Trailing prose on a marker line glued onto the first CREATE
+  and broke the pack's hash. The two marker lines are now BARE exactly:
+    `-- ==== UP-CONTRIBUTION ====`
+    `-- ==== DOWN-CONTRIBUTION ====`
+  with the UP marker immediately followed by the CREATE TABLE block and the DOWN marker immediately
+  followed by the DROP block (no comment lines between the markers).
+- Reason recorded: the pack's `frag_block` construction and its `stmts()` comment-strip; see check (iv).
+- Added check (iv): house harness (pack) exact logic — (a) 4 UP statements, (b) first starts
+  `CREATE TABLE IF NOT EXISTS deep_care_chapters`, (c) frag_block (blank-trim, not comment-stripped)
+  hash == c34c6ffa3d4bf700f67bb34756a0ebd23d7d0b3aed949897eee0c34abafb83c4,
+  (d) pack-style UP-statement hash == same, (e) 4 DOWN statements first `DROP INDEX IF EXISTS`,
+  (f) runner-regex safety, (g) check (iii). Result: PASS.
+- The doc side (amendment section 2.2a sql block == fragment) is exercised by the separate
+  end-to-end run against the merged tip; this worktree's amendment.md is the pre-fix copy, so the
+  doc hash is NOT asserted locally.
+- Schema digest still 2966dd537bd947ec6b4f4c6280299fcad45cd093094dbc8244d9333ad58a9e0f and the
+  14-line UP block still hashes to c34c6ffa3d4bf700f67bb34756a0ebd23d7d0b3aed949897eee0c34abafb83c4
+  (comment-only invariants).

@@ -16,6 +16,13 @@
 -- two half-markers WOULD put the DROP statements into the book's UP section,
 -- which is wrong. Split at the markers and place each half per the rule above.
 --
+-- MARKER DESTINATIONS (read with the CARRY WARNING above). The UP-CONTRIBUTION marker
+-- opens the UP-HALF whose CREATEs go INSIDE the book's UP section. The
+-- DOWN-CONTRIBUTION marker opens the DOWN-HALF whose DROPs go INSIDE the book's
+-- DOWN section after the book's other drops (child-before-parent). The two marker
+-- names map one-to-one onto those two destinations, so the fragment still says
+-- EXACTLY where each half lands.
+--
 -- WHY IT IS A FRAGMENT AND NOT A FILE. The book has no live tables yet, so
 -- the chapter table must exist in the book's FIRST migration. A second
 -- migration file retrofitted for a table the book never shipped would be a
@@ -54,7 +61,7 @@
 -- NO STATUS COLUMN ON PURPOSE. A chapter is open exactly when end_version is
 -- NULL, so a status column would duplicate a fact the row already carries.
 
--- ==== UP-CONTRIBUTION ==== (THE UP-HALF: THESE CREATEs GO INSIDE THE BOOK'S UP SECTION)
+-- ==== UP-CONTRIBUTION ====
 
 CREATE TABLE IF NOT EXISTS deep_care_chapters (
     id TEXT NOT NULL PRIMARY KEY,
@@ -71,7 +78,7 @@ CREATE INDEX IF NOT EXISTS idx_deep_care_chapters_name ON deep_care_chapters (na
 CREATE INDEX IF NOT EXISTS idx_deep_care_chapters_opened_at ON deep_care_chapters (opened_at);
 CREATE INDEX IF NOT EXISTS idx_deep_care_chapters_begin_version ON deep_care_chapters (begin_version);
 
--- ==== DOWN-CONTRIBUTION ==== (THE DOWN-HALF: THESE DROPs GO INSIDE THE BOOK'S DOWN SECTION, AFTER THE BOOK'S OTHER DROPS, CHILD-BEFORE-PARENT)
+-- ==== DOWN-CONTRIBUTION ====
 
 DROP INDEX IF EXISTS idx_deep_care_chapters_begin_version;
 DROP INDEX IF EXISTS idx_deep_care_chapters_opened_at;
