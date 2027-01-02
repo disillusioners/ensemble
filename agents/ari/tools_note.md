@@ -278,17 +278,37 @@ lives on the board; scratch planning stays in the `todo` family.
   `todo|in_progress|blocked`; `done` is the only terminal status. Notes are
   APPEND-ONLY: `board_update(note=...)` adds to the timeline, nothing edits or
   deletes one.
+- **REQUIREMENT — a running item carries BOTH pointers.** `quick_ref_job_id`
+  and `quick_ref_instance_id` point at the RUNNING job / instance the item
+  describes. When I create or update an item describing running work, I set
+  BOTH. An item pointing at running work with empty pointers strands that
+  work: my successor cannot tell what is running.
+- **Empty is legal.** An item with no running work carries BOTH fields empty.
+  An empty or omitted field NEVER blocks a create or an update — empty means
+  "no running item is attached". On update, omitted (or null) leaves a
+  pointer unchanged; `""` clears it.
+- **Not a second linked-job list.** `add_job_id` / `linked_job_ids` remain the
+  grow-only linked-job list; the quick-ref pointers never touch it.
+- **The recovery move — BEFORE I touch a running item.** I read the item's
+  `quick_ref_instance_id` first, then `instance_get` that instance. If it is
+  TERMINATED, I read its state and messages (`job_messages`) and decide ONE of
+  three: continue it (`job_continue`), re-dispatch it, or clean its worktree.
+  I never touch a running item blind.
 - **`board_create`** takes `title` (1-512), `body` (markdown), optional
   `project_id`, `tags`, `due_at` (tz-aware ISO-8601; a naive value is
-  rejected), `priority` (1 lowest .. 5 highest).
-- **`board_update`** changes `status`, replaces `body` / `due_at`, links a job
-  (`add_job_id`, grows only), appends a note. Omitted fields are unchanged.
-  There is NO re-tagging: a new tag needs a new item.
+  rejected), `priority` (1 lowest .. 5 highest), `quick_ref_job_id`,
+  `quick_ref_instance_id`.
+- **`board_update`** changes `status`, replaces `body` / `due_at`, sets or
+  clears the two quick-ref pointers, links a job (`add_job_id`, grows only),
+  appends a note. Omitted fields are unchanged. There is NO re-tagging: a new
+  tag needs a new item.
 - **`board_list`** is my default read at `status="open"`, `updated_at` DESC.
   Filters: `status`, `project_id`, `tag`, `due_before`. `limit` defaults 50
   (1-200) and a clamp is VISIBLE (`_pagination.applied_limit`, `clamped`).
   There is NO offset cursor — when `has_more` is true I narrow the filters.
-- **`board_get`** returns one item plus its full notes timeline, oldest-first.
+  Every item carries `quick_ref_job_id` and `quick_ref_instance_id`.
+- **`board_get`** returns one item plus its full notes timeline, oldest-first,
+  and the two quick-ref pointers.
 
 A fired self-alarm becomes visible here; when its content genuinely needs the
 user now, the ONE chat path is `notify_user`.
