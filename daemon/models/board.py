@@ -281,6 +281,24 @@ class BoardItem(SQLModel, table=True):
         ),
         description="Opaque job ids linked to this item. Only ever grows.",
     )
+    quick_ref_job_id: Optional[str] = Field(
+        default=None,
+        sa_column=Column("quick_ref_job_id", Text, nullable=True),
+        description=(
+            "OPAQUE quick-reference pointer to the RUNNING job the item "
+            "describes — NOT a second linked-job list. NULL means no "
+            "running item is attached."
+        ),
+    )
+    quick_ref_instance_id: Optional[str] = Field(
+        default=None,
+        sa_column=Column("quick_ref_instance_id", Text, nullable=True),
+        description=(
+            "OPAQUE quick-reference pointer to the RUNNING instance the "
+            "item describes — NOT a second linked-job list. NULL means no "
+            "running item is attached."
+        ),
+    )
     created_by_instance: str = Field(
         sa_column=Column("created_by_instance", Text, nullable=False),
         description="Authoring instance id — stamped by the service.",
