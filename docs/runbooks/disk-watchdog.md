@@ -87,13 +87,15 @@ Two INDEPENDENT deadlines; the effective gate is the later of the two.
 rule-6 anchor (so the spurious 24 h bar clears) and arms this retry delay. It is
 restart-durable (a table row). Skipped for `manual`.
 
-**Anti-runaway spacing (the lane state).** After each lane the watchdog dispatched
-settles, the lane's outcome is read from the lane's `Task.result`:
+**Anti-runaway spacing (the lane state).** After each lane the effective anchor
+names settles (the watchdog's own dispatch, or a lane dispatched by anyone else
+that the dispatch ledger resolves), the lane's outcome is read from the lane's
+`Task.result`:
 
 | Outcome | Condition | Streak | Deadline armed |
 |---|---|---|---|
-| `productive` | reclaimed bytes >= `noop_threshold_bytes` (1 GiB) AND `actions_taken` non-empty (not `["none"]`) | reset to 0 | now + `min_spacing_s` (900 s = 15 min) |
-| `no-op` | below the threshold, or no actions, or the result block is missing/unparseable | +1 | now + doubling backoff |
+| `productive` | the credited bytes are PRESENT and ABOVE ZERO AND `actions_taken` non-empty (not `["none"]`) — any size above zero counts; the no-op threshold is RETAINED but INERT (it is not the productivity gate) | reset to 0 | now + `min_spacing_s` (900 s = 15 min) |
+| `no-op` | no byte figure at all, or a zero figure, or no real action, or the result block is missing/unparseable | +1 | now + doubling backoff |
 | `failed` | the lane terminalized in failure (the anchor is voided, the 15 min post-void backoff is armed) | +1 | the 15 min post-void backoff (the lane state carries the streak) |
 | `unknown` | the lane's result cannot be read | +1 | the 15 min post-void backoff |
 
@@ -115,8 +117,12 @@ Other settle facts:
 
 - The settle is IDEMPOTENT per lane ref (`last_lane_ref`) — a lane observed on
   several ticks settles once.
-- Only lanes THE WATCHDOG dispatched settle (they carry an anchor row). A
-  front-door lane never touches the spacing state.
+- The settle reaches the lane the EFFECTIVE ANCHOR names: the watchdog's own
+  anchor row (`disk_watchdog_lane_anchor`) OR, when there is no row, the newest
+  in-window TERMINAL dispatch-ledger row whose commission's FINAL LINE carries
+  `kind=<token>` from the actuation vocabulary (the fallback never writes an
+  anchor row). A front-door lane dispatched that way DOES touch the spacing
+  state.
 - The reclaimed bytes are parsed out of the agent's FINAL TEXT (the PD-4a
   metrics block) by a tolerant parser: whole-text JSON → embedded JSON object →
   bare `bytes_reclaimed` regex → `None`. A `None` is a NO-OP (fail-closed toward
@@ -420,7 +426,7 @@ with `SYSTEM_SETTING_READ_ONLY`; `settings_get` reports
 | `limits.disk_watchdog_min_spacing_s` | `LIMITS_DISK_WATCHDOG_MIN_SPACING_S` | int | `900` | `60 .. 86400` |
 | `limits.disk_watchdog_backoff_base_s` | `LIMITS_DISK_WATCHDOG_BACKOFF_BASE_S` | int | `3600` | `60 .. 86400` |
 | `limits.disk_watchdog_backoff_cap_s` | `LIMITS_DISK_WATCHDOG_BACKOFF_CAP_S` | int | `21600` | `900 .. 86400` |
-| `limits.disk_watchdog_noop_threshold_bytes` | `LIMITS_DISK_WATCHDOG_NOOP_THRESHOLD_BYTES` | int | `1073741824` (1 GiB) | `>= 0` |
+| `limits.disk_watchdog_noop_threshold_bytes` | `LIMITS_DISK_WATCHDOG_NOOP_THRESHOLD_BYTES` | int | `1073741824` (1 GiB) | `>= 0` — **RETAINED but INERT for classification since v0.33.21: it is NOT the productivity gate (the knob being readable does not mean it gates)** |
 | `limits.disk_watchdog_owner_notice_enabled` | `LIMITS_DISK_WATCHDOG_OWNER_NOTICE_ENABLED` | bool | `true` | — |
 | `limits.disk_watchdog_owner_size_floor_bytes` | `LIMITS_DISK_WATCHDOG_OWNER_SIZE_FLOOR_BYTES` | int | `314572800` (300 MiB) | `>= 0` |
 | `limits.disk_watchdog_deleted_open_alert_bytes` | `LIMITS_DISK_WATCHDOG_DELETED_OPEN_ALERT_BYTES` | int | `2147483648` (2 GiB) | `>= 0` |
