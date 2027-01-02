@@ -160,8 +160,13 @@ class Host:
         self.trees[version] = path
         return path
 
-    def state(self, current="v0.32.200", previous="v0.32.199", staged=(), raw=None):
-        """Write ``releases/state.json`` (or a raw string when ``raw`` is given)."""
+    def state(self, current="v0.32.200", previous="v0.32.199", staged=(),
+              quarantined=(), raw=None):
+        """Write ``releases/state.json`` (or a raw string when ``raw`` is given).
+
+        The real journal ALWAYS carries the ``quarantined`` key (lib.sh writes
+        it on every journal write); the fixture mirrors that shape.
+        """
         releases = self.install / "releases"
         releases.mkdir(parents=True, exist_ok=True)
         path = releases / "state.json"
@@ -178,7 +183,8 @@ class Host:
             ),
         } for version in staged]
         path.write_text(
-            json.dumps({"current": current, "previous": previous, "history": events}),
+            json.dumps({"current": current, "previous": previous,
+                        "quarantined": list(quarantined), "history": events}),
             encoding="utf-8",
         )
         return path
@@ -298,8 +304,8 @@ def test_keep_set_live_staged_rollback_and_fresh(host):
     assert proc.returncode == 0, proc.stdout + proc.stderr
     got = verdicts(proc.stdout)
     assert got["ensemble-src-wt-stage-v0.32.200"] == ("KEPT", "live-current")
-    assert got["ensemble-src-wt-stage-v0.32.201"] == ("KEPT", "staged-newer-than-live")
-    assert got["ensemble-src-wt-stage-v0.32.150"] == ("WOULD-DELETE", "retention-24h")
+    assert got["ensemble-src-wt-stage-v0.32.201"] == ("KEPT", "keep-role:staged")
+    assert got["ensemble-src-wt-stage-v0.32.150"] == ("KEPT", "keep-role:staged")
     assert got["ensemble-src-wt-stage-v0.32.199"] == ("WOULD-DELETE", "retention-24h")
     assert got["ensemble-src-wt-stage-v0.32.202"] == ("KEPT", "under-24h")
 
@@ -318,7 +324,7 @@ def test_keep_set_trees_survive_apply(host):
         assert tree.exists(), f"apply removed a kept tree: {tree}"
     got = verdicts(proc.stdout)
     assert got["ensemble-src-wt-stage-v0.32.200"] == ("KEPT", "live-current")
-    assert got["ensemble-src-wt-stage-v0.32.201"] == ("KEPT", "staged-newer-than-live")
+    assert got["ensemble-src-wt-stage-v0.32.201"] == ("KEPT", "keep-role:staged")
     assert got["ensemble-src-wt-stage-v0.32.202"] == ("KEPT", "under-24h")
 
 
@@ -337,7 +343,7 @@ def test_staged_event_in_rotated_journal_history_keeps_its_tree(host):
     proc = host.run()
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert verdicts(proc.stdout)["ensemble-src-wt-stage-v0.32.205"] == (
-        "KEPT", "staged-newer-than-live")
+        "KEPT", "keep-role:staged")
 
 
 def test_source_age_comes_from_the_commit_time_not_the_mtime(host):
@@ -557,6 +563,39 @@ def test_incomplete_keep_set_reports_json_result(host):
     assert payload["rc"] != 0
     assert payload["trees"][0]["verdict"] == "SKIPPED"
     assert payload["trees"][0]["reason"] == "keep-set-incomplete"
+
+
+def test_missing_quarantined_key_is_a_journal_problem(host):
+    """A state.json without the `quarantined` key leaves the keep-set incomplete."""
+    sha = host.commit(age_hours=240, name="old")
+    tree = host.worktree("v0.32.100", sha)
+    host.state(raw=json.dumps({"current": "v0.32.200", "previous": "v0.32.199", "history": []}))
+    applied = host.run(apply=True)
+    assert applied.returncode != 0, "an incomplete keep-set must exit non-zero"
+    assert tree.exists(), "an incomplete keep-set still deleted a tree"
+    assert "DELETED" not in applied.stdout
+    assert verdicts(applied.stdout)["ensemble-src-wt-stage-v0.32.100"] == (
+        "SKIPPED", "keep-set-incomplete")
+    assert "journal-quarantine-incomplete" in applied.stdout
+    assert "quarantined-key-missing" in applied.stdout
+
+    dry = host.run()
+    assert dry.returncode != 0
+    assert verdicts(dry.stdout)["ensemble-src-wt-stage-v0.32.100"] == (
+        "SKIPPED", "keep-set-incomplete")
+
+
+def test_unparsable_quarantined_key_is_a_journal_problem(host):
+    """A `quarantined` value that is not a list leaves the keep-set incomplete."""
+    sha = host.commit(age_hours=240, name="old")
+    tree = host.worktree("v0.32.100", sha)
+    host.state(raw=json.dumps({"current": "v0.32.200", "previous": "v0.32.199",
+                               "quarantined": "v0.33.18", "history": []}))
+    applied = host.run(apply=True)
+    assert applied.returncode != 0
+    assert tree.exists()
+    assert "journal-quarantine-incomplete" in applied.stdout
+    assert "quarantined-not-a-list" in applied.stdout
 
 
 # -- standalone clones -------------------------------------------------------
