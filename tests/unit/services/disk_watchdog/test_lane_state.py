@@ -83,10 +83,12 @@ def test_b2_productive_resets_to_min_spacing(engine):
     assert state.next_auto_dispatch_at == (NOW + timedelta(seconds=900)).isoformat()
 
 
-def test_productive_claim_below_threshold_downgrades_to_noop(engine):
+def test_productive_claim_below_threshold_stays_productive(engine):
+    """v0.33.21: the productive DOWNGRADE is GONE — a productive claim is
+    recorded as claimed (the classifier is the measured-fact gate)."""
     state = _record(engine, "productive", 10, lane_ref="lane-x")
-    assert state.last_outcome == "no-op"
-    assert state.consecutive_noop_lanes == 1
+    assert state.last_outcome == "productive"
+    assert state.consecutive_noop_lanes == 0
 
 
 # ── idempotence via last_lane_ref ───────────────────────────────────────
@@ -293,7 +295,10 @@ def test_classify_outcome():
     )
     assert (
         classify_outcome(threshold - 1, ["archive"], noop_threshold_bytes=threshold)
-        == "no-op"
+        == "productive"
+    )
+    assert (
+        classify_outcome(0, ["archive"], noop_threshold_bytes=threshold) == "no-op"
     )
     assert classify_outcome(None, ["archive"], noop_threshold_bytes=threshold) == "no-op"
 

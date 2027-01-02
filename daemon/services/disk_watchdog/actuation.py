@@ -99,6 +99,100 @@ KIND_TARGET_AGENT: dict[str, str] = {
     KIND_STAGE_TREE: "giter",
 }
 
+#: The ANCHOR VOCABULARY the settle credits: exactly the kinds the
+#: actuator itself can dispatch (the keys above). An anchor row or a
+#: dispatch-ledger lane carrying any other kind is outside this
+#: vocabulary and is never credited.
+ANCHOR_KINDS: tuple[str, ...] = tuple(KIND_TARGET_AGENT)
+
+
+def anchor_external_lane(
+    engine: Any,
+    *,
+    kind: str,
+    lane_ref: str,
+    population: str,
+) -> int | None:
+    """The AUTHORISED-LANE anchor: write the rule-6 anchor for a lane the
+    watchdog did NOT dispatch itself.
+
+    The settle is anchor-gated (``service._check_lane_outcome`` reads
+    ``storage.latest_anchor`` and takes the anchor's ``lane_ref``), and
+    the watchdog's internal dispatch is the only writer of that row
+    (``Fences.record_anchor`` at the actuation reservation). A lane
+    dispatched ANY other way — front door, another Ari, a system wake —
+    freed real gigabytes that the ledger booked as nothing. This is the
+    documented, minimal cure for the writer side: an authorised
+    dispatcher calls this ONCE per lane at dispatch time with the REAL
+    ``lane_ref`` (the job id) and the anchor row lands with the same
+    shape, stamps and table the internal dispatch writes.
+
+    Contract (all fail-closed — a refusal returns None and writes
+    NOTHING, never a partial row):
+
+    * ``kind`` MUST be in the actuation vocabulary (``ANCHOR_KINDS`` —
+      the kinds the actuator itself can dispatch). An unknown kind is
+      outside the credited vocabulary.
+    * ``lane_ref`` MUST be the lane's real job id (non-empty).
+    * ``population`` MUST be the rule-6 population the watchdog reads,
+      ``host:<mount>`` (``Fences.population()``; the fenced unit is the
+      FILESYSTEM). A row on a different population is invisible to the
+      settle — that would be an anchor that claims nothing.
+
+    Semantics carried over from the internal path, unchanged:
+
+    * the row CLAIMS the 24 h rule-6 window (a later watchdog dispatch
+      for the same population is barred — ``Fences.check_lane_window``);
+    * if the dispatch then FAILS to land, void it —
+      ``storage.void_anchor(engine, anchor_id)`` — so no live anchor
+      survives a failed dispatch;
+    * the reservation-then-stamp alternative (empty ``lane_ref`` before
+      an awaited enqueue, the real one after) is the internal pattern:
+      ``Fences.record_anchor`` + ``Fences.update_anchor`` /
+      ``storage.update_anchor_lane_ref``. For a dispatch with no await
+      in between, this single insert is the whole contract.
+
+    The second discoverability path needs NO row at all: a lane whose
+    commission's final line is ``kind=<token>`` (the frozen grammar) is
+    found by the settle's dispatch-ledger fallback
+    (``storage.latest_dispatch_ledger_anchor``) when no anchor row
+    exists. Runbook: ``docs/runbooks/disk-watchdog-lane-settle.md``.
+
+    Returns the anchor row id, or None on a refused write.
+    """
+    if kind not in ANCHOR_KINDS:
+        logger.warning(
+            "[disk-watchdog] external lane anchor REFUSED (kind=%s is "
+            "outside the actuation vocabulary %s) — nothing written",
+            kind,
+            list(ANCHOR_KINDS),
+        )
+        return None
+    ref = str(lane_ref or "").strip()
+    if not ref:
+        logger.warning(
+            "[disk-watchdog] external lane anchor REFUSED (empty "
+            "lane_ref) — nothing written",
+        )
+        return None
+    pop = str(population or "").strip()
+    if not pop:
+        logger.warning(
+            "[disk-watchdog] external lane anchor REFUSED (empty "
+            "population; the watchdog reads host:<mount>) — nothing "
+            "written",
+        )
+        return None
+    from daemon.models.disk_watchdog import DiskWatchdogLaneAnchor
+
+    row = DiskWatchdogLaneAnchor(
+        kind=kind,
+        population=pop,
+        dispatched_at=storage.now_iso(),
+        lane_ref=ref,
+    )
+    return storage.insert_anchor(engine, row)
+
 
 def _no_authorisation(*_args: Any, **_kwargs: Any) -> bool:
     """Fail-closed stand-in when the evaluator lacks the token API.

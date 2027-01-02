@@ -858,13 +858,33 @@ def _task_result(content: str) -> str:
     return json.dumps({"success": True, "message_id": "m-1", "content": content})
 
 
-def test_settle_completed_lane_below_the_threshold_is_a_noop(engine):
-    """A completed lane whose reclaim was below the threshold is a NO-OP.
+def test_settle_completed_lane_that_reclaimed_nothing_is_a_noop(engine):
+    """A completed lane that reclaimed NOTHING is a NO-OP.
 
     The reclaimed bytes come from the lane's own ``Task.result`` (the
     PD-4a block): the streak grows and the anti-runaway deadline is
-    armed.
+    armed. v0.33.21: the void is "reclaimed NOTHING" — a real but
+    sub-1 GiB reclaim with a real action is PRODUCTIVE (see the
+    sibling leg below).
     """
+    svc = _settle_service(
+        engine,
+        result=_task_result(
+            '{"metrics": {"bytes_reclaimed": 0, "actions_taken": ["none"]}}'
+        ),
+    )
+    _anchor(engine)
+    svc._check_lane_outcome()
+    state = lane_state.read_state(engine, svc.fences.population())
+    assert state.last_outcome == "no-op"
+    assert state.consecutive_noop_lanes == 1
+    assert state.last_reclaimed_bytes == 0
+    assert state.next_auto_dispatch_at, "the anti-runaway deadline is armed"
+
+
+def test_settle_completed_lane_below_the_old_threshold_is_productive(engine):
+    """v0.33.21: a real but sub-1 GiB reclaim with a real action IS
+    productive — the byte floor is NOT the productivity gate."""
     svc = _settle_service(
         engine,
         result=_task_result(
@@ -874,10 +894,10 @@ def test_settle_completed_lane_below_the_threshold_is_a_noop(engine):
     _anchor(engine)
     svc._check_lane_outcome()
     state = lane_state.read_state(engine, svc.fences.population())
-    assert state.last_outcome == "no-op"
-    assert state.consecutive_noop_lanes == 1
+    assert state.last_outcome == "productive"
+    assert state.consecutive_noop_lanes == 0
     assert state.last_reclaimed_bytes == 1024
-    assert state.next_auto_dispatch_at, "the anti-runaway deadline is armed"
+    assert state.next_auto_dispatch_at
 
 
 def test_settle_completed_lane_above_the_threshold_is_productive(engine):
@@ -911,8 +931,8 @@ def test_settle_is_idempotent_across_two_ticks(engine):
     first = lane_state.read_state(engine, svc.fences.population())
     svc._check_lane_outcome()
     second = lane_state.read_state(engine, svc.fences.population())
-    assert first.last_outcome == second.last_outcome == "no-op"
-    assert first.consecutive_noop_lanes == second.consecutive_noop_lanes == 1
+    assert first.last_outcome == second.last_outcome == "productive"
+    assert first.consecutive_noop_lanes == second.consecutive_noop_lanes == 0
     assert first.last_lane_ref == second.last_lane_ref
     assert first.next_auto_dispatch_at == second.next_auto_dispatch_at
 

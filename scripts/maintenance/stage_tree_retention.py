@@ -20,6 +20,37 @@ deleted, nothing is written ANYWHERE); ``--apply`` executes the plan and writes
 the archive + receipt as it decides.  EXIT CODES: 0 = the pass completed (even
 with nothing to delete); 1 = a step could not complete (unparseable journal,
 incomplete keep-set, archive failure, removal failure).
+
+THE KEEP-SET (what survives the pass)
+--------------------------------------
+Four rules keep a tree, and every one of them is a KEEP, never a warning:
+
+* ``live-current``      — the live release's tree.
+* ``keep-role:staged``  — a release the journal shows STAGED and NOT PROMOTED.
+  The label is IDENTICAL to the planner's label
+  (``scripts/maintenance/worktree_retire.py``) so planner and gate speak one
+  vocabulary.  A staged row is NOT dropped because the release is OLDER than
+  the live one: the journal's own events decide, and only a ``promote`` event
+  (the journal's promotion record) promotes a version.  A version that is
+  named as the DISPLACED release of a forward flip is not promoted by it.
+* ``keep-role:quarantined`` — a release the journal's ``quarantined`` set
+  names.  The quarantine carries an AGE FLOOR (``QUARANTINE_FLOOR_HOURS``):
+  the tree is kept until it is that old, then the quarantine stops pinning it.
+* ``held-by-name``      — a tree the HOUSE HOLD MARKERS name.  Markers live in
+  ``<repo>/.agents/shared/maintenance/holds/`` (never under /tmp); a marker is
+  an explicit NON-documentation file whose structured line is
+  ``path: <absolute path>``.  The convention is parsed HERE (the tiny regex
+  is copied, not imported — the modules are file-disjoint by contract).
+
+A MISSING or unparsable ``quarantined`` key is a JOURNAL PROBLEM: the
+keep-set is incomplete, so the pass deletes NOTHING and exits non-zero
+(the same fail-closed path an unreadable journal-history archive takes).
+
+THE SELECTOR
+------------
+``--tree <absolute path OR basename>`` (repeatable) scopes the population to
+the named trees only.  A blanket ``--apply`` with NO selector prints a LOUD
+banner naming every tree it is about to delete.
 """
 
 from __future__ import annotations
@@ -40,6 +71,11 @@ from pathlib import Path
 GIT_TIMEOUT = 120.0
 #: The Emperor's retention window: a tree younger than this is kept.
 RETENTION_HOURS = 24.0
+#: The QUARANTINE age floor: a quarantined release's tree is kept until it is
+#: this old.  The quarantine EXTENDS the 24 h window to 48 h; it does not pin
+#: the tree forever (a quarantined tree past the floor falls through to the
+#: normal ladder).  NAMED so the rule is readable in the receipt.
+QUARANTINE_FLOOR_HOURS = 48.0
 #: The only tree-name pattern this runner may ever touch.
 STAGE_PREFIX = "ensemble-src-wt-stage-"
 #: The archive directory prefix (matches the manual passes: ``...-20261221``).
@@ -61,6 +97,32 @@ EXIT_INCOMPLETE = 1
 VER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 #: ``release v0.32.126 staged at /home/nea/agents-ensemble/releases/v0.32.126``
 STAGED_RE = re.compile(r"release\s+(\S+)\s+staged\s+at\b")
+#: The promote event's TARGET: ``forward flip ... -> v0.33.16 (displaced ...)``.
+#: The ARROW is the boundary — the version AFTER it is the release the flip
+#: landed ON; the version named as DISPLACED is the one it replaced.
+PROMOTE_TARGET_RE = re.compile(r"(?:→|->)\s*(v[0-9A-Za-z][^\s,;()]*)")
+#: ``promote v0.33.16 committed`` — the other shape a promote detail takes.
+PROMOTE_VERB_RE = re.compile(r"promote\s+(v[0-9A-Za-z][^\s,;()]*)")
+#: The hold marker's structured line: ``path: <abs>`` / ``path=<abs>`` (a
+#: leading ``held `` is accepted).  COPIED from the house reference
+#: implementation (scripts/maintenance/disk_class_tmp_unattended.py) — the
+#: modules are file-disjoint by contract, so the tiny regex is duplicated
+#: rather than imported.
+HELD_LINE_RE = re.compile(r"^\s*(?:held\s+)?path\s*[:=]\s*(\S+)\s*$")
+
+#: The keep-role label for a staged, not-yet-promoted release — IDENTICAL to
+#: the planner's label (scripts/maintenance/worktree_retire.py) so the
+#: planner and this gate speak ONE vocabulary.
+KEEP_ROLE_STAGED = "keep-role:staged"
+#: The keep-role label for a quarantined release.
+KEEP_ROLE_QUARANTINED = "keep-role:quarantined"
+#: The reason a tree earns when a hold marker names it — the house token
+#: (scripts/maintenance/disk_class_tmp_unattended.py).
+REASON_HELD_BY_NAME = "held-by-name"
+#: The keep reasons, strongest first — the strongest match wins the label.
+KEEP_REASON_PRIORITY = ("live-current", KEEP_ROLE_STAGED, KEEP_ROLE_QUARANTINED)
+#: The house hold-marker directory, relative to the canonical repo.
+HOLD_DIR_RELATIVE = (".agents", "shared", "maintenance", "holds")
 
 
 class JournalError(Exception):
@@ -287,14 +349,88 @@ def staged_versions(events):
     return found
 
 
+def promote_target(event):
+    """The version a ``promote`` event names as its TARGET, or ``None``.
+
+    A ``promote`` event is the journal's PROMOTION record.  The structured
+    ``provenance.target`` wins; the detail's arrow ("forward flip via rollback
+    vehicle -> v0.33.16 (displaced v0.33.9; ...)") is the fallback, then the
+    "promote <tag>" shape.
+
+    THE DISPLACED RELEASE IS NOT THE TARGET: a forward flip names the
+    release it landed ON and the release it replaced, and only the FIRST one
+    is a promotion.  An event that names no target proves NOTHING — it
+    promotes nothing, which keeps the tree (the safe direction).
+    """
+    provenance = event.get("provenance")
+    if isinstance(provenance, dict):
+        target = provenance.get("target")
+        if isinstance(target, str) and target.strip():
+            return target.strip()
+    detail = event.get("detail")
+    if not isinstance(detail, str):
+        return None
+    for pattern in (PROMOTE_TARGET_RE, PROMOTE_VERB_RE):
+        match = pattern.search(detail)
+        if match:
+            return match.group(1).strip().rstrip(".,;)")
+    return None
+
+
+def promoted_versions(events):
+    """The versions the journal's ``promote`` events name as their target.
+
+    ONLY a ``promote`` event promotes a version.  The journal's other
+    promotion-flavoured rows (``commit`` — "promote vX committed" — and
+    ``intent_flip``) are NOT read as promotions here: the keep-set this
+    runner derives must agree with the close-gate vocabulary, and a staged
+    row the journal still carries is a staged row.
+    """
+    found = set()
+    for event in events:
+        if str(event.get("event", "")).strip().lower() != "promote":
+            continue
+        target = promote_target(event)
+        if target:
+            found.add(target)
+    return found
+
+
+def read_quarantined(payload, state_path):
+    """``(quarantined, problem)`` — the journal's quarantine set.
+
+    The key MUST be a LIST of version strings (the journal's own schema —
+    ``scripts/upgrade/lib.sh`` writes ``"quarantined": []`` on every journal
+    write).  A MISSING or unparsable key is a PROBLEM, never an empty set:
+    an unknown quarantine state is NOT the same as "nothing is quarantined",
+    and a keep-set that cannot see the quarantine must never read as
+    authoritative.
+    """
+    if "quarantined" not in payload:
+        return set(), "quarantined-key-missing"
+    raw = payload.get("quarantined")
+    if not isinstance(raw, list):
+        return set(), "quarantined-not-a-list"
+    versions = set()
+    for entry in raw:
+        if not isinstance(entry, str) or not entry.strip():
+            return set(), "quarantined-entry-not-a-version"
+        versions.add(entry.strip())
+    return versions, None
+
+
 def load_journal(install_root):
-    """``(current, previous, staged_versions, history_problems)``.
+    """``(facts, problems)`` — the journal's keep-set FACTS and its PROBLEMS.
+
+    ``facts`` carries ``current`` / ``previous`` / ``staged`` / ``promoted`` /
+    ``quarantined``.  ``problems`` is a list of ``(label, source, reason)``
+    triples: an unreadable / empty / unparsable journal-history archive, or
+    a missing / unparsable ``quarantined`` key.  ANY problem leaves the
+    keep-set INCOMPLETE and must never read as an authoritative plan.
 
     ``staged`` events are collected from ``state.json`` AND from the rotated
     ``releases/journal-history/*.json`` archives (history rotation evicts old
-    events out of the live list).  ``history_problems`` is a list of
-    ``(path, reason)``: an unreadable / empty / unparsable archive leaves the
-    keep-set INCOMPLETE and must never read as an authoritative plan.
+    events out of the live list).
     """
     state_path = install_root / "releases" / "state.json"
     try:
@@ -313,49 +449,166 @@ def load_journal(install_root):
     previous = payload.get("previous")
     if not isinstance(previous, str) or not previous.strip():
         previous = None
-    staged = staged_versions(_events_of(payload))
+    events = _events_of(payload)
+    staged = staged_versions(events)
+    promoted = promoted_versions(events)
+    quarantined, quarantine_problem = read_quarantined(payload, state_path)
     problems = []
+    if quarantine_problem is not None:
+        problems.append(
+            ("journal-quarantine-incomplete", str(state_path), quarantine_problem))
     hist_dir = install_root / "releases" / "journal-history"
     if hist_dir.is_dir():
         for path in sorted(hist_dir.glob("*.json")):
             try:
                 blob = path.read_bytes()
             except OSError as exc:
-                problems.append((str(path), f"unreadable: {exc}"))
+                problems.append(
+                    ("journal-history-incomplete", str(path), f"unreadable: {exc}"))
                 continue
             if not blob.strip():
-                problems.append((str(path), "0-byte" if not blob else "blank"))
+                problems.append(
+                    ("journal-history-incomplete", str(path), "0-byte" if not blob else "blank"))
                 continue
             try:
                 archived = json.loads(blob.decode("utf-8", "replace"))
             except ValueError as exc:
-                problems.append((str(path), f"unparsable: {exc}"))
+                problems.append(
+                    ("journal-history-incomplete", str(path), f"unparsable: {exc}"))
                 continue
             if not (isinstance(archived, list)
                     or (isinstance(archived, dict)
                         and isinstance(archived.get("history"), list))):
-                problems.append((str(path), "unexpected-shape"))
+                problems.append(
+                    ("journal-history-incomplete", str(path), "unexpected-shape"))
                 continue
-            staged |= staged_versions(_events_of(archived))
-    return current, previous, staged, problems
+            archived_events = _events_of(archived)
+            staged |= staged_versions(archived_events)
+            promoted |= promoted_versions(archived_events)
+    facts = {
+        "current": current,
+        "previous": previous,
+        "staged": staged,
+        "promoted": promoted,
+        "quarantined": quarantined,
+    }
+    return facts, problems
 
 
-def keep_set(current, staged):
-    """The set of version tokens whose tree is KEPT.
+def keep_set(current, staged, promoted=(), quarantined=()):
+    """``{version: reason}`` — the versions whose stage tree is KEPT.
 
-    Kept: the live release (``current``) and every ``staged`` version NEWER
-    than ``current`` (an unparsable version is kept — conservative).
-    ``previous`` is deliberately NOT kept: rollback uses the installed payload.
+    * the live release (``current``)      -> ``live-current``
+    * staged and NOT promoted             -> ``keep-role:staged``
+    * quarantined                         -> ``keep-role:quarantined``
+
+    A staged row is kept whether it is NEWER or OLDER than the live release:
+    the journal's own events decide whether a version was PROMOTED, and a
+    staged row the journal still carries is a staged row.  ``previous`` is
+    deliberately NOT kept: rollback uses the installed payload.
     """
-    cur_key = version_key(current)
-    keep = {current}
+    keep = {}
+    if current:
+        keep[current] = "live-current"
     for version in staged:
-        key = version_key(version)
-        if key is None:
-            keep.add(version)
-        elif cur_key is None or key > cur_key:
-            keep.add(version)
+        if version in promoted or version in keep:
+            continue
+        keep[version] = KEEP_ROLE_STAGED
+    for version in quarantined:
+        if version in keep:
+            continue
+        keep[version] = KEEP_ROLE_QUARANTINED
     return keep
+
+
+def strongest_keep_reason(keep, versions):
+    """The strongest keep reason among ``versions`` (see KEEP_REASON_PRIORITY)."""
+    reasons = {keep[version] for version in versions if version in keep}
+    for reason in KEEP_REASON_PRIORITY:
+        if reason in reasons:
+            return reason
+    return sorted(reasons)[0] if reasons else ""
+
+
+# -- the house hold markers --------------------------------------------------
+def default_hold_dir(repo):
+    """The house hold-marker directory: ``<repo>/.agents/shared/maintenance/holds``."""
+    return Path(repo).joinpath(*HOLD_DIR_RELATIVE)
+
+
+def is_documentation_file(path):
+    """A README/``.md`` documents the convention; it never asserts a hold."""
+    base = os.path.basename(str(path))
+    if base.lower().startswith("readme"):
+        return True
+    return base.lower().endswith(".md")
+
+
+def extract_held_paths(content):
+    """The absolute paths a marker names — STRUCTURED lines only.
+
+    ``path: <abs>`` / ``path=<abs>`` (a leading ``held `` is accepted).  A
+    bare path mentioned in PROSE is not a hold.
+    """
+    out = []
+    for line in (content or "").splitlines():
+        match = HELD_LINE_RE.match(line)
+        if not match:
+            continue
+        value = match.group(1).strip()
+        if value.startswith("/"):
+            out.append(value)
+    return out
+
+
+def read_hold_markers(repo):
+    """``(held_paths, marker_files)`` — the paths the house hold markers name.
+
+    An ABSENT directory means ZERO holds (not an error).  A marker that
+    cannot be read asserts nothing; a marker that names no absolute path
+    asserts nothing; a README/``.md`` file is documentation, never a marker.
+    """
+    held = set()
+    files = []
+    try:
+        entries = sorted(default_hold_dir(repo).iterdir())
+    except OSError:
+        return held, files
+    for entry in entries:
+        try:
+            if not entry.is_file() or is_documentation_file(entry):
+                continue
+            content = entry.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        files.append(str(entry))
+        for path in extract_held_paths(content):
+            held.add(path)
+            held.add(os.path.realpath(path))
+    return held, files
+
+
+def tree_is_held(tree, held_paths):
+    """True when a hold marker names this tree (exact path, realpath-normalised)."""
+    if not held_paths:
+        return False
+    real = os.path.realpath(tree)
+    return real in held_paths or str(tree) in held_paths
+
+
+# -- the per-tree selector ---------------------------------------------------
+def selector_matches(selector, tree):
+    """True when a ``--tree`` selector names this tree.
+
+    An ABSOLUTE selector matches by path (realpath, both sides); a bare
+    selector matches by BASENAME.
+    """
+    selector = str(selector).strip()
+    if not selector:
+        return False
+    if os.path.isabs(selector):
+        return os.path.realpath(selector) == os.path.realpath(tree)
+    return selector == tree.name
 
 
 # -- filesystem helpers -----------------------------------------------------
@@ -573,12 +826,22 @@ def evaluate_tree(tree, ctx):
         versions.add(name[len(STAGE_PREFIX):])
     if sha and sha in ctx["keep_shas"]:
         versions.add(ctx["keep_shas"][sha])
-    kept_by = versions & ctx["keep"]
-    if kept_by:
+    # THE HOUSE HOLD MARKERS come FIRST: an explicit operator assertion is
+    # the strongest keep reason, and it must be visible in the receipt.
+    if tree_is_held(tree, ctx["held_paths"]):
         record["verdict"] = "KEPT"
-        record["reason"] = ("live-current" if ctx["current"] in kept_by
-                            else "staged-newer-than-live")
+        record["reason"] = REASON_HELD_BY_NAME
         return record, "keep"
+    kept_by = versions & set(ctx["keep"])
+    if kept_by:
+        reason = strongest_keep_reason(ctx["keep"], kept_by)
+        if reason != KEEP_ROLE_QUARANTINED or (
+                age_h is not None and age_h < QUARANTINE_FLOOR_HOURS):
+            record["verdict"] = "KEPT"
+            record["reason"] = reason
+            return record, "keep"
+        # The quarantine's age floor has expired: the quarantine stops
+        # pinning the tree and it falls through to the normal ladder.
     if age_h is not None and age_h < RETENTION_HOURS:
         record["verdict"] = "KEPT"
         record["reason"] = "under-24h"
@@ -631,6 +894,11 @@ def parse_args(argv):
                         help=f"reclaim archive root (default {DEFAULT_ARCHIVE_ROOT})")
     parser.add_argument("--apply", action="store_true",
                         help="execute the plan (default: dry-run — deletes nothing)")
+    parser.add_argument("--tree", action="append", default=[], metavar="PATH_OR_NAME",
+                        help=("scope the pass to the named tree(s) — an absolute path "
+                              "or a basename (repeatable).  A blanket --apply with NO "
+                              "selector prints a loud banner naming the trees it "
+                              "deletes."))
     parser.add_argument("--json", action="store_true",
                         help="emit one JSON object carrying the same fields")
     return parser.parse_args(argv)
@@ -661,6 +929,7 @@ def main(argv=None):
     archive_root = Path(args.archive_root).expanduser()
     apply_mode = bool(args.apply)
     json_mode = bool(args.json)
+    selectors = [str(item).strip() for item in (args.tree or []) if str(item).strip()]
 
     def say(text=""):
         if not json_mode:
@@ -692,7 +961,7 @@ def main(argv=None):
 
     # -- 2. JOURNAL => KEEP-SET -------------------------------------------
     try:
-        current, previous, staged, hist_problems = load_journal(install_root)
+        facts, problems = load_journal(install_root)
     except JournalError as exc:
         say(f"journal-unparseable: {exc}")
         say("nothing deleted")
@@ -701,11 +970,38 @@ def main(argv=None):
                           rc=EXIT_INCOMPLETE))
         return EXIT_INCOMPLETE
 
-    keep = keep_set(current, staged)
+    current = facts["current"]
+    previous = facts["previous"]
+    staged = facts["staged"]
+    promoted = facts["promoted"]
+    quarantined = facts["quarantined"]
+    keep = keep_set(current, staged, promoted, quarantined)
     say(f"mode={base['mode']} current={current} previous={previous}")
     say(f"keep_versions={','.join(sorted(keep))}")
-    for path, reason in hist_problems:
-        say(f"journal-history-incomplete: {path} ({reason})")
+    say(f"staged_versions={','.join(sorted(staged))}")
+    say(f"promoted_versions={','.join(sorted(promoted))}")
+    say(f"quarantined_versions={','.join(sorted(quarantined))}")
+    for label, source, reason in problems:
+        say(f"{label}: {source} ({reason})")
+
+    # -- 3. THE HOUSE HOLD MARKERS -----------------------------------------
+    held_paths, marker_files = read_hold_markers(repo)
+    say(f"hold_markers={len(marker_files)} held_paths={len(held_paths)}")
+
+    # -- 4. THE PER-TREE SELECTOR ------------------------------------------
+    population = stage_trees
+    unmatched = []
+    if selectors:
+        population = [tree for tree in stage_trees
+                      if any(selector_matches(sel, tree) for sel in selectors)]
+        unmatched = [sel for sel in selectors
+                     if not any(selector_matches(sel, tree) for tree in stage_trees)]
+        for sel in unmatched:
+            say(f"selector-unmatched: {sel}")
+        say(f"selector={','.join(selectors)} "
+            f"trees_selected={len(population)}/{len(stage_trees)}")
+    else:
+        say("selector=NONE (blanket population)")
 
     registered_paths, wt_error = registered_worktrees(repo)
     registered_set = set()
@@ -722,19 +1018,21 @@ def main(argv=None):
         "repo": repo, "now": started.timestamp(), "current": current,
         "keep": keep, "keep_shas": keep_shas, "registered_set": registered_set,
         "proc_rows": proc_rows, "wt_error": wt_error,
+        "held_paths": held_paths,
     }
 
     # The apply-mode receipt is written AT DECISION TIME (F6): one open/append/
     # fsync per line, so a crash keeps every line already earned.
     receipt = Receipt(day_dir / "RECEIPT.txt", apply_mode)
-    incomplete = bool(hist_problems)
+    incomplete = bool(problems) or bool(unmatched)
     if apply_mode:
         header = [
             f"pass {base['generated_at']} mode=apply current={current} "
-            f"previous={previous} trees={len(stage_trees)} "
+            f"previous={previous} trees={len(population)} "
             f"keep_versions={','.join(sorted(keep))}"
         ]
-        header += [f"journal-history-incomplete: {p} ({r})" for p, r in hist_problems]
+        header += [f"{label}: {source} ({reason})" for label, source, reason in problems]
+        header.append("selector=" + (",".join(selectors) if selectors else "NONE (BLANKET)"))
         if not receipt.append(*header):
             incomplete = True
 
@@ -742,9 +1040,13 @@ def main(argv=None):
     registered_removed = 0
     prune_output = None
 
-    for tree in stage_trees:
+    # -- 5. THE PLAN (every tree decided BEFORE anything is removed) -------
+    # The plan is computed first so a blanket --apply can name the trees it
+    # is about to delete BEFORE the first removal happens.
+    decisions = []
+    for tree in population:
         record, action = evaluate_tree(tree, ctx)
-        if action == "delete" and hist_problems:
+        if action == "delete" and problems:
             # The keep-set is unknowable: a delete candidate must never read
             # as an authoritative plan (no archive, no removal, rc != 0).
             record["verdict"] = "SKIPPED"
@@ -762,6 +1064,23 @@ def main(argv=None):
             say(tree_line(record))
             records.append(record)
             continue
+        decisions.append((tree, record))
+
+    # -- 6. THE BLANKET BANNER (apply, no selector) ------------------------
+    banner = []
+    if apply_mode and decisions and not selectors:
+        banner = [
+            "*** BLANKET APPLY — NO --tree SELECTOR — THE TREES BELOW WILL BE DELETED ***",
+            *[f"*** WOULD-DELETE {tree.name} ***" for tree, _record in decisions],
+            "*** END OF BLANKET BANNER ***",
+        ]
+        for line in banner:
+            say(line)
+        if not receipt.append(*banner):
+            incomplete = True
+
+    # -- 7. THE MUTATING LEG (apply mode only) -----------------------------
+    for tree, record in decisions:
         count, arch_error = archive_tree(tree, day_dir, tree.name)
         if arch_error is not None:
             record["verdict"] = "SKIPPED"
@@ -796,7 +1115,7 @@ def main(argv=None):
             incomplete = True
         records.append(record)
 
-    # -- 5. prune (apply mode, exactly once, only after a registered removal)
+    # -- 8. prune (apply mode, exactly once, only after a registered removal)
     if apply_mode and registered_removed >= 1:
         rc, out, err = git(repo, "worktree", "prune", "--verbose",
                           f"--expire={PRUNE_EXPIRE}")
@@ -816,12 +1135,23 @@ def main(argv=None):
         say(f"unreadable_procs={unreadable_procs}")
 
     if json_mode:
-        emit(_payload(base, result=("journal-history-incomplete" if hist_problems
-                                    else "completed"),
+        result = "completed"
+        if any(label == "journal-history-incomplete" for label, _s, _r in problems):
+            result = "journal-history-incomplete"
+        elif problems:
+            result = "keep-set-incomplete"
+        emit(_payload(base, result=result,
                       current=current, previous=previous,
                       keep_versions=sorted(keep),
-                      journal_history_problems=[{"path": p, "reason": r}
-                                                 for p, r in hist_problems],
+                      staged_versions=sorted(staged),
+                      promoted_versions=sorted(promoted),
+                      quarantined_versions=sorted(quarantined),
+                      selector=list(selectors),
+                      blanket=bool(banner),
+                      banner=banner,
+                      hold_markers=marker_files,
+                      journal_history_problems=[{"path": s, "reason": r}
+                                                 for _l, s, r in problems],
                       unreadable_procs=unreadable_procs, trees=records,
                       df_after=df_after, freed=freed, prune_output=prune_output,
                       prune_expire=PRUNE_EXPIRE,
